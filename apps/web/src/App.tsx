@@ -8,8 +8,10 @@ import { Join } from "./pages/Join.tsx";
 import { LeaguePage } from "./pages/LeaguePage.tsx";
 import { LeagueSettings } from "./pages/LeagueSettings.tsx";
 import { NewLeague } from "./pages/NewLeague.tsx";
+import { Players } from "./pages/Players.tsx";
 import { ResetPassword } from "./pages/ResetPassword.tsx";
 import { SignIn } from "./pages/SignIn.tsx";
+import { TeamPage } from "./pages/TeamPage.tsx";
 import { VerifyEmail } from "./pages/VerifyEmail.tsx";
 import { useEmailEnabled, useMe, useSessionChanged } from "./session.ts";
 import { ErrorNote, Loading } from "./ui.tsx";
@@ -38,7 +40,7 @@ function Layout() {
         </Link>
         {me ? (
           <nav>
-            <Link to="/account" aria-label={`${me.name}, your account`}>
+            <Link to="/account" className="account-link" aria-label={`${me.name}, your account`}>
               {me.name}
             </Link>
             <button
@@ -101,6 +103,8 @@ export function App() {
           <Route path="leagues/new" element={<NewLeague />} />
           <Route path="leagues/:leagueId" element={<LeaguePage />} />
           <Route path="leagues/:leagueId/settings" element={<LeagueSettings />} />
+          <Route path="leagues/:leagueId/players" element={<Players />} />
+          <Route path="leagues/:leagueId/teams/:teamId" element={<TeamPage />} />
         </Route>
         <Route path="*" element={<NotFound />} />
       </Route>

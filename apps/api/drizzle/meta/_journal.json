@@ -15,6 +15,13 @@
       "when": 1796495384716,
       "tag": "0001_accounts_and_leagues",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796499666789,
+      "tag": "0002_rosters",
+      "breakpoints": true
     }
   ]
 }

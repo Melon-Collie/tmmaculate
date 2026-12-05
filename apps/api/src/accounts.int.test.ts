@@ -10,9 +10,10 @@ import { createDb } from "./db/client.ts";
 import { instanceSecrets } from "./db/schema.ts";
 import type { EmailMessage } from "./email/mailer.ts";
 import { loadEnv } from "./env.ts";
+import { createRosterService } from "./leagues/rosters.ts";
 import { createLeagueService } from "./leagues/service.ts";
 import { MIGRATIONS_DIR } from "./paths.ts";
-import { TEST_ORIGIN } from "./testing.ts";
+import { TEST_ORIGIN, testBrowser } from "./testing.ts";
 
 const database = createDb(loadEnv().DATABASE_URL);
 const { db } = database;
@@ -36,6 +37,7 @@ const app = createApp({
   trustedOrigins: [TEST_ORIGIN, DEV_ORIGIN],
   emailEnabled: true,
   leagues: createLeagueService(db),
+  rosters: createRosterService(db),
 });
 
 /** The same app as an installation with no mail server would run it. */
@@ -52,6 +54,7 @@ const appWithoutEmail = createApp({
   trustedOrigins: [TEST_ORIGIN],
   emailEnabled: false,
   leagues: createLeagueService(db),
+  rosters: createRosterService(db),
 });
 
 beforeAll(() => database.migrate(MIGRATIONS_DIR));
@@ -61,47 +64,8 @@ beforeEach(async () => {
   await db.execute(sql`truncate users, leagues, instance_secrets restart identity cascade`);
 });
 
-/** A browser: it keeps the cookies it is given and sends them back. */
-function browser(target = app) {
-  const cookies = new Map<string, string>();
-
-  async function request(
-    method: string,
-    path: string,
-    body?: unknown,
-    origin = TEST_ORIGIN,
-  ): Promise<Response> {
-    const res = await target.request(path, {
-      method,
-      headers: {
-        origin,
-        cookie: [...cookies].map(([name, value]) => `${name}=${value}`).join("; "),
-        ...(body === undefined ? {} : { "content-type": "application/json" }),
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
-    for (const header of res.headers.getSetCookie()) {
-      const [pair = "", ...attributes] = header.split(";");
-      const name = pair.slice(0, pair.indexOf("=")).trim();
-      const value = pair.slice(pair.indexOf("=") + 1);
-      const expired = attributes.some((attribute) => /^\s*max-age=0$/i.test(attribute));
-      if (expired || value === "") cookies.delete(name);
-      else cookies.set(name, value);
-    }
-    return res;
-  }
-
-  return {
-    get: (path: string) => request("GET", path),
-    post: (path: string, body?: unknown) => request("POST", path, body),
-    patch: (path: string, body: unknown) => request("PATCH", path, body),
-    delete: (path: string) => request("DELETE", path),
-    /** A post made by a page at another address in this browser. */
-    postFrom: (origin: string, path: string, body?: unknown) => request("POST", path, body, origin),
-    /** The same delete, but made by a page on another site in this browser. */
-    deleteFrom: (origin: string, path: string) => request("DELETE", path, undefined, origin),
-  };
-}
+const browser = (target = app) => testBrowser(target);
+type Browser = ReturnType<typeof testBrowser>;
 
 const PASSWORD = "correct horse battery";
 
@@ -223,8 +187,7 @@ function linkIn(message: EmailMessage | undefined) {
   return { origin: url.origin, page: url.pathname, token: url.searchParams.get("token") ?? "" };
 }
 
-const meOf = async (user: ReturnType<typeof browser>) =>
-  (await (await user.get("/api/v1/me")).json()) as Me;
+const meOf = async (user: Browser) => (await (await user.get("/api/v1/me")).json()) as Me;
 
 describe("confirming an email address", () => {
   it("emails a link at sign-up, and opening it confirms the address", async () => {
@@ -391,8 +354,7 @@ describe("resetting a forgotten password", () => {
 });
 
 describe("changing your display name", () => {
-  const rename = (user: ReturnType<typeof browser>, name: unknown) =>
-    user.post("/api/auth/update-user", { name });
+  const rename = (user: Browser, name: unknown) => user.post("/api/auth/update-user", { name });
 
   it("shows the new name to you and to the people in your leagues", async () => {
     const ana = await signedUp("Ana");
@@ -453,7 +415,7 @@ describe("changing your display name", () => {
 
 describe("changing your password while signed in", () => {
   const NEW_PASSWORD = "a brand new password";
-  const change = (user: ReturnType<typeof browser>, currentPassword: string, newPassword: string) =>
+  const change = (user: Browser, currentPassword: string, newPassword: string) =>
     user.post("/api/auth/change-password", {
       currentPassword,
       newPassword,

@@ -82,7 +82,11 @@ describe("routing", () => {
       "/api/v1/leagues",
       "/api/v1/leagues/{leagueId}",
       "/api/v1/leagues/{leagueId}/invite-code",
+      "/api/v1/leagues/{leagueId}/moves",
+      "/api/v1/leagues/{leagueId}/players",
       "/api/v1/leagues/{leagueId}/teams/{teamId}",
+      "/api/v1/leagues/{leagueId}/teams/{teamId}/players",
+      "/api/v1/leagues/{leagueId}/teams/{teamId}/players/{playerId}",
       "/api/v1/me",
       "/api/v1/scoring/preview",
     ]);
@@ -118,6 +122,11 @@ describe("signed out", () => {
     ["PATCH", "/api/v1/leagues/1/teams/1", { name: "Team" }],
     ["DELETE", "/api/v1/leagues/1/teams/1"],
     ["POST", "/api/v1/invites/abc/join", { teamName: "Team" }],
+    ["GET", "/api/v1/leagues/1/players"],
+    ["GET", "/api/v1/leagues/1/teams/1"],
+    ["POST", "/api/v1/leagues/1/teams/1/players", { playerId: 1 }],
+    ["DELETE", "/api/v1/leagues/1/teams/1/players/1"],
+    ["GET", "/api/v1/leagues/1/moves"],
   ];
 
   it.each(requests)("%s %s answers 401", async (method, path, body) => {

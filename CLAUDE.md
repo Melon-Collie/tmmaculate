@@ -20,9 +20,11 @@ and `CONTRIBUTING.md` for conventions.
 - `apps/api`: Hono API. `src/app.ts` builds the app from injected dependencies
   (so tests need no database); `src/index.ts` wires the real ones.
 - `apps/api/src/auth.ts`: accounts and sessions (Better Auth, under
-  `/api/auth`). `src/leagues/service.ts` holds the league rules (who may see
-  and change what) and throws `LeagueError`; `src/routes/` only translates
-  HTTP. `src/contract.ts` has the response types the web app imports as
+  `/api/auth`). `src/leagues/` holds the rules and throws `LeagueError`:
+  `access.ts` (who is a member or commissioner, and the league row lock),
+  `service.ts` (leagues and teams), `rosters.ts` (players on teams).
+  `src/routes/` only translates HTTP; shared route pieces are in
+  `routes/shared.ts`. `src/contract.ts` has the response types the web app imports as
   `@tmmaculate/api/contract`; keep it free of runtime imports.
 - `apps/api/src/email`: SMTP sending (`mailer.ts`) and the texts of the emails
   (`messages.ts`). Code sends through the `Outbox`, which never waits or
@@ -54,6 +56,9 @@ and `CONTRIBUTING.md` for conventions.
 - pnpm rejects packages published in the last day and blocks install scripts
   not listed under `allowBuilds` in `pnpm-workspace.yaml`. Pick an older
   version instead of excluding a package from the policy.
+- drizzle-kit can write a foreign key before the unique constraint it points
+  at (`0002_rosters.sql` was reordered by hand). Read a generated migration
+  and run `pnpm --filter @tmmaculate/api db:migrate` before committing it.
 - Integration test files share one database. They run one file at a time and
   each must truncate what it uses in `beforeEach`.
 - Better Auth skips its origin and CSRF checks when `NODE_ENV` is `test`

@@ -110,6 +110,34 @@ browser ──▶ app container ──▶ Postgres
   (`apps/api/src/contract.ts`), so a changed response fails the web app's
   typecheck. The OpenAPI document stays the contract for everyone else.
 
+## Rosters
+
+- **A player is on at most one team in a league.** The `roster_players` table
+  has one row per league and player, so the database refuses a second owner
+  even if two requests race. The rules live in
+  `apps/api/src/leagues/rosters.ts`.
+- **Free agents are first come, first served.** A member adds any player
+  nobody has and drops their own, at any time. There are no waivers yet, so a
+  dropped player is free at once.
+- **The commissioner can add to and drop from any team**, which is how a
+  league that drafted elsewhere gets its rosters in. Those moves are marked.
+- **Every add and drop is kept** in `roster_moves`, with the team's name as it
+  was, and members can read the league's recent moves. Nothing in that table
+  is changed or deleted afterwards.
+- **A league sets how many players a team may hold** (13 unless changed). It
+  cannot be set below what the fullest team already has.
+- **A team that leaves or is removed frees its players.**
+- **Positions are guard, forward and center.** Whatever a provider calls a
+  position is folded into G, F or C when read (`toPosition`), so a provider
+  with finer labels needs no change to stored data.
+- **A player's fantasy points are worked out when asked for**: the league's
+  rules applied to the player's summed stat lines from regular-season games
+  of the current season. That holds only while rules are linear (points per
+  stat); bonuses per game will need per-game scoring. It takes tens of
+  milliseconds for a full season, so nothing is cached.
+- **Not built yet:** lineup slots and starters, lineup locks at tip-off,
+  waivers and trades. A roster is only the list of who a team has.
+
 ## NBA data
 
 Nobody offers NBA data that is free, official and licensed for a public

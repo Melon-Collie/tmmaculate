@@ -1,13 +1,22 @@
 // Shared by tests. Not used by the app.
 import type { AppDeps } from "./app.ts";
+import type { RosterService } from "./leagues/rosters.ts";
 import type { LeagueService } from "./leagues/service.ts";
 
 export const TEST_ORIGIN = "http://localhost:3000";
 
+/** A service whose every method fails the test that calls it. */
+const refusing = <T extends object>(name: string) =>
+  new Proxy({} as T, {
+    get: (_, method) => () => {
+      throw new Error(`${name}.${String(method)} was called for a signed-out request`);
+    },
+  });
+
 /**
  * Everything `createApp` needs besides the database ping, for tests that do
  * not involve accounts: nobody is ever signed in, and touching the league
- * service is a test failure.
+ * or roster service is a test failure.
  */
 export function signedOutDeps(): Omit<AppDeps, "pingDb"> {
   return {
@@ -15,10 +24,51 @@ export function signedOutDeps(): Omit<AppDeps, "pingDb"> {
     getUser: async () => null,
     trustedOrigins: [TEST_ORIGIN],
     emailEnabled: false,
-    leagues: new Proxy({} as LeagueService, {
-      get: (_, method) => () => {
-        throw new Error(`leagues.${String(method)} was called for a signed-out request`);
+    leagues: refusing<LeagueService>("leagues"),
+    rosters: refusing<RosterService>("rosters"),
+  };
+}
+
+/** A browser: it keeps the cookies it is given and sends them back. */
+export function testBrowser(app: {
+  request: (path: string, init?: RequestInit) => Response | Promise<Response>;
+}) {
+  const cookies = new Map<string, string>();
+
+  async function request(
+    method: string,
+    path: string,
+    body?: unknown,
+    origin = TEST_ORIGIN,
+  ): Promise<Response> {
+    const res = await app.request(path, {
+      method,
+      headers: {
+        origin,
+        cookie: [...cookies].map(([name, value]) => `${name}=${value}`).join("; "),
+        ...(body === undefined ? {} : { "content-type": "application/json" }),
       },
-    }),
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    for (const header of res.headers.getSetCookie()) {
+      const [pair = "", ...attributes] = header.split(";");
+      const name = pair.slice(0, pair.indexOf("=")).trim();
+      const value = pair.slice(pair.indexOf("=") + 1);
+      const expired = attributes.some((attribute) => /^\s*max-age=0$/i.test(attribute));
+      if (expired || value === "") cookies.delete(name);
+      else cookies.set(name, value);
+    }
+    return res;
+  }
+
+  return {
+    get: (path: string) => request("GET", path),
+    post: (path: string, body?: unknown) => request("POST", path, body),
+    patch: (path: string, body: unknown) => request("PATCH", path, body),
+    delete: (path: string) => request("DELETE", path),
+    /** A post made by a page at another address in this browser. */
+    postFrom: (origin: string, path: string, body?: unknown) => request("POST", path, body, origin),
+    /** The same delete, but made by a page on another site in this browser. */
+    deleteFrom: (origin: string, path: string) => request("DELETE", path, undefined, origin),
   };
 }

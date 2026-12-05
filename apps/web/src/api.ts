@@ -7,12 +7,40 @@ import type {
   Invite,
   League,
   LeagueChanges,
+  LeaguePlayer,
+  LeaguePlayerList,
   LeagueSummary,
   Me,
   NewLeague,
+  Position,
+  RosterMove,
+  TeamRoster,
 } from "@tmmaculate/api/contract";
 
-export type { Instance, Invite, League, LeagueChanges, LeagueSummary, Me, NewLeague };
+export type {
+  Instance,
+  Invite,
+  League,
+  LeagueChanges,
+  LeaguePlayer,
+  LeaguePlayerList,
+  LeagueSummary,
+  Me,
+  NewLeague,
+  Position,
+  RosterMove,
+  TeamRoster,
+};
+
+/** Which players to list. Left-out fields mean "any". */
+export interface PlayerFilters {
+  search: string;
+  position: Position | "";
+  availability: "available" | "all";
+  sort: "points" | "average" | "name";
+}
+
+export const PLAYER_PAGE_SIZE = 50;
 
 /** A request that did not succeed. `message` is fit to show to the person. */
 export class ApiError extends Error {
@@ -123,6 +151,27 @@ export const api = {
     request<League>("PATCH", `/leagues/${leagueId}/teams/${teamId}`, { name }),
   removeTeam: (leagueId: number, teamId: number) =>
     request<void>("DELETE", `/leagues/${leagueId}/teams/${teamId}`),
+
+  /** One page of the NBA's players as the league sees them, starting at `offset`. */
+  players: (leagueId: number, filters: PlayerFilters, offset: number) => {
+    const query = new URLSearchParams({
+      availability: filters.availability,
+      sort: filters.sort,
+      limit: String(PLAYER_PAGE_SIZE),
+      offset: String(offset),
+    });
+    if (filters.search.trim()) query.set("search", filters.search.trim());
+    if (filters.position) query.set("position", filters.position);
+    return request<LeaguePlayerList>("GET", `/leagues/${leagueId}/players?${query}`);
+  },
+  team: (leagueId: number, teamId: number) =>
+    request<TeamRoster>("GET", `/leagues/${leagueId}/teams/${teamId}`),
+  addPlayer: (leagueId: number, teamId: number, playerId: number) =>
+    request<TeamRoster>("POST", `/leagues/${leagueId}/teams/${teamId}/players`, { playerId }),
+  dropPlayer: (leagueId: number, teamId: number, playerId: number) =>
+    request<TeamRoster>("DELETE", `/leagues/${leagueId}/teams/${teamId}/players/${playerId}`),
+  moves: async (leagueId: number) =>
+    (await request<{ moves: RosterMove[] }>("GET", `/leagues/${leagueId}/moves`)).moves,
 
   invite: (code: string) => request<Invite>("GET", `/invites/${encodeURIComponent(code)}`),
   join: (code: string, teamName: string) =>

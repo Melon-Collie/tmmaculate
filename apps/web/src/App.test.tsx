@@ -1,10 +1,18 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App.tsx";
-import type { Invite, League, LeagueSummary, Me } from "./api.ts";
+import type {
+  Invite,
+  League,
+  LeaguePlayer,
+  LeagueSummary,
+  Me,
+  RosterMove,
+  TeamRoster,
+} from "./api.ts";
 import { safeNext } from "./session.ts";
 
 const ANA: Me = { id: "u-ana", name: "Ana", email: "ana@example.com", emailVerified: true };
@@ -16,13 +24,14 @@ const LEAGUE: League = {
   name: "Friday Night Hoops",
   sport: "nba",
   maxTeams: 10,
+  rosterSize: 2,
   scoringRules: { points: 1, rebounds: 1.2, turnovers: -1 },
   commissionerId: ANA.id,
   inviteCode: "pZ3kq0Vt8sXw",
   createdAt: "2026-12-05T12:00:00.000Z",
   teams: [
-    { id: 1, name: "Bricklayers", owner: { id: ANA.id, name: "Ana" } },
-    { id: 2, name: "Airballs", owner: { id: BEN.id, name: "Ben" } },
+    { id: 1, name: "Bricklayers", owner: { id: ANA.id, name: "Ana" }, playerCount: 1 },
+    { id: 2, name: "Airballs", owner: { id: BEN.id, name: "Ben" }, playerCount: 0 },
   ],
 };
 
@@ -73,6 +82,7 @@ const authError = (code: string, message: string, status = 400) =>
 function open(path: string, given: Record<string, Answer>) {
   const answers: Record<string, Answer> = {
     "GET /api/v1/instance": () => Response.json({ emailEnabled: true }),
+    "GET /api/v1/leagues/7/moves": () => Response.json({ moves: [] }),
     ...given,
   };
   const sent: { request: string; body: unknown }[] = [];
@@ -218,7 +228,10 @@ describe("an invite link", () => {
   it("lets a signed-in visitor name a team and join", async () => {
     const joined: League = {
       ...LEAGUE,
-      teams: [...LEAGUE.teams, { id: 3, name: "Latecomers", owner: { id: "u-cy", name: "Cy" } }],
+      teams: [
+        ...LEAGUE.teams,
+        { id: 3, name: "Latecomers", owner: { id: "u-cy", name: "Cy" }, playerCount: 0 },
+      ],
     };
     const { sent, user } = open("/join/pZ3kq0Vt8sXw", {
       "GET /api/v1/me": () =>
@@ -334,6 +347,7 @@ describe("league settings", () => {
         body: {
           name: "Friday Night Hoops",
           maxTeams: 10,
+          rosterSize: 2,
           scoringRules: { points: 1, rebounds: 1.2, blocks: 3.5 },
         },
       },
@@ -573,5 +587,254 @@ describe("your account", () => {
     open("/account", { "GET /api/v1/me": unauthenticated });
     await screen.findByRole("heading", { name: "Sign in" });
     expect(address()).toBe("/sign-in?next=%2Faccount");
+  });
+});
+
+const player = (id: number, name: string, extra: Partial<LeaguePlayer> = {}): LeaguePlayer => ({
+  id,
+  name,
+  position: "G",
+  nbaTeam: "BOS",
+  injury: null,
+  fantasyTeam: null,
+  gamesPlayed: 2,
+  fantasyPoints: 50,
+  fantasyPointsPerGame: 25,
+  ...extra,
+});
+const SAM = player(11, "Sam Fixture");
+const RORY = player(12, "Rory Mock", {
+  position: "C",
+  nbaTeam: "DET",
+  injury: "day_to_day",
+  gamesPlayed: 0,
+  fantasyPoints: 0,
+  fantasyPointsPerGame: null,
+});
+const KIT = player(13, "Kit Unreal", { fantasyTeam: { id: 2, name: "Airballs" } });
+
+const FREE_AGENTS =
+  "GET /api/v1/leagues/7/players?availability=available&sort=points&limit=50&offset=0";
+
+describe("the players page", () => {
+  it("lists free agents with what they are worth in this league", async () => {
+    open("/leagues/7/players", {
+      "GET /api/v1/me": () => Response.json(BEN),
+      "GET /api/v1/leagues/7": () => Response.json(LEAGUE),
+      [FREE_AGENTS]: () => Response.json({ players: [SAM, RORY], total: 2 }),
+    });
+
+    const rows = await screen.findAllByRole("listitem");
+    expect(rows[0]?.textContent).toContain("Sam Fixture");
+    expect(rows[0]?.textContent).toContain("BOS · G");
+    expect(rows[0]?.textContent).toContain("25.0 a game · 50.0 pts");
+    expect(rows[1]?.textContent).toContain("DET · C · Day-to-day");
+    expect(rows[1]?.textContent).toContain("No games yet");
+    expect(screen.getByText(/Adding to/).textContent).toContain(
+      "Airballs, which has 0 of 2 players.",
+    );
+  });
+
+  it("adds a free agent to your team", async () => {
+    let added = false;
+    const league = (): League => ({
+      ...LEAGUE,
+      teams: LEAGUE.teams.map((team) =>
+        team.id === 2 && added ? { ...team, playerCount: 1 } : team,
+      ),
+    });
+    const { sent, user } = open("/leagues/7/players", {
+      "GET /api/v1/me": () => Response.json(BEN),
+      "GET /api/v1/leagues/7": () => Response.json(league()),
+      [FREE_AGENTS]: () =>
+        Response.json(added ? { players: [RORY], total: 1 } : { players: [SAM, RORY], total: 2 }),
+      "POST /api/v1/leagues/7/teams/2/players": () => {
+        added = true;
+        return Response.json({}, { status: 201 });
+      },
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Add Sam Fixture" }));
+
+    expect(sent).toEqual([
+      { request: "POST /api/v1/leagues/7/teams/2/players", body: { playerId: 11 } },
+    ]);
+    await screen.findByText(/which has 1 of 2 players/);
+    expect(screen.queryByRole("button", { name: "Add Sam Fixture" })).toBeNull();
+  });
+
+  it("says who already has a player, and why you cannot add when your roster is full", async () => {
+    const everyone = "GET /api/v1/leagues/7/players?availability=all&sort=points&limit=50&offset=0";
+    const full: League = {
+      ...LEAGUE,
+      teams: LEAGUE.teams.map((team) => ({ ...team, playerCount: 2 })),
+    };
+    const { user } = open("/leagues/7/players", {
+      "GET /api/v1/me": () => Response.json(BEN),
+      "GET /api/v1/leagues/7": () => Response.json(full),
+      [FREE_AGENTS]: () => Response.json({ players: [SAM], total: 1 }),
+      [everyone]: () => Response.json({ players: [SAM, KIT], total: 2 }),
+    });
+
+    const addSam = await screen.findByRole("button", { name: "Add Sam Fixture" });
+    expect((addSam as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText(/Drop one to make room/)).toBeDefined();
+
+    await user.selectOptions(screen.getByLabelText("Show"), "Everyone");
+    const kit = (await screen.findByText("Kit Unreal")).closest("li");
+    expect(kit?.textContent).toContain("Airballs");
+    expect(within(kit as HTMLElement).queryByRole("button")).toBeNull();
+  });
+
+  it("searches, filters and shows more", async () => {
+    const asked: string[] = [];
+    const page = (players: LeaguePlayer[], total: number) => (): Response =>
+      Response.json({ players, total });
+    const { user } = open("/leagues/7/players", {
+      "GET /api/v1/me": () => Response.json(BEN),
+      "GET /api/v1/leagues/7": () => Response.json(LEAGUE),
+      [FREE_AGENTS]: page([SAM], 51),
+      "GET /api/v1/leagues/7/players?availability=available&sort=points&limit=50&offset=50": () => {
+        asked.push("second page");
+        return Response.json({ players: [RORY], total: 51 });
+      },
+      "GET /api/v1/leagues/7/players?availability=available&sort=points&limit=50&offset=0&position=C":
+        page([RORY], 1),
+      "GET /api/v1/leagues/7/players?availability=available&sort=points&limit=50&offset=0&search=zz&position=C":
+        page([], 0),
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Show more" }));
+    expect(await screen.findByText("Rory Mock")).toBeDefined();
+    expect(asked).toEqual(["second page"]);
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+
+    await user.selectOptions(screen.getByLabelText("Position"), "Centers");
+    await waitFor(() => expect(screen.queryByText("Sam Fixture")).toBeNull());
+
+    await user.type(screen.getByLabelText("Search by name"), "zz");
+    expect(await screen.findByText("No players match.")).toBeDefined();
+  });
+
+  it("lets the commissioner choose which team to add to", async () => {
+    const { sent, user } = open("/leagues/7/players", {
+      "GET /api/v1/me": () => Response.json(ANA),
+      "GET /api/v1/leagues/7": () => Response.json(LEAGUE),
+      [FREE_AGENTS]: () => Response.json({ players: [SAM], total: 1 }),
+      "POST /api/v1/leagues/7/teams/2/players": () => Response.json({}, { status: 201 }),
+    });
+
+    const teamChoice = await screen.findByLabelText("Team to add players to");
+    expect((teamChoice as HTMLSelectElement).value).toBe("1");
+    await user.selectOptions(teamChoice, "Airballs");
+    expect(address()).toBe("/leagues/7/players?team=2");
+    await user.click(screen.getByRole("button", { name: "Add Sam Fixture" }));
+
+    expect(sent[0]).toEqual({
+      request: "POST /api/v1/leagues/7/teams/2/players",
+      body: { playerId: 11 },
+    });
+  });
+});
+
+describe("a team's page", () => {
+  const roster = (players: LeaguePlayer[]): TeamRoster => ({
+    id: 2,
+    leagueId: 7,
+    name: "Airballs",
+    owner: { id: BEN.id, name: "Ben" },
+    rosterSize: 2,
+    players,
+  });
+  const answers = (me: Me, players: LeaguePlayer[]) => ({
+    "GET /api/v1/me": () => Response.json(me),
+    "GET /api/v1/leagues/7": () => Response.json(LEAGUE),
+    "GET /api/v1/leagues/7/teams/2": () => Response.json(roster(players)),
+  });
+
+  it("shows the roster, and lets its owner drop a player", async () => {
+    vi.stubGlobal("confirm", () => true);
+    let players = [SAM, KIT];
+    const { user } = open("/leagues/7/teams/2", {
+      ...answers(BEN, players),
+      "GET /api/v1/leagues/7/teams/2": () => Response.json(roster(players)),
+      "DELETE /api/v1/leagues/7/teams/2/players/11": () => {
+        players = [KIT];
+        return Response.json(roster(players));
+      },
+    });
+
+    expect(await screen.findByRole("heading", { name: "Airballs" })).toBeDefined();
+    expect(screen.getByText("Your team · 2 of 2 players")).toBeDefined();
+    await user.click(screen.getByRole("button", { name: "Drop Sam Fixture" }));
+
+    expect(await screen.findByText("Your team · 1 of 2 players")).toBeDefined();
+    expect(screen.queryByText("Sam Fixture")).toBeNull();
+    expect(screen.getByRole("link", { name: "Add players" }).getAttribute("href")).toBe(
+      "/leagues/7/players?team=2",
+    );
+  });
+
+  it("is read-only for another member, and editable for the commissioner", async () => {
+    const cy: Me = { id: "u-cy", name: "Cy", email: "cy@example.com", emailVerified: true };
+    open("/leagues/7/teams/2", answers(cy, [SAM]));
+    expect(await screen.findByText("Ben · 1 of 2 players")).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Drop Sam Fixture" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Add players" })).toBeNull();
+    cleanup();
+
+    open("/leagues/7/teams/2", answers(ANA, [SAM]));
+    expect(await screen.findByRole("button", { name: "Drop Sam Fixture" })).toBeDefined();
+  });
+
+  it("says so when the team has nobody yet", async () => {
+    open("/leagues/7/teams/2", answers(BEN, []));
+    expect(await screen.findByText("You have no players yet.")).toBeDefined();
+  });
+});
+
+describe("rosters on the league page", () => {
+  it("links each team to its roster and shows the latest moves", async () => {
+    const moves: RosterMove[] = [
+      {
+        id: 2,
+        kind: "drop",
+        teamName: "Airballs",
+        player: { id: 13, name: "Kit Unreal" },
+        byCommissioner: true,
+        at: "2026-12-05T18:00:00.000Z",
+      },
+      {
+        id: 1,
+        kind: "add",
+        teamName: "Bricklayers",
+        player: { id: 11, name: "Sam Fixture" },
+        byCommissioner: false,
+        at: "2026-12-04T18:00:00.000Z",
+      },
+    ];
+    open("/leagues/7", {
+      "GET /api/v1/me": () => Response.json(BEN),
+      "GET /api/v1/leagues/7": () => Response.json(LEAGUE),
+      "GET /api/v1/leagues/7/moves": () => Response.json({ moves }),
+    });
+
+    const team = await screen.findByRole("link", { name: "Bricklayers" });
+    expect(team.getAttribute("href")).toBe("/leagues/7/teams/1");
+    expect(team.closest("li")?.textContent).toContain("1 player");
+    expect(screen.getByRole("link", { name: "Players" }).getAttribute("href")).toBe(
+      "/leagues/7/players",
+    );
+
+    const history = within(
+      await screen
+        .findByRole("heading", { name: "Recent moves" })
+        .then((heading) => heading.parentElement as HTMLElement),
+    );
+    const [latest, earlier] = history.getAllByRole("listitem");
+    expect(latest?.textContent).toContain("Airballs dropped Kit Unreal");
+    expect(latest?.textContent).toContain("by the commissioner");
+    expect(earlier?.textContent).toContain("Bricklayers added Sam Fixture");
+    expect(earlier?.textContent).not.toContain("commissioner");
   });
 });

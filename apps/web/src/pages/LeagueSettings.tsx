@@ -12,6 +12,7 @@ function SettingsForm({ league }: { league: League }) {
   const queryClient = useQueryClient();
   const [name, setName] = useState(league.name);
   const [maxTeams, setMaxTeams] = useState(String(league.maxTeams));
+  const [rosterSize, setRosterSize] = useState(String(league.rosterSize));
   const [scoring, setScoring] = useState(() => draftOf(league.scoringRules));
 
   const save = useMutation({
@@ -19,6 +20,7 @@ function SettingsForm({ league }: { league: League }) {
       api.updateLeague(league.id, {
         name,
         maxTeams: Number(maxTeams),
+        rosterSize: Number(rosterSize),
         scoringRules: rulesOf(scoring),
       }),
     onSuccess: async (updated) => {
@@ -59,6 +61,16 @@ function SettingsForm({ league }: { league: League }) {
           max={30}
           value={maxTeams}
           onChange={(event) => setMaxTeams(event.target.value)}
+          required
+        />
+        <Field
+          label="Players per team"
+          hint="The most players one team can hold."
+          type="number"
+          min={1}
+          max={30}
+          value={rosterSize}
+          onChange={(event) => setRosterSize(event.target.value)}
           required
         />
         <ScoringEditor draft={scoring} onChange={setScoring} />

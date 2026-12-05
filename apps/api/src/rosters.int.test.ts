@@ -1,0 +1,470 @@
+// Players and rosters end to end: the real app and Postgres, with a small
+// made-up NBA in the tables.
+import type { StatLine } from "@tmmaculate/scoring";
+import { sql } from "drizzle-orm";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { createApp } from "./app.ts";
+import { createAuth } from "./auth.ts";
+import type { League, LeaguePlayer, LeaguePlayerList, RosterMove, TeamRoster } from "./contract.ts";
+import { createDb } from "./db/client.ts";
+import { games, playerGameStats, playerInjuries, players, teams } from "./db/schema.ts";
+import { loadEnv } from "./env.ts";
+import { createRosterService, toPosition } from "./leagues/rosters.ts";
+import { createLeagueService } from "./leagues/service.ts";
+import { MIGRATIONS_DIR } from "./paths.ts";
+import { TEST_ORIGIN, testBrowser } from "./testing.ts";
+
+const database = createDb(loadEnv().DATABASE_URL);
+const { db } = database;
+
+const auth = createAuth({
+  db,
+  secret: "a-secret-for-tests-that-is-long-enough",
+  appUrl: TEST_ORIGIN,
+  trustedOrigins: [],
+});
+const app = createApp({
+  pingDb: database.ping,
+  authHandler: auth.handler,
+  getUser: auth.getUser,
+  trustedOrigins: [TEST_ORIGIN],
+  emailEnabled: false,
+  leagues: createLeagueService(db),
+  rosters: createRosterService(db),
+});
+
+/** Ids of the made-up players, by first name. */
+let nba: Record<"sam" | "devon" | "rory" | "kit" | "lee" | "max", number>;
+
+/**
+ * Two NBA teams and six players. This season (2027) has two regular season
+ * games, one preseason game and one playoff game; last season has one game.
+ * Under the default rules a point is worth 1 and a rebound 1.2.
+ */
+async function seedNba() {
+  const [bos, det] = await db
+    .insert(teams)
+    .values([
+      { abbreviation: "BOS", location: "Boston", name: "Celtics" },
+      { abbreviation: "DET", location: "Detroit", name: "Pistons" },
+    ])
+    .returning({ id: teams.id });
+  if (!bos || !det) throw new Error("teams were not inserted");
+
+  const inserted = await db
+    .insert(players)
+    .values([
+      { fullName: "Sam Fixture", teamId: bos.id, position: "G" },
+      { fullName: "Devon Sample", teamId: bos.id, position: "PF" },
+      { fullName: "Rory Mock", teamId: det.id, position: "C" },
+      { fullName: "Kit Ünreal", teamId: det.id, position: "SG" },
+      { fullName: "Lee Benchwarmer", teamId: det.id, position: "F" },
+      { fullName: "Max Unsigned", teamId: null, position: null },
+    ])
+    .returning({ id: players.id });
+  const [sam, devon, rory, kit, lee, max] = inserted.map((row) => row.id);
+  if (!sam || !devon || !rory || !kit || !lee || !max) throw new Error("players missing");
+  nba = { sam, devon, rory, kit, lee, max };
+
+  const game = (season: number, stage: "preseason" | "regular" | "playoffs", day: string) => ({
+    season,
+    stage,
+    gameDay: day,
+    startsAt: new Date(`${day}T00:00:00Z`),
+    status: "final" as const,
+    homeTeamId: bos.id,
+    awayTeamId: det.id,
+  });
+  const [pre, first, second, playoff, lastYear] = await db
+    .insert(games)
+    .values([
+      game(2027, "preseason", "2026-10-05"),
+      game(2027, "regular", "2026-10-25"),
+      game(2027, "regular", "2026-11-02"),
+      game(2027, "playoffs", "2027-04-20"),
+      game(2026, "regular", "2025-11-02"),
+    ])
+    .returning({ id: games.id });
+  if (!pre || !first || !second || !playoff || !lastYear) throw new Error("games missing");
+
+  const line = (gameId: number, playerId: number, stats: StatLine, didNotPlay = false) => ({
+    gameId,
+    playerId,
+    teamId: playerId === sam || playerId === devon ? bos.id : det.id,
+    starter: !didNotPlay,
+    didNotPlay,
+    minutes: didNotPlay ? 0 : 30,
+    stats,
+    isFinal: true,
+    sourceProvider: "test",
+  });
+  await db.insert(playerGameStats).values([
+    // Sam: 20 + 30 points over two games that count, and noise that must not.
+    line(first.id, sam, { points: 20 }),
+    line(second.id, sam, { points: 30 }),
+    line(pre.id, sam, { points: 99 }),
+    line(playoff.id, sam, { points: 99 }),
+    line(lastYear.id, sam, { points: 99 }),
+    // Devon: 10 points and 5 rebounds (6 fantasy points) in his one game.
+    line(first.id, devon, { points: 10, rebounds: 5 }),
+    // Rory played one game and sat out the other.
+    line(first.id, rory, { points: 12 }),
+    line(second.id, rory, {}, true),
+    // Kit: more per game than Sam, less in all.
+    line(second.id, kit, { points: 40 }),
+  ]);
+
+  await db.insert(playerInjuries).values({
+    playerId: rory,
+    status: "day_to_day",
+    rawStatus: "Day-To-Day",
+    sourceProvider: "test",
+  });
+}
+
+beforeAll(() => database.migrate(MIGRATIONS_DIR));
+afterAll(() => database.close());
+beforeEach(async () => {
+  await db.execute(sql`truncate users, leagues, teams, players, games restart identity cascade`);
+  await seedNba();
+});
+
+type Browser = ReturnType<typeof testBrowser>;
+
+async function signedUp(name: string) {
+  const user = testBrowser(app);
+  const res = await user.post("/api/auth/sign-up/email", {
+    name,
+    email: `${name.toLowerCase()}@example.com`,
+    password: "correct horse battery",
+  });
+  expect(res.status).toBe(200);
+  return user;
+}
+
+/** Ana's league with Ben in it. Rosters hold three players unless `extra` says otherwise. */
+async function leagueOfTwo(extra: object = {}) {
+  const ana = await signedUp("Ana");
+  const created = await ana.post("/api/v1/leagues", {
+    name: "Friday Night Hoops",
+    teamName: "Bricklayers",
+    rosterSize: 3,
+    ...extra,
+  });
+  expect(created.status).toBe(201);
+  const league = (await created.json()) as League;
+  const ben = await signedUp("Ben");
+  const joined = await ben.post(`/api/v1/invites/${league.inviteCode}/join`, {
+    teamName: "Airballs",
+  });
+  const teamsNow = ((await joined.json()) as League).teams;
+  const base = `/api/v1/leagues/${league.id}`;
+  return {
+    ana,
+    ben,
+    league,
+    base,
+    anaTeam: `${base}/teams/${teamsNow[0]?.id}`,
+    benTeam: `${base}/teams/${teamsNow[1]?.id}`,
+  };
+}
+
+const add = (user: Browser, team: string, playerId: number) =>
+  user.post(`${team}/players`, { playerId });
+const listed = async (user: Browser, path: string) =>
+  (await (await user.get(path)).json()) as LeaguePlayerList;
+const names = (list: { players: LeaguePlayer[] }) => list.players.map((player) => player.name);
+const errorOf = async (res: Response) =>
+  ((await res.json()) as { error: { code: string; message: string } }).error;
+
+describe("positions", () => {
+  it("fold a data source's labels into G, F and C", () => {
+    expect(["G", "PG", "sg"].map(toPosition)).toEqual(["G", "G", "G"]);
+    expect(["F", "SF", "PF"].map(toPosition)).toEqual(["F", "F", "F"]);
+    expect(toPosition("C")).toBe("C");
+    expect([null, "", "UTIL"].map(toPosition)).toEqual([null, null, null]);
+  });
+});
+
+describe("the player list", () => {
+  it("shows each player's fantasy points for this regular season, best first", async () => {
+    const { ana, base } = await leagueOfTwo();
+    const list = await listed(ana, `${base}/players`);
+
+    expect(list.total).toBe(6);
+    expect(names(list)).toEqual([
+      "Sam Fixture",
+      "Kit Ünreal",
+      "Devon Sample",
+      "Rory Mock",
+      "Lee Benchwarmer",
+      "Max Unsigned",
+    ]);
+    expect(list.players[0]).toEqual({
+      id: nba.sam,
+      name: "Sam Fixture",
+      position: "G",
+      nbaTeam: "BOS",
+      injury: null,
+      fantasyTeam: null,
+      gamesPlayed: 2,
+      fantasyPoints: 50,
+      fantasyPointsPerGame: 25,
+    });
+    // 10 points and 5 rebounds at 1.2 each.
+    expect(list.players[2]).toMatchObject({ position: "F", fantasyPoints: 16, gamesPlayed: 1 });
+    // A game sat out is not a game played.
+    expect(list.players[3]).toMatchObject({
+      injury: "day_to_day",
+      gamesPlayed: 1,
+      fantasyPointsPerGame: 12,
+    });
+    expect(list.players[5]).toEqual({
+      id: nba.max,
+      name: "Max Unsigned",
+      position: null,
+      nbaTeam: null,
+      injury: null,
+      fantasyTeam: null,
+      gamesPlayed: 0,
+      fantasyPoints: 0,
+      fantasyPointsPerGame: null,
+    });
+  });
+
+  it("scores with the league's own rules", async () => {
+    const { ana, base } = await leagueOfTwo({ scoringRules: { points: 0.5, rebounds: 2 } });
+    const list = await listed(ana, `${base}/players`);
+    const devon = list.players.find((player) => player.id === nba.devon);
+    expect(devon?.fantasyPoints).toBe(15);
+    expect(list.players.find((player) => player.id === nba.sam)?.fantasyPoints).toBe(25);
+  });
+
+  it("searches by name without minding accents, and filters by position", async () => {
+    const { ana, base } = await leagueOfTwo();
+    expect(names(await listed(ana, `${base}/players?search=unreal`))).toEqual(["Kit Ünreal"]);
+    expect(names(await listed(ana, `${base}/players?search=SAM`))).toEqual([
+      "Sam Fixture",
+      "Devon Sample",
+    ]);
+    expect(names(await listed(ana, `${base}/players?position=G`))).toEqual([
+      "Sam Fixture",
+      "Kit Ünreal",
+    ]);
+    expect(names(await listed(ana, `${base}/players?position=C`))).toEqual(["Rory Mock"]);
+  });
+
+  it("sorts by average or name, and pages", async () => {
+    const { ana, base } = await leagueOfTwo();
+    expect(names(await listed(ana, `${base}/players?sort=average`)).slice(0, 2)).toEqual([
+      "Kit Ünreal",
+      "Sam Fixture",
+    ]);
+    expect(names(await listed(ana, `${base}/players?sort=name`))[0]).toBe("Devon Sample");
+
+    const page = await listed(ana, `${base}/players?limit=2&offset=2`);
+    expect(page.total).toBe(6);
+    expect(names(page)).toEqual(["Devon Sample", "Rory Mock"]);
+    expect((await ana.get(`${base}/players?limit=500`)).status).toBe(400);
+  });
+
+  it("says who has whom, and can show only free agents or only rostered players", async () => {
+    const { ana, ben, base, anaTeam } = await leagueOfTwo();
+    await add(ana, anaTeam, nba.sam);
+
+    const all = await listed(ben, `${base}/players`);
+    expect(all.players[0]?.fantasyTeam).toMatchObject({ name: "Bricklayers" });
+    expect(names(await listed(ben, `${base}/players?availability=rostered`))).toEqual([
+      "Sam Fixture",
+    ]);
+    const free = await listed(ben, `${base}/players?availability=available`);
+    expect(free.total).toBe(5);
+    expect(names(free)).not.toContain("Sam Fixture");
+  });
+
+  it("is only for people in the league", async () => {
+    const { base } = await leagueOfTwo();
+    const cy = await signedUp("Cy");
+    expect((await cy.get(`${base}/players`)).status).toBe(404);
+    expect((await testBrowser(app).get(`${base}/players`)).status).toBe(401);
+  });
+});
+
+describe("adding and dropping", () => {
+  it("puts a free agent on your team and takes him off again", async () => {
+    const { ana, league, anaTeam } = await leagueOfTwo();
+
+    const added = await add(ana, anaTeam, nba.sam);
+    expect(added.status).toBe(201);
+    const roster = (await added.json()) as TeamRoster;
+    expect(roster).toMatchObject({
+      leagueId: league.id,
+      name: "Bricklayers",
+      owner: { name: "Ana" },
+      rosterSize: 3,
+    });
+    expect(names(roster)).toEqual(["Sam Fixture"]);
+    expect(roster.players[0]?.fantasyPoints).toBe(50);
+
+    const dropped = await ana.delete(`${anaTeam}/players/${nba.sam}`);
+    expect(dropped.status).toBe(200);
+    expect(names((await dropped.json()) as TeamRoster)).toEqual([]);
+    expect((await ana.delete(`${anaTeam}/players/${nba.sam}`)).status).toBe(404);
+  });
+
+  it("lists a team's players best first, to anyone in the league", async () => {
+    const { ana, ben, anaTeam } = await leagueOfTwo();
+    await add(ana, anaTeam, nba.rory);
+    await add(ana, anaTeam, nba.sam);
+
+    const seen = (await (await ben.get(anaTeam)).json()) as TeamRoster;
+    expect(names(seen)).toEqual(["Sam Fixture", "Rory Mock"]);
+    const league = (await (await ben.get(`/api/v1/leagues/${seen.leagueId}`)).json()) as League;
+    expect(league.teams.map((team) => team.playerCount)).toEqual([2, 0]);
+    expect(league.rosterSize).toBe(3);
+  });
+
+  it("gives a player to whoever adds him first", async () => {
+    const { ana, ben, anaTeam, benTeam } = await leagueOfTwo();
+    expect((await add(ana, anaTeam, nba.sam)).status).toBe(201);
+
+    const second = await add(ben, benTeam, nba.sam);
+    expect(second.status).toBe(409);
+    expect((await errorOf(second)).message).toBe("Sam Fixture is already on Bricklayers.");
+    expect((await errorOf(await add(ana, anaTeam, nba.sam))).message).toBe(
+      "Sam Fixture is already on this team.",
+    );
+  });
+
+  it("lets only one of two teams get a player they add at the same moment", async () => {
+    const { ana, ben, anaTeam, benTeam } = await leagueOfTwo();
+    const results = await Promise.all([add(ana, anaTeam, nba.kit), add(ben, benTeam, nba.kit)]);
+    expect(results.map((res) => res.status).sort()).toEqual([201, 409]);
+  });
+
+  it("stops at the league's roster size", async () => {
+    const { ana, anaTeam } = await leagueOfTwo();
+    for (const id of [nba.sam, nba.devon, nba.rory]) {
+      expect((await add(ana, anaTeam, id)).status).toBe(201);
+    }
+    const fourth = await add(ana, anaTeam, nba.kit);
+    expect(fourth.status).toBe(409);
+    expect((await errorOf(fourth)).message).toBe(
+      "Bricklayers has 3 players, the most this league allows. Drop one first.",
+    );
+
+    await ana.delete(`${anaTeam}/players/${nba.devon}`);
+    expect((await add(ana, anaTeam, nba.kit)).status).toBe(201);
+  });
+
+  it("keeps the same player available in another league", async () => {
+    const { ana, anaTeam } = await leagueOfTwo();
+    await add(ana, anaTeam, nba.sam);
+
+    const other = await ana.post("/api/v1/leagues", {
+      name: "Second League",
+      teamName: "Reserves",
+    });
+    const league = (await other.json()) as League;
+    const team = `/api/v1/leagues/${league.id}/teams/${league.teams[0]?.id}`;
+    expect((await add(ana, team, nba.sam)).status).toBe(201);
+    // And a team cannot be reached through a league it is not in.
+    const { leagueId } = (await (await ana.get(anaTeam)).json()) as TeamRoster;
+    const mixed = `/api/v1/leagues/${leagueId}/teams/${league.teams[0]?.id}`;
+    expect((await add(ana, mixed, nba.kit)).status).toBe(404);
+  });
+
+  it("lets the commissioner, and nobody else, change someone else's roster", async () => {
+    const { ana, ben, anaTeam, benTeam } = await leagueOfTwo();
+
+    expect((await add(ben, anaTeam, nba.sam)).status).toBe(403);
+    expect((await add(ana, benTeam, nba.sam)).status).toBe(201);
+    expect((await ben.delete(`${benTeam}/players/${nba.sam}`)).status).toBe(200);
+
+    await add(ana, anaTeam, nba.kit);
+    expect((await ben.delete(`${anaTeam}/players/${nba.kit}`)).status).toBe(403);
+    await add(ben, benTeam, nba.rory);
+    expect((await ana.delete(`${benTeam}/players/${nba.rory}`)).status).toBe(200);
+  });
+
+  it("refuses players and teams that do not exist, outsiders, and other sites", async () => {
+    const { ana, base, anaTeam } = await leagueOfTwo();
+    expect((await add(ana, anaTeam, 9999)).status).toBe(404);
+    expect((await add(ana, `${base}/teams/9999`, nba.sam)).status).toBe(404);
+    expect((await ana.post(`${anaTeam}/players`, { playerId: "sam" })).status).toBe(400);
+
+    const cy = await signedUp("Cy");
+    expect((await add(cy, anaTeam, nba.sam)).status).toBe(404);
+    expect((await cy.get(anaTeam)).status).toBe(404);
+    expect((await add(testBrowser(app), anaTeam, nba.sam)).status).toBe(401);
+
+    const crossSite = await ana.postFrom("https://evil.example", `${anaTeam}/players`, {
+      playerId: nba.sam,
+    });
+    expect(crossSite.status).toBe(403);
+  });
+});
+
+describe("the league's history of moves", () => {
+  it("lists adds and drops, newest first, and marks the commissioner's", async () => {
+    const { ana, ben, base, anaTeam, benTeam } = await leagueOfTwo();
+    await add(ana, anaTeam, nba.sam);
+    await add(ana, benTeam, nba.kit);
+    await ben.delete(`${benTeam}/players/${nba.kit}`);
+
+    const { moves } = (await (await ben.get(`${base}/moves`)).json()) as { moves: RosterMove[] };
+    expect(
+      moves.map((move) => [move.kind, move.teamName, move.player.name, move.byCommissioner]),
+    ).toEqual([
+      ["drop", "Airballs", "Kit Ünreal", false],
+      ["add", "Airballs", "Kit Ünreal", true],
+      ["add", "Bricklayers", "Sam Fixture", false],
+    ]);
+    expect(Number.isNaN(Date.parse(moves[0]?.at ?? ""))).toBe(false);
+
+    const latest = (await (await ben.get(`${base}/moves?limit=1`)).json()) as {
+      moves: RosterMove[];
+    };
+    expect(latest.moves).toHaveLength(1);
+    expect((await (await signedUp("Cy")).get(`${base}/moves`)).status).toBe(404);
+  });
+
+  it("outlives a team that leaves, whose players become free agents", async () => {
+    const { ana, ben, base, benTeam } = await leagueOfTwo();
+    await add(ben, benTeam, nba.sam);
+
+    expect((await ben.delete(benTeam)).status).toBe(204);
+
+    const free = await listed(ana, `${base}/players?availability=available`);
+    expect(names(free)).toContain("Sam Fixture");
+    const { moves } = (await (await ana.get(`${base}/moves`)).json()) as { moves: RosterMove[] };
+    expect(moves.map((move) => [move.kind, move.teamName])).toEqual([["add", "Airballs"]]);
+  });
+});
+
+describe("the roster size setting", () => {
+  it("defaults to 13 and can be changed by the commissioner", async () => {
+    const { ana, ben, base } = await leagueOfTwo({ rosterSize: undefined });
+    expect(((await (await ana.get(base)).json()) as League).rosterSize).toBe(13);
+
+    expect((await ben.patch(base, { rosterSize: 5 })).status).toBe(403);
+    const changed = await ana.patch(base, { rosterSize: 5 });
+    expect(((await changed.json()) as League).rosterSize).toBe(5);
+    expect((await ana.patch(base, { rosterSize: 0 })).status).toBe(400);
+    expect((await ana.patch(base, { rosterSize: 31 })).status).toBe(400);
+  });
+
+  it("cannot go below the players a team already has", async () => {
+    const { ana, ben, base, anaTeam, benTeam } = await leagueOfTwo();
+    await add(ana, anaTeam, nba.sam);
+    await add(ben, benTeam, nba.kit);
+    await add(ben, benTeam, nba.rory);
+
+    const res = await ana.patch(base, { rosterSize: 1 });
+    expect(res.status).toBe(409);
+    expect((await errorOf(res)).message).toBe(
+      "Airballs has 2 players. Drop some before making rosters smaller.",
+    );
+    expect((await ana.patch(base, { rosterSize: 2 })).status).toBe(200);
+  });
+});
