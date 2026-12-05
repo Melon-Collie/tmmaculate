@@ -171,6 +171,16 @@ function toIsoUtc(text: string, what: string): string {
   return date.toISOString();
 }
 
+/** ESPN's abbreviations that differ from the standard NBA tricodes. */
+const STANDARD_ABBREVIATIONS: Record<string, string> = {
+  GS: "GSW",
+  NO: "NOP",
+  NY: "NYK",
+  SA: "SAS",
+  UTAH: "UTA",
+  WSH: "WAS",
+};
+
 /** ESPN stat keys that hold a single count. */
 const SINGLE_STATS: Record<string, NbaStatKey> = {
   points: "points",
@@ -261,7 +271,7 @@ export function createEspnProvider({
         sport.leagues.flatMap((league) =>
           league.teams.map(({ team }) => ({
             ref: team.id,
-            abbreviation: team.abbreviation,
+            abbreviation: STANDARD_ABBREVIATIONS[team.abbreviation] ?? team.abbreviation,
             location: team.location,
             name: team.name,
           })),

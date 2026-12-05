@@ -24,6 +24,9 @@ and `CONTRIBUTING.md` for conventions.
   real provider responses. `pnpm --filter @tmmaculate/api probe` runs the
   ESPN adapter against the real API (in a cloud session, prefix it with
   `NODE_USE_ENV_PROXY=1`).
+- `apps/api/src/ingest`: copies provider data into our tables.
+  `pnpm --filter @tmmaculate/api sync [day [day]]` runs it against ESPN and
+  the database in `.env` (same proxy prefix in a cloud session).
 - `apps/web`: React and Vite single-page app.
 - `packages/scoring`: pure scoring rules and math, used by both apps.
 
@@ -37,6 +40,8 @@ and `CONTRIBUTING.md` for conventions.
 - pnpm rejects packages published in the last day and blocks install scripts
   not listed under `allowBuilds` in `pnpm-workspace.yaml`. Pick an older
   version instead of excluding a package from the policy.
+- Integration test files share one database. They run one file at a time and
+  each must truncate what it uses in `beforeEach`.
 - Every API route goes through `createRoute` so it lands in the OpenAPI
   document; errors use the `ErrorSchema` shape in `apps/api/src/app.ts`.
 

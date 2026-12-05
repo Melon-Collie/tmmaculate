@@ -74,6 +74,30 @@ follows from it:
   matchups and fantasy points are ours to publish. Bulk box scores are not,
   under every licensed provider's terms.
 
+### How NBA data is stored
+
+- **Our own ids everywhere.** `teams`, `players` and `games` have ids we
+  assign. Each provider's id for the same thing lives in a mapping table
+  (`team_external_ids` and so on), so adding or switching a provider adds
+  rows and never rewrites ids.
+- **One stat line per player per game** in `player_game_stats`, holding the
+  current truth. The counting stats are a JSON object in the shape
+  `packages/scoring` consumes, so a new category needs no migration.
+- **Corrections are logged, live updates are not.** A line changes freely
+  while its game is live. Once it has been stored from a final box score, any
+  later change is also written to `stat_corrections` with the values before
+  and after.
+- **Syncs are repeatable and all-or-nothing** (`apps/api/src/ingest/sync.ts`).
+  Each fetches first and applies the result in one transaction; a rerun with
+  nothing new writes nothing.
+- **Fantasy points are never stored with the stats.** They are computed from
+  a stat line and a league's rules, so changing rules or receiving a
+  correction cannot leave stale points behind.
+
+Not built yet: syncs run only by hand (`pnpm --filter @tmmaculate/api sync`),
+and a second provider's players are not matched to existing ones (teams are,
+by name).
+
 ## What is not decided yet
 
 Each of these is deliberately left open until a feature needs it.

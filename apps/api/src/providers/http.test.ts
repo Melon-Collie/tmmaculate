@@ -72,4 +72,22 @@ describe("createGetJson", () => {
     );
     expect(await kindOf(getJson("https://example.test/a"))).toBe("invalid_response");
   });
+
+  it("spaces requests out when a minimum interval is set", async () => {
+    const startedAt: number[] = [];
+    const getJson = createGetJson({
+      minIntervalMs: 40,
+      fetch: async () => {
+        startedAt.push(Date.now());
+        return Response.json({});
+      },
+    });
+    await Promise.all([getJson("https://example.test/1"), getJson("https://example.test/2")]);
+    await getJson("https://example.test/3");
+
+    const [first = 0, second = 0, third = 0] = startedAt;
+    // Timers may fire a millisecond or two early.
+    expect(second - first).toBeGreaterThanOrEqual(35);
+    expect(third - second).toBeGreaterThanOrEqual(35);
+  });
 });

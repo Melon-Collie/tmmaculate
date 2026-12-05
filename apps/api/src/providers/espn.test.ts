@@ -47,6 +47,16 @@ describe("getTeams", () => {
     ]);
     expect(urls).toEqual(["https://site.api.espn.com/apis/site/v2/sports/basketball/nba/teams"]);
   });
+
+  it("converts ESPN's own abbreviations to the standard tricodes", async () => {
+    const body = await broken("teams", (b) => {
+      const [first, second] = b.sports[0].leagues[0].teams;
+      first.team.abbreviation = "GS";
+      second.team.abbreviation = "UTAH";
+    });
+    const teams = await providerReturning(body).provider.getTeams();
+    expect(teams.map((team) => team.abbreviation)).toEqual(["GSW", "UTA"]);
+  });
 });
 
 describe("getRoster", () => {

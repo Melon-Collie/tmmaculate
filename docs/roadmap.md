@@ -16,14 +16,13 @@ database migrations, generated OpenAPI document.
 
 ## 2. NBA data
 
-- Done: provider research, the `StatsProvider` interface and an ESPN adapter
-  (teams, rosters, games, box scores, injuries).
-- Tables for teams, players and games with our own ids, and a mapping from
-  each provider's ids to them.
-- Ingest teams, players and the schedule.
-- Ingest box scores, first after games finish, then live by polling.
-- Detect and record stat corrections after games end.
-- balldontlie adapter.
+- Done: provider research, the `StatsProvider` interface and an ESPN adapter.
+- Done: tables with our own ids and provider-id mappings; syncing teams,
+  rosters, games and box scores by hand; a log of stat corrections.
+- Run syncs on a schedule, and poll live games.
+- Re-fetch finished games for a week to pick up corrections.
+- Backfill the season so far.
+- balldontlie adapter, and matching its players to existing ones.
 
 ## 3. Scoring
 

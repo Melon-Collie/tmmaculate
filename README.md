@@ -21,14 +21,15 @@ pnpm dev
 The web app is at http://localhost:5173 and the API at http://localhost:3000.
 The API's OpenAPI document is at http://localhost:3000/api/openapi.json.
 
-| Command            | What it does                                                |
-| ------------------ | ----------------------------------------------------------- |
-| `pnpm dev`         | API and web app with reload                                 |
-| `pnpm check`       | Lint, typecheck and unit tests                              |
-| `pnpm test:int`    | Integration tests against the Postgres in `.env`            |
-| `pnpm format`      | Fix formatting and lint issues                              |
-| `pnpm build`       | Production builds of the API and web app                    |
-| `pnpm db:generate` | Write a migration after editing `apps/api/src/db/schema.ts` |
+| Command                              | What it does                                                         |
+| ------------------------------------ | -------------------------------------------------------------------- |
+| `pnpm dev`                           | API and web app with reload                                          |
+| `pnpm check`                         | Lint, typecheck and unit tests                                       |
+| `pnpm test:int`                      | Integration tests against the Postgres in `.env`                     |
+| `pnpm format`                        | Fix formatting and lint issues                                       |
+| `pnpm build`                         | Production builds of the API and web app                             |
+| `pnpm db:generate`                   | Write a migration after editing `apps/api/src/db/schema.ts`          |
+| `pnpm --filter @tmmaculate/api sync` | Load NBA teams, players, games and box scores from ESPN (unofficial) |
 
 ## Self-host it
 

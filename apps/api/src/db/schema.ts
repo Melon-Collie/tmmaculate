@@ -1,5 +1,189 @@
-// Drizzle table definitions live here. After changing this file, run
-// `pnpm db:generate` and commit the SQL it writes to ../../drizzle.
+// Drizzle table definitions. After changing this file, run `pnpm db:generate`
+// and commit the SQL it writes to ../../drizzle.
 //
-// There are no tables yet.
-export {};
+// Column names are written in camelCase here and stored in snake_case (see the
+// `casing` option in client.ts and drizzle.config.ts).
+import type { StatLine } from "@tmmaculate/scoring";
+import {
+  boolean,
+  date,
+  index,
+  integer,
+  jsonb,
+  pgEnum,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  unique,
+} from "drizzle-orm/pg-core";
+
+const createdAt = () => timestamp({ withTimezone: true }).notNull().defaultNow();
+const updatedAt = () => timestamp({ withTimezone: true }).notNull().defaultNow();
+
+export const teams = pgTable("teams", {
+  id: integer().primaryKey().generatedAlwaysAsIdentity(),
+  /** Standard tricode, e.g. "GSW". */
+  abbreviation: text().notNull(),
+  /** "Golden State" */
+  location: text().notNull(),
+  /** "Warriors". Unique, and how teams are matched across providers. */
+  name: text().notNull().unique(),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+export const players = pgTable(
+  "players",
+  {
+    id: integer().primaryKey().generatedAlwaysAsIdentity(),
+    fullName: text().notNull(),
+    /** Current team; null for a free agent. */
+    teamId: integer().references(() => teams.id),
+    /** The provider's position label for now ("G", "PF"); not yet normalized. */
+    position: text(),
+    jersey: text(),
+    birthDate: date(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index().on(t.teamId)],
+);
+
+export const gameStatus = pgEnum("game_status", [
+  "scheduled",
+  "live",
+  "final",
+  "postponed",
+  "cancelled",
+]);
+
+export const games = pgTable(
+  "games",
+  {
+    id: integer().primaryKey().generatedAlwaysAsIdentity(),
+    /** The league game day in US Eastern time, which is what a "day" of fantasy scoring means. */
+    gameDay: date().notNull(),
+    startsAt: timestamp({ withTimezone: true }).notNull(),
+    status: gameStatus().notNull(),
+    homeTeamId: integer()
+      .notNull()
+      .references(() => teams.id),
+    awayTeamId: integer()
+      .notNull()
+      .references(() => teams.id),
+    homeScore: integer(),
+    awayScore: integer(),
+    period: integer(),
+    clock: text(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index().on(t.gameDay)],
+);
+
+// Provider ids never appear on the tables above. Each provider's id for a
+// team, player or game is mapped to ours here, so adding or switching a
+// provider means adding rows, not rewriting ids.
+
+export const teamExternalIds = pgTable(
+  "team_external_ids",
+  {
+    provider: text().notNull(),
+    externalId: text().notNull(),
+    teamId: integer()
+      .notNull()
+      .references(() => teams.id, { onDelete: "cascade" }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.provider, t.externalId] }),
+    unique("team_external_ids_provider_team_unique").on(t.provider, t.teamId),
+  ],
+);
+
+export const playerExternalIds = pgTable(
+  "player_external_ids",
+  {
+    provider: text().notNull(),
+    externalId: text().notNull(),
+    playerId: integer()
+      .notNull()
+      .references(() => players.id, { onDelete: "cascade" }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.provider, t.externalId] }),
+    unique("player_external_ids_provider_player_unique").on(t.provider, t.playerId),
+  ],
+);
+
+export const gameExternalIds = pgTable(
+  "game_external_ids",
+  {
+    provider: text().notNull(),
+    externalId: text().notNull(),
+    gameId: integer()
+      .notNull()
+      .references(() => games.id, { onDelete: "cascade" }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.provider, t.externalId] }),
+    unique("game_external_ids_provider_game_unique").on(t.provider, t.gameId),
+  ],
+);
+
+/** One player's line in one game: the current truth, overwritten as it changes. */
+export const playerGameStats = pgTable(
+  "player_game_stats",
+  {
+    gameId: integer()
+      .notNull()
+      .references(() => games.id, { onDelete: "cascade" }),
+    playerId: integer()
+      .notNull()
+      .references(() => players.id),
+    /** The team the player played for in this game, which may not be their current team. */
+    teamId: integer()
+      .notNull()
+      .references(() => teams.id),
+    starter: boolean().notNull(),
+    didNotPlay: boolean().notNull(),
+    minutes: integer(),
+    stats: jsonb().$type<StatLine>().notNull(),
+    /** Whether this line was last written from a finished game's box score. */
+    isFinal: boolean().notNull(),
+    sourceProvider: text().notNull(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [primaryKey({ columns: [t.gameId, t.playerId] }), index().on(t.playerId)],
+);
+
+/** What a stat line looked like, for the correction log. */
+export interface StatLineSnapshot {
+  teamId: number;
+  starter: boolean;
+  didNotPlay: boolean;
+  minutes: number | null;
+  stats: StatLine;
+}
+
+/**
+ * Append-only log of changes to a stat line after its game was final. Changes
+ * while a game is live are ordinary updates and are not logged.
+ */
+export const statCorrections = pgTable(
+  "stat_corrections",
+  {
+    id: integer().primaryKey().generatedAlwaysAsIdentity(),
+    gameId: integer()
+      .notNull()
+      .references(() => games.id, { onDelete: "cascade" }),
+    playerId: integer()
+      .notNull()
+      .references(() => players.id),
+    previous: jsonb().$type<StatLineSnapshot>().notNull(),
+    current: jsonb().$type<StatLineSnapshot>().notNull(),
+    sourceProvider: text().notNull(),
+    recordedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index().on(t.gameId), index().on(t.playerId)],
+);
