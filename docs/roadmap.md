@@ -21,7 +21,6 @@ database migrations, generated OpenAPI document.
 Left for when they are needed:
 
 - Changing the email address of an account.
-- Roster slots in the league settings (milestone 4).
 - Handing a league to another commissioner.
 - A visual design.
 
@@ -48,15 +47,22 @@ Left for when they are needed:
 
 ## 3. Scoring
 
-- Per-league custom rules for points leagues, built on `packages/scoring`.
-- Bonuses and thresholds (double-doubles, 40-point games).
+- Done: per-league custom rules for points leagues, built on
+  `packages/scoring`.
+- Done: bonuses a commissioner builds (double-doubles, 40-point games, 5x5 or
+  anything made of "at least N of a stat").
+- Bonus tests for "at most" and for shooting percentages.
 - Weekly head-to-head matchups and standings.
 - Category and rotisserie formats.
 
-## 4. Rosters
+## 4. Rosters (started)
 
-- Positions and lineup slots, lineup locks at tip-off.
-- Add and drop, waivers (rolling priority and FAAB), trades.
+- Done: a player list per league with each player's fantasy points under the
+  league's rules, searchable and filtered by position (G, F, C).
+- Done: add a free agent, drop a player, a roster size the commissioner sets,
+  commissioner edits to any team, and a history of moves.
+- Left: lineup slots and starters, lineup locks at tip-off.
+- Left: waivers (rolling priority and FAAB), trades.
 
 ## 5. Draft
 

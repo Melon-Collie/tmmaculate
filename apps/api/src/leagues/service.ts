@@ -12,33 +12,22 @@ import type {
   NewLeague,
 } from "../contract.ts";
 import type { Db, Tx } from "../db/client.ts";
-import { fantasyTeams, leagues, users } from "../db/schema.ts";
+import { fantasyTeams, leagues, rosterPlayers, users } from "../db/schema.ts";
+import {
+  LeagueError,
+  lockAsCommissioner,
+  lockAsMember,
+  noSuchLeague,
+  requireMember,
+  type Viewer,
+} from "./access.ts";
+
+export { LeagueError, type LeagueErrorCode, type Viewer } from "./access.ts";
 
 export const DEFAULT_MAX_TEAMS = 10;
-
-export type LeagueErrorCode = "not_found" | "forbidden" | "conflict";
-
-/** A request the rules do not allow. The message is safe to show to the user. */
-export class LeagueError extends Error {
-  override readonly name = "LeagueError";
-
-  constructor(
-    readonly code: LeagueErrorCode,
-    message: string,
-  ) {
-    super(message);
-  }
-}
-
-export interface Viewer {
-  id: string;
-}
+export const DEFAULT_ROSTER_SIZE = 13;
 
 const newInviteCode = () => randomBytes(9).toString("base64url");
-
-// A league that does not exist and one the viewer is not in look the same
-// from outside, so ids cannot be probed for.
-const noSuchLeague = () => new LeagueError("not_found", "No such league.");
 
 export type LeagueService = ReturnType<typeof createLeagueService>;
 
@@ -50,6 +39,7 @@ export function createLeagueService(db: Db) {
         name: fantasyTeams.name,
         ownerId: users.id,
         ownerName: users.name,
+        playerCount: sql<number>`(select count(*)::int from ${rosterPlayers} where ${rosterPlayers.teamId} = ${fantasyTeams.id})`,
       })
       .from(fantasyTeams)
       .innerJoin(users, eq(users.id, fantasyTeams.ownerId))
@@ -59,6 +49,7 @@ export function createLeagueService(db: Db) {
       id: row.id,
       name: row.name,
       owner: { id: row.ownerId, name: row.ownerName },
+      playerCount: row.playerCount,
     }));
   }
 
@@ -70,32 +61,13 @@ export function createLeagueService(db: Db) {
       name: league.name,
       sport: league.sport,
       maxTeams: league.maxTeams,
+      rosterSize: league.rosterSize,
       scoringRules: league.scoringRules,
       commissionerId: league.commissionerId,
       inviteCode: league.inviteCode,
       createdAt: league.createdAt.toISOString(),
       teams: await teamsOf(tx, leagueId),
     };
-  }
-
-  /**
-   * The league, locked until the transaction ends so that two changes to its
-   * teams cannot interleave, and only if the viewer has a team in it.
-   */
-  async function lockAsMember(tx: Tx, leagueId: number, viewer: Viewer) {
-    const [league] = await tx.select().from(leagues).where(eq(leagues.id, leagueId)).for("update");
-    if (!league) throw noSuchLeague();
-    const teams = await tx.select().from(fantasyTeams).where(eq(fantasyTeams.leagueId, leagueId));
-    if (!teams.some((team) => team.ownerId === viewer.id)) throw noSuchLeague();
-    return { league, teams, isCommissioner: league.commissionerId === viewer.id };
-  }
-
-  async function lockAsCommissioner(tx: Tx, leagueId: number, viewer: Viewer) {
-    const locked = await lockAsMember(tx, leagueId, viewer);
-    if (!locked.isCommissioner) {
-      throw new LeagueError("forbidden", "Only the commissioner can do that.");
-    }
-    return locked;
   }
 
   function requireFreeName(
@@ -121,6 +93,7 @@ export function createLeagueService(db: Db) {
             name: input.name,
             sport: "nba",
             maxTeams: input.maxTeams ?? DEFAULT_MAX_TEAMS,
+            rosterSize: input.rosterSize ?? DEFAULT_ROSTER_SIZE,
             scoringRules: input.scoringRules ?? DEFAULT_NBA_RULES,
             commissionerId: viewer.id,
             inviteCode: newInviteCode(),
@@ -164,11 +137,7 @@ export function createLeagueService(db: Db) {
 
     /** One league, for someone who has a team in it. */
     async get(viewer: Viewer, leagueId: number): Promise<League> {
-      const [membership] = await db
-        .select({ id: fantasyTeams.id })
-        .from(fantasyTeams)
-        .where(and(eq(fantasyTeams.leagueId, leagueId), eq(fantasyTeams.ownerId, viewer.id)));
-      if (!membership) throw noSuchLeague();
+      await requireMember(db, leagueId, viewer);
       return detail(db, leagueId);
     },
 
@@ -182,9 +151,26 @@ export function createLeagueService(db: Db) {
             `The league already has ${teams.length} teams. Remove some before making it smaller.`,
           );
         }
+        if (changes.rosterSize !== undefined) {
+          const [fullest] = await tx
+            .select({ name: fantasyTeams.name, players: count() })
+            .from(rosterPlayers)
+            .innerJoin(fantasyTeams, eq(fantasyTeams.id, rosterPlayers.teamId))
+            .where(eq(rosterPlayers.leagueId, leagueId))
+            .groupBy(fantasyTeams.id)
+            .orderBy(sql`count(*) desc`)
+            .limit(1);
+          if (fullest && fullest.players > changes.rosterSize) {
+            throw new LeagueError(
+              "conflict",
+              `${fullest.name} has ${fullest.players} players. Drop some before making rosters smaller.`,
+            );
+          }
+        }
         const set = {
           ...(changes.name !== undefined ? { name: changes.name } : {}),
           ...(changes.maxTeams !== undefined ? { maxTeams: changes.maxTeams } : {}),
+          ...(changes.rosterSize !== undefined ? { rosterSize: changes.rosterSize } : {}),
           ...(changes.scoringRules !== undefined ? { scoringRules: changes.scoringRules } : {}),
         };
         if (Object.keys(set).length > 0) {

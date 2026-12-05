@@ -3,31 +3,32 @@
 // turned into the matching error response by the app's error handler.
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import { ScoringRulesSchema } from "@tmmaculate/scoring";
-import { createMiddleware } from "hono/factory";
-import type { SessionUser } from "../auth.ts";
-import { type AppEnv, errorBody, errorResponse } from "../http.ts";
+import { type AppEnv, errorResponse } from "../http.ts";
 import type { LeagueService } from "../leagues/service.ts";
+import {
+  body,
+  createRequireUser,
+  type GetUser,
+  invalid,
+  json,
+  leagueId,
+  noLeague,
+  signedIn,
+  teamId,
+  unauthenticated,
+} from "./shared.ts";
 
 export interface LeagueRouteDeps {
   /** The signed-in user for a request's headers, or null. */
-  getUser: (headers: Headers) => Promise<SessionUser | null>;
+  getUser: GetUser;
   leagues: LeagueService;
 }
 
 const LeagueName = z.string().trim().min(1).max(60).openapi({ example: "Friday Night Hoops" });
 const TeamName = z.string().trim().min(1).max(40).openapi({ example: "Bricklayers" });
 const MaxTeams = z.number().int().min(2).max(30).openapi({ example: 10 });
+const RosterSize = z.number().int().min(1).max(30).openapi({ example: 13 });
 
-const leagueId = z.coerce
-  .number()
-  .int()
-  .positive()
-  .openapi({ param: { name: "leagueId", in: "path" }, example: 1 });
-const teamId = z.coerce
-  .number()
-  .int()
-  .positive()
-  .openapi({ param: { name: "teamId", in: "path" }, example: 1 });
 const inviteCode = z
   .string()
   .min(1)
@@ -51,6 +52,7 @@ const LeagueSchema = z
     name: z.string(),
     sport: z.enum(["nba"]),
     maxTeams: z.number().int(),
+    rosterSize: z.number().int().openapi({ description: "The most players one team can hold." }),
     scoringRules: ScoringRulesSchema,
     commissionerId: z.string(),
     inviteCode: z.string().openapi({
@@ -63,6 +65,7 @@ const LeagueSchema = z
         id: z.number().int(),
         name: z.string(),
         owner: z.object({ id: z.string(), name: z.string() }),
+        playerCount: z.number().int(),
       }),
     ),
   })
@@ -98,13 +101,6 @@ const InviteSchema = z
   })
   .openapi("Invite");
 
-const json = <T extends z.ZodType>(schema: T) => ({ "application/json": { schema } });
-const body = <T extends z.ZodType>(schema: T) => ({ required: true, content: json(schema) });
-
-const signedIn = [{ session: [] }];
-const unauthenticated = errorResponse("Nobody is signed in.");
-const invalid = errorResponse("The request failed validation.");
-const noLeague = errorResponse("No such league, or you do not have a team in it.");
 const notCommissioner = errorResponse("Only the commissioner can do this.");
 
 export function registerLeagueRoutes(
@@ -119,12 +115,7 @@ export function registerLeagueRoutes(
       "Set by signing in or up through /api/auth. On an https address the cookie is named __Secure-tmmaculate.session_token.",
   });
 
-  const requireUser = createMiddleware<AppEnv>(async (c, next) => {
-    const user = await getUser(c.req.raw.headers);
-    if (!user) return c.json(errorBody("unauthenticated", "Sign in to do that."), 401);
-    c.set("user", user);
-    return next();
-  });
+  const requireUser = createRequireUser(getUser);
 
   app.openapi(
     createRoute({
@@ -177,6 +168,7 @@ export function registerLeagueRoutes(
               name: LeagueName,
               teamName: TeamName,
               maxTeams: MaxTeams.optional().openapi({ description: "Defaults to 10." }),
+              rosterSize: RosterSize.optional().openapi({ description: "Defaults to 13." }),
               scoringRules: ScoringRulesSchema.optional().openapi({
                 description: "Defaults to the standard NBA points rules.",
               }),
@@ -227,6 +219,7 @@ export function registerLeagueRoutes(
             .object({
               name: LeagueName.optional(),
               maxTeams: MaxTeams.optional(),
+              rosterSize: RosterSize.optional(),
               scoringRules: ScoringRulesSchema.optional(),
             })
             .openapi("LeagueChanges"),

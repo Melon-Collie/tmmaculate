@@ -1,0 +1,57 @@
+// Who may see and change a league. Shared by everything that works inside one.
+import { and, eq } from "drizzle-orm";
+import type { Db, Tx } from "../db/client.ts";
+import { fantasyTeams, leagues } from "../db/schema.ts";
+
+export type LeagueErrorCode = "not_found" | "forbidden" | "conflict";
+
+/** A request the rules do not allow. The message is safe to show to the user. */
+export class LeagueError extends Error {
+  override readonly name = "LeagueError";
+
+  constructor(
+    readonly code: LeagueErrorCode,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export interface Viewer {
+  id: string;
+}
+
+// A league that does not exist and one the viewer is not in look the same
+// from outside, so ids cannot be probed for.
+export const noSuchLeague = () => new LeagueError("not_found", "No such league.");
+
+/** The league, for someone who has a team in it. Anyone else gets "no such league". */
+export async function requireMember(db: Db | Tx, leagueId: number, viewer: Viewer) {
+  const [row] = await db
+    .select({ league: leagues, myTeamId: fantasyTeams.id })
+    .from(fantasyTeams)
+    .innerJoin(leagues, eq(leagues.id, fantasyTeams.leagueId))
+    .where(and(eq(fantasyTeams.leagueId, leagueId), eq(fantasyTeams.ownerId, viewer.id)));
+  if (!row) throw noSuchLeague();
+  return { ...row, isCommissioner: row.league.commissionerId === viewer.id };
+}
+
+/**
+ * The league, locked until the transaction ends so that two changes to its
+ * teams or rosters cannot interleave, and only if the viewer has a team in it.
+ */
+export async function lockAsMember(tx: Tx, leagueId: number, viewer: Viewer) {
+  const [league] = await tx.select().from(leagues).where(eq(leagues.id, leagueId)).for("update");
+  if (!league) throw noSuchLeague();
+  const teams = await tx.select().from(fantasyTeams).where(eq(fantasyTeams.leagueId, leagueId));
+  if (!teams.some((team) => team.ownerId === viewer.id)) throw noSuchLeague();
+  return { league, teams, isCommissioner: league.commissionerId === viewer.id };
+}
+
+export async function lockAsCommissioner(tx: Tx, leagueId: number, viewer: Viewer) {
+  const locked = await lockAsMember(tx, leagueId, viewer);
+  if (!locked.isCommissioner) {
+    throw new LeagueError("forbidden", "Only the commissioner can do that.");
+  }
+  return locked;
+}

@@ -10,9 +10,11 @@ import { createDb } from "./db/client.ts";
 import { instanceSecrets } from "./db/schema.ts";
 import type { EmailMessage } from "./email/mailer.ts";
 import { loadEnv } from "./env.ts";
+import type { ApiError } from "./http.ts";
+import { createRosterService } from "./leagues/rosters.ts";
 import { createLeagueService } from "./leagues/service.ts";
 import { MIGRATIONS_DIR } from "./paths.ts";
-import { TEST_ORIGIN } from "./testing.ts";
+import { TEST_ORIGIN, testBrowser } from "./testing.ts";
 
 const database = createDb(loadEnv().DATABASE_URL);
 const { db } = database;
@@ -36,6 +38,7 @@ const app = createApp({
   trustedOrigins: [TEST_ORIGIN, DEV_ORIGIN],
   emailEnabled: true,
   leagues: createLeagueService(db),
+  rosters: createRosterService(db),
 });
 
 /** The same app as an installation with no mail server would run it. */
@@ -52,6 +55,7 @@ const appWithoutEmail = createApp({
   trustedOrigins: [TEST_ORIGIN],
   emailEnabled: false,
   leagues: createLeagueService(db),
+  rosters: createRosterService(db),
 });
 
 beforeAll(() => database.migrate(MIGRATIONS_DIR));
@@ -61,47 +65,8 @@ beforeEach(async () => {
   await db.execute(sql`truncate users, leagues, instance_secrets restart identity cascade`);
 });
 
-/** A browser: it keeps the cookies it is given and sends them back. */
-function browser(target = app) {
-  const cookies = new Map<string, string>();
-
-  async function request(
-    method: string,
-    path: string,
-    body?: unknown,
-    origin = TEST_ORIGIN,
-  ): Promise<Response> {
-    const res = await target.request(path, {
-      method,
-      headers: {
-        origin,
-        cookie: [...cookies].map(([name, value]) => `${name}=${value}`).join("; "),
-        ...(body === undefined ? {} : { "content-type": "application/json" }),
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
-    for (const header of res.headers.getSetCookie()) {
-      const [pair = "", ...attributes] = header.split(";");
-      const name = pair.slice(0, pair.indexOf("=")).trim();
-      const value = pair.slice(pair.indexOf("=") + 1);
-      const expired = attributes.some((attribute) => /^\s*max-age=0$/i.test(attribute));
-      if (expired || value === "") cookies.delete(name);
-      else cookies.set(name, value);
-    }
-    return res;
-  }
-
-  return {
-    get: (path: string) => request("GET", path),
-    post: (path: string, body?: unknown) => request("POST", path, body),
-    patch: (path: string, body: unknown) => request("PATCH", path, body),
-    delete: (path: string) => request("DELETE", path),
-    /** A post made by a page at another address in this browser. */
-    postFrom: (origin: string, path: string, body?: unknown) => request("POST", path, body, origin),
-    /** The same delete, but made by a page on another site in this browser. */
-    deleteFrom: (origin: string, path: string) => request("DELETE", path, undefined, origin),
-  };
-}
+const browser = (target = app) => testBrowser(target);
+type Browser = ReturnType<typeof testBrowser>;
 
 const PASSWORD = "correct horse battery";
 
@@ -223,8 +188,7 @@ function linkIn(message: EmailMessage | undefined) {
   return { origin: url.origin, page: url.pathname, token: url.searchParams.get("token") ?? "" };
 }
 
-const meOf = async (user: ReturnType<typeof browser>) =>
-  (await (await user.get("/api/v1/me")).json()) as Me;
+const meOf = async (user: Browser) => (await (await user.get("/api/v1/me")).json()) as Me;
 
 describe("confirming an email address", () => {
   it("emails a link at sign-up, and opening it confirms the address", async () => {
@@ -391,8 +355,7 @@ describe("resetting a forgotten password", () => {
 });
 
 describe("changing your display name", () => {
-  const rename = (user: ReturnType<typeof browser>, name: unknown) =>
-    user.post("/api/auth/update-user", { name });
+  const rename = (user: Browser, name: unknown) => user.post("/api/auth/update-user", { name });
 
   it("shows the new name to you and to the people in your leagues", async () => {
     const ana = await signedUp("Ana");
@@ -453,7 +416,7 @@ describe("changing your display name", () => {
 
 describe("changing your password while signed in", () => {
   const NEW_PASSWORD = "a brand new password";
-  const change = (user: ReturnType<typeof browser>, currentPassword: string, newPassword: string) =>
+  const change = (user: Browser, currentPassword: string, newPassword: string) =>
     user.post("/api/auth/change-password", {
       currentPassword,
       newPassword,
@@ -577,8 +540,22 @@ describe("creating a league", () => {
 
   it("accepts a size and custom scoring rules", async () => {
     const ana = await signedUp("Ana");
-    const league = await leagueOf(ana, { maxTeams: 4, scoringRules: { points: 1, blocks: 4.5 } });
-    expect(league).toMatchObject({ maxTeams: 4, scoringRules: { points: 1, blocks: 4.5 } });
+    const scoringRules = {
+      weights: { points: 1, blocks: 4.5 },
+      bonuses: [
+        {
+          name: "5x5",
+          points: 10,
+          required: 5,
+          conditions: ["points", "rebounds", "assists", "steals", "blocks"].map((stat) => ({
+            stat,
+            atLeast: 5,
+          })),
+        },
+      ],
+    };
+    const league = await leagueOf(ana, { maxTeams: 4, scoringRules });
+    expect(league).toMatchObject({ maxTeams: 4, scoringRules });
   });
 
   it("refuses names that are blank and rules it does not understand", async () => {
@@ -589,9 +566,33 @@ describe("creating a league", () => {
     const badRules = await ana.post("/api/v1/leagues", {
       name: "League",
       teamName: "Team",
-      scoringRules: { dunks: 2 },
+      scoringRules: { weights: { dunks: 2 }, bonuses: [] },
     });
     expect(badRules.status).toBe(400);
+
+    // A bonus that asks for more conditions than it has could never be earned.
+    const badBonus = await ana.post("/api/v1/leagues", {
+      name: "League",
+      teamName: "Team",
+      scoringRules: {
+        weights: { points: 1 },
+        bonuses: [
+          {
+            name: "Impossible",
+            points: 5,
+            required: 2,
+            conditions: [{ stat: "points", atLeast: 40 }],
+          },
+        ],
+      },
+    });
+    expect(badBonus.status).toBe(400);
+    expect(((await badBonus.json()) as ApiError).error.issues).toEqual([
+      {
+        path: "scoringRules.bonuses.0.required",
+        message: "A bonus cannot require more conditions than it has.",
+      },
+    ]);
     expect(await (await ana.get("/api/v1/leagues")).json()).toEqual({ leagues: [] });
   });
 
@@ -691,13 +692,33 @@ describe("running a league", () => {
     const changed = await ana.patch(path, {
       name: "Saturday Morning Hoops",
       maxTeams: 12,
-      scoringRules: { points: 1, turnovers: -2 },
+      scoringRules: {
+        weights: { points: 1, turnovers: -2 },
+        bonuses: [
+          {
+            name: "40-point game",
+            points: 2.5,
+            required: 1,
+            conditions: [{ stat: "points", atLeast: 40 }],
+          },
+        ],
+      },
     });
     expect(changed.status).toBe(200);
     expect(await changed.json()).toMatchObject({
       name: "Saturday Morning Hoops",
       maxTeams: 12,
-      scoringRules: { points: 1, turnovers: -2 },
+      scoringRules: {
+        weights: { points: 1, turnovers: -2 },
+        bonuses: [
+          {
+            name: "40-point game",
+            points: 2.5,
+            required: 1,
+            conditions: [{ stat: "points", atLeast: 40 }],
+          },
+        ],
+      },
     });
 
     // Only what is sent changes.

@@ -108,6 +108,35 @@ function InviteLink({ league, canReset }: { league: League; canReset: boolean })
   );
 }
 
+const when = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
+
+/** The league's latest adds and drops. Nothing at all before the first one. */
+function RecentMoves({ leagueId }: { leagueId: number }) {
+  const moves = useQuery({
+    queryKey: ["league", leagueId, "moves"],
+    queryFn: () => api.moves(leagueId),
+  });
+  if (!moves.data || moves.data.length === 0) return null;
+  return (
+    <section>
+      <h2>Recent moves</h2>
+      <ul className="moves">
+        {moves.data.slice(0, 10).map((move) => (
+          <li key={move.id}>
+            <strong>{move.teamName}</strong> {move.kind === "add" ? "added" : "dropped"}{" "}
+            {move.player.name}
+            <span className="muted">
+              {" · "}
+              {when.format(new Date(move.at))}
+              {move.byCommissioner ? " · by the commissioner" : ""}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export function LeaguePage() {
   const leagueId = Number(useParams().leagueId);
   const navigate = useNavigate();
@@ -158,10 +187,13 @@ export function LeaguePage() {
                 ) : (
                   <div className="row">
                     <div>
-                      <strong>{team.name}</strong>
+                      <Link to={`/leagues/${leagueId}/teams/${team.id}`}>
+                        <strong>{team.name}</strong>
+                      </Link>
                       <span className="muted">
                         {mine ? "You" : team.owner.name}
                         {theirs ? ` · ${theirs}` : ""}
+                        {` · ${team.playerCount} ${team.playerCount === 1 ? "player" : "players"}`}
                       </span>
                     </div>
                     {mine ? (
@@ -193,6 +225,14 @@ export function LeaguePage() {
           })}
         </ul>
       </section>
+
+      <p className="actions">
+        <Link className="button primary" to={`/leagues/${leagueId}/players`}>
+          Players
+        </Link>
+      </p>
+
+      <RecentMoves leagueId={leagueId} />
 
       <InviteLink league={league.data} canReset={isCommissioner} />
 

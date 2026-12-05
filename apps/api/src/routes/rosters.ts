@@ -1,0 +1,272 @@
+// Players and rosters inside a league. The rules live in
+// ../leagues/rosters.ts; a `LeagueError` thrown there becomes the matching
+// error response in the app's error handler.
+import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
+import { type AppEnv, errorResponse } from "../http.ts";
+import type { RosterService } from "../leagues/rosters.ts";
+import {
+  body,
+  createRequireUser,
+  type GetUser,
+  invalid,
+  json,
+  leagueId,
+  noLeague,
+  signedIn,
+  teamId,
+  unauthenticated,
+} from "./shared.ts";
+
+export interface RosterRouteDeps {
+  getUser: GetUser;
+  rosters: RosterService;
+}
+
+const playerId = z.coerce
+  .number()
+  .int()
+  .positive()
+  .openapi({ param: { name: "playerId", in: "path" }, example: 1 });
+
+const PositionSchema = z.enum(["G", "F", "C"]);
+
+const LeaguePlayerSchema = z
+  .object({
+    id: z.number().int(),
+    name: z.string(),
+    position: PositionSchema.nullable(),
+    nbaTeam: z.string().nullable().openapi({
+      description: "His NBA team's abbreviation. Null when he has no team.",
+      example: "DEN",
+    }),
+    injury: z
+      .enum(["out", "doubtful", "questionable", "probable", "day_to_day", "suspended", "other"])
+      .nullable()
+      .openapi({ description: "Null when he is not on the injury report." }),
+    fantasyTeam: z
+      .object({ id: z.number().int(), name: z.string() })
+      .nullable()
+      .openapi({ description: "The team in this league that has him. Null for a free agent." }),
+    gamesPlayed: z.number().int().openapi({
+      description: "Regular season games he has played this season.",
+    }),
+    fantasyPoints: z.number().openapi({
+      description: "His fantasy points in those games, under this league's scoring rules.",
+    }),
+    fantasyPointsPerGame: z.number().nullable().openapi({
+      description: "The same per game played, to one decimal place. Null before his first game.",
+    }),
+  })
+  .openapi("LeaguePlayer");
+
+const TeamRosterSchema = z
+  .object({
+    id: z.number().int(),
+    leagueId: z.number().int(),
+    name: z.string(),
+    owner: z.object({ id: z.string(), name: z.string() }),
+    rosterSize: z.number().int().openapi({
+      description: "The most players the league lets a team hold.",
+    }),
+    players: z.array(LeaguePlayerSchema).openapi({
+      description: "Best first, by fantasy points this season.",
+    }),
+  })
+  .openapi("TeamRoster");
+
+const noTeam = errorResponse("No such league or team.");
+const notYours = errorResponse("The team is not yours and you are not the commissioner.");
+
+export function registerRosterRoutes(
+  app: OpenAPIHono<AppEnv>,
+  { getUser, rosters }: RosterRouteDeps,
+) {
+  const requireUser = createRequireUser(getUser);
+
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/api/v1/leagues/{leagueId}/players",
+      tags: ["rosters"],
+      summary: "NBA players, as this league sees them",
+      description:
+        "Who has whom, and each player's fantasy points this regular season under the league's scoring rules.",
+      security: signedIn,
+      middleware: [requireUser] as const,
+      request: {
+        params: z.object({ leagueId }),
+        query: z.object({
+          search: z.string().max(60).optional().openapi({
+            description: "Part of a name. Accents and capitals do not matter.",
+          }),
+          position: PositionSchema.optional(),
+          availability: z.enum(["all", "available", "rostered"]).optional().openapi({
+            description:
+              '"available" for free agents, "rostered" for players on a team. Defaults to "all".',
+          }),
+          sort: z.enum(["points", "average", "name"]).optional().openapi({
+            description: "Season fantasy points (the default), fantasy points per game, or name.",
+          }),
+          limit: z.coerce.number().int().min(1).max(100).optional().openapi({
+            description: "Defaults to 50.",
+          }),
+          offset: z.coerce.number().int().min(0).optional(),
+        }),
+      },
+      responses: {
+        200: {
+          description: "One page of the players that match, and how many match in all.",
+          content: json(
+            z
+              .object({ players: z.array(LeaguePlayerSchema), total: z.number().int() })
+              .openapi("LeaguePlayerList"),
+          ),
+        },
+        400: invalid,
+        401: unauthenticated,
+        404: noLeague,
+      },
+    }),
+    async (c) =>
+      c.json(
+        await rosters.players(c.get("user"), c.req.valid("param").leagueId, c.req.valid("query")),
+        200,
+      ),
+  );
+
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/api/v1/leagues/{leagueId}/teams/{teamId}",
+      tags: ["rosters"],
+      summary: "One team and its roster",
+      security: signedIn,
+      middleware: [requireUser] as const,
+      request: { params: z.object({ leagueId, teamId }) },
+      responses: {
+        200: { description: "The team.", content: json(TeamRosterSchema) },
+        401: unauthenticated,
+        404: noTeam,
+      },
+    }),
+    async (c) => {
+      const { leagueId: league, teamId: team } = c.req.valid("param");
+      return c.json(await rosters.team(c.get("user"), league, team), 200);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "post",
+      path: "/api/v1/leagues/{leagueId}/teams/{teamId}/players",
+      tags: ["rosters"],
+      summary: "Add a free agent to a team",
+      description:
+        "First come, first served. Your own team, or any team if you are the commissioner.",
+      security: signedIn,
+      middleware: [requireUser] as const,
+      request: {
+        params: z.object({ leagueId, teamId }),
+        body: body(z.object({ playerId: z.number().int().positive() }).openapi("RosterAdd")),
+      },
+      responses: {
+        201: { description: "The team with the player on it.", content: json(TeamRosterSchema) },
+        400: invalid,
+        401: unauthenticated,
+        403: notYours,
+        404: errorResponse("No such league, team or player."),
+        409: errorResponse("The player is on a team already, or the roster is full."),
+      },
+    }),
+    async (c) => {
+      const { leagueId: league, teamId: team } = c.req.valid("param");
+      const { playerId: player } = c.req.valid("json");
+      return c.json(await rosters.add(c.get("user"), league, team, player), 201);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "delete",
+      path: "/api/v1/leagues/{leagueId}/teams/{teamId}/players/{playerId}",
+      tags: ["rosters"],
+      summary: "Drop a player from a team",
+      description:
+        "He becomes a free agent at once. Your own team, or any team if you are the commissioner.",
+      security: signedIn,
+      middleware: [requireUser] as const,
+      request: { params: z.object({ leagueId, teamId, playerId }) },
+      responses: {
+        200: { description: "The team without the player.", content: json(TeamRosterSchema) },
+        401: unauthenticated,
+        403: notYours,
+        404: errorResponse("No such league or team, or the player is not on it."),
+      },
+    }),
+    async (c) => {
+      const { leagueId: league, teamId: team, playerId: player } = c.req.valid("param");
+      return c.json(await rosters.drop(c.get("user"), league, team, player), 200);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/api/v1/leagues/{leagueId}/moves",
+      tags: ["rosters"],
+      summary: "The league's latest adds and drops",
+      security: signedIn,
+      middleware: [requireUser] as const,
+      request: {
+        params: z.object({ leagueId }),
+        query: z.object({
+          limit: z.coerce.number().int().min(1).max(100).optional().openapi({
+            description: "Defaults to 20.",
+          }),
+        }),
+      },
+      responses: {
+        200: {
+          description: "Newest first.",
+          content: json(
+            z
+              .object({
+                moves: z.array(
+                  z
+                    .object({
+                      id: z.number().int(),
+                      kind: z.enum(["add", "drop"]),
+                      teamName: z.string().openapi({
+                        description: "The team's name when the move was made.",
+                      }),
+                      player: z.object({ id: z.number().int(), name: z.string() }),
+                      byCommissioner: z.boolean().openapi({
+                        description:
+                          "True when the commissioner made the move for someone else's team.",
+                      }),
+                      at: z.string().openapi({ format: "date-time" }),
+                    })
+                    .openapi("RosterMove"),
+                ),
+              })
+              .openapi("RosterMoveList"),
+          ),
+        },
+        400: invalid,
+        401: unauthenticated,
+        404: noLeague,
+      },
+    }),
+    async (c) =>
+      c.json(
+        {
+          moves: await rosters.moves(
+            c.get("user"),
+            c.req.valid("param").leagueId,
+            c.req.valid("query").limit,
+          ),
+        },
+        200,
+      ),
+  );
+}

@@ -50,6 +50,8 @@ export interface LeagueTeam {
   id: number;
   name: string;
   owner: { id: string; name: string };
+  /** How many players are on its roster. */
+  playerCount: number;
 }
 
 export interface League {
@@ -57,6 +59,8 @@ export interface League {
   name: string;
   sport: "nba";
   maxTeams: number;
+  /** The most players one team can hold. */
+  rosterSize: number;
   scoringRules: ScoringRules;
   commissionerId: string;
   /** Anyone who has this can join while there is room. */
@@ -91,11 +95,74 @@ export interface NewLeague {
   /** The creator's own team. */
   teamName: string;
   maxTeams?: number | undefined;
+  rosterSize?: number | undefined;
   scoringRules?: ScoringRules | undefined;
 }
 
 export interface LeagueChanges {
   name?: string | undefined;
   maxTeams?: number | undefined;
+  rosterSize?: number | undefined;
   scoringRules?: ScoringRules | undefined;
+}
+
+export type Position = "G" | "F" | "C";
+
+export type InjuryStatus =
+  | "out"
+  | "doubtful"
+  | "questionable"
+  | "probable"
+  | "day_to_day"
+  | "suspended"
+  | "other";
+
+/** An NBA player as one league sees him. */
+export interface LeaguePlayer {
+  id: number;
+  name: string;
+  /** Null when the data source gives no position we know. */
+  position: Position | null;
+  /** His NBA team's abbreviation, such as "DEN". Null when he has no team. */
+  nbaTeam: string | null;
+  /** Null when he is not on the injury report. */
+  injury: InjuryStatus | null;
+  /** The team in this league that has him, or null for a free agent. */
+  fantasyTeam: { id: number; name: string } | null;
+  /** Regular season games he has played this season. */
+  gamesPlayed: number;
+  /** His fantasy points in those games, under this league's scoring rules. */
+  fantasyPoints: number;
+  /** The same per game played, to one decimal place. Null before his first game. */
+  fantasyPointsPerGame: number | null;
+}
+
+export interface LeaguePlayerList {
+  players: LeaguePlayer[];
+  /** How many players match, of which `players` is one page. */
+  total: number;
+}
+
+/** One team in a league and the players on it. */
+export interface TeamRoster {
+  id: number;
+  leagueId: number;
+  name: string;
+  owner: { id: string; name: string };
+  /** The most players the league lets a team hold. */
+  rosterSize: number;
+  /** Best first, by fantasy points this season. */
+  players: LeaguePlayer[];
+}
+
+/** An add or a drop, as the league's history shows it. */
+export interface RosterMove {
+  id: number;
+  kind: "add" | "drop";
+  /** The team's name when the move was made. */
+  teamName: string;
+  player: { id: number; name: string };
+  /** True when the commissioner made the move for someone else's team. */
+  byCommissioner: boolean;
+  at: string;
 }

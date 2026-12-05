@@ -42,8 +42,22 @@ describe("POST /api/v1/scoring/preview", () => {
   });
 
   it("scores with custom rules", async () => {
-    const res = await post({ stats: { points: 20, rebounds: 5 }, rules: { rebounds: 2 } });
-    expect(await res.json()).toEqual({ points: 10, rules: { rebounds: 2 } });
+    const rules = { weights: { rebounds: 2 }, bonuses: [] };
+    const res = await post({ stats: { points: 20, rebounds: 5 }, rules });
+    expect(await res.json()).toEqual({ points: 10, bonuses: [], rules });
+  });
+
+  it("adds the bonuses a stat line earns and names them", async () => {
+    const big = ["points", "rebounds", "assists"].map((stat) => ({ stat, atLeast: 10 }));
+    const rules = {
+      weights: { points: 1 },
+      bonuses: [
+        { name: "Double-double", points: 2, required: 2, conditions: big },
+        { name: "Triple-double", points: 3, required: 3, conditions: big },
+      ],
+    };
+    const res = await post({ stats: { points: 20, rebounds: 12, assists: 9 }, rules });
+    expect(await res.json()).toEqual({ points: 22, bonuses: ["Double-double"], rules });
   });
 
   it("rejects an invalid stat line", async () => {
@@ -82,7 +96,11 @@ describe("routing", () => {
       "/api/v1/leagues",
       "/api/v1/leagues/{leagueId}",
       "/api/v1/leagues/{leagueId}/invite-code",
+      "/api/v1/leagues/{leagueId}/moves",
+      "/api/v1/leagues/{leagueId}/players",
       "/api/v1/leagues/{leagueId}/teams/{teamId}",
+      "/api/v1/leagues/{leagueId}/teams/{teamId}/players",
+      "/api/v1/leagues/{leagueId}/teams/{teamId}/players/{playerId}",
       "/api/v1/me",
       "/api/v1/scoring/preview",
     ]);
@@ -118,6 +136,11 @@ describe("signed out", () => {
     ["PATCH", "/api/v1/leagues/1/teams/1", { name: "Team" }],
     ["DELETE", "/api/v1/leagues/1/teams/1"],
     ["POST", "/api/v1/invites/abc/join", { teamName: "Team" }],
+    ["GET", "/api/v1/leagues/1/players"],
+    ["GET", "/api/v1/leagues/1/teams/1"],
+    ["POST", "/api/v1/leagues/1/teams/1/players", { playerId: 1 }],
+    ["DELETE", "/api/v1/leagues/1/teams/1/players/1"],
+    ["GET", "/api/v1/leagues/1/moves"],
   ];
 
   it.each(requests)("%s %s answers 401", async (method, path, body) => {

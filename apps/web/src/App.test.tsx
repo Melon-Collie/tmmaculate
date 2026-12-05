@@ -1,10 +1,20 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ScoringRules } from "@tmmaculate/scoring";
 import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App.tsx";
-import type { Invite, League, LeagueSummary, Me } from "./api.ts";
+import type {
+  Invite,
+  League,
+  LeaguePlayer,
+  LeagueSummary,
+  Me,
+  RosterMove,
+  TeamRoster,
+} from "./api.ts";
+import { describeTrigger } from "./scoring.tsx";
 import { safeNext } from "./session.ts";
 
 const ANA: Me = { id: "u-ana", name: "Ana", email: "ana@example.com", emailVerified: true };
@@ -16,13 +26,24 @@ const LEAGUE: League = {
   name: "Friday Night Hoops",
   sport: "nba",
   maxTeams: 10,
-  scoringRules: { points: 1, rebounds: 1.2, turnovers: -1 },
+  rosterSize: 2,
+  scoringRules: {
+    weights: { points: 1, rebounds: 1.2, turnovers: -1 },
+    bonuses: [
+      {
+        name: "40-point game",
+        points: 2,
+        required: 1,
+        conditions: [{ stat: "points", atLeast: 40 }],
+      },
+    ],
+  },
   commissionerId: ANA.id,
   inviteCode: "pZ3kq0Vt8sXw",
   createdAt: "2026-12-05T12:00:00.000Z",
   teams: [
-    { id: 1, name: "Bricklayers", owner: { id: ANA.id, name: "Ana" } },
-    { id: 2, name: "Airballs", owner: { id: BEN.id, name: "Ben" } },
+    { id: 1, name: "Bricklayers", owner: { id: ANA.id, name: "Ana" }, playerCount: 1 },
+    { id: 2, name: "Airballs", owner: { id: BEN.id, name: "Ben" }, playerCount: 0 },
   ],
 };
 
@@ -73,6 +94,7 @@ const authError = (code: string, message: string, status = 400) =>
 function open(path: string, given: Record<string, Answer>) {
   const answers: Record<string, Answer> = {
     "GET /api/v1/instance": () => Response.json({ emailEnabled: true }),
+    "GET /api/v1/leagues/7/moves": () => Response.json({ moves: [] }),
     ...given,
   };
   const sent: { request: string; body: unknown }[] = [];
@@ -218,7 +240,10 @@ describe("an invite link", () => {
   it("lets a signed-in visitor name a team and join", async () => {
     const joined: League = {
       ...LEAGUE,
-      teams: [...LEAGUE.teams, { id: 3, name: "Latecomers", owner: { id: "u-cy", name: "Cy" } }],
+      teams: [
+        ...LEAGUE.teams,
+        { id: 3, name: "Latecomers", owner: { id: "u-cy", name: "Cy" }, playerCount: 0 },
+      ],
     };
     const { sent, user } = open("/join/pZ3kq0Vt8sXw", {
       "GET /api/v1/me": () =>
@@ -273,6 +298,9 @@ describe("a league's page", () => {
     const scoring = within(screen.getByRole("table"));
     expect(scoring.getByRole("rowheader", { name: "Rebounds" })).toBeDefined();
     expect(scoring.getByText("1.2")).toBeDefined();
+    const bonus = within(screen.getByText("40-point game").closest("li") as HTMLElement);
+    expect(bonus.getByText("40+ points")).toBeDefined();
+    expect(bonus.getByText("+2")).toBeDefined();
   });
 
   it("gives the commissioner settings and the power to remove teams", async () => {
@@ -334,10 +362,161 @@ describe("league settings", () => {
         body: {
           name: "Friday Night Hoops",
           maxTeams: 10,
-          scoringRules: { points: 1, rebounds: 1.2, blocks: 3.5 },
+          rosterSize: 2,
+          scoringRules: {
+            weights: { points: 1, rebounds: 1.2, blocks: 3.5 },
+            bonuses: LEAGUE.scoringRules.bonuses,
+          },
         },
       },
     ]);
+  });
+
+  const settings = () =>
+    open("/leagues/7/settings", {
+      "GET /api/v1/me": () => Response.json(ANA),
+      "GET /api/v1/leagues/7": () => Response.json(LEAGUE),
+      "PATCH /api/v1/leagues/7": () => Response.json(LEAGUE),
+    });
+  const card = async (name: string) => within(await screen.findByRole("group", { name }));
+  const savedBonuses = (sent: { body?: unknown }[]) =>
+    (sent[0] as { body: { scoringRules: ScoringRules } }).body.scoringRules.bonuses;
+
+  it("adds ready-made bonuses, which can then be changed", async () => {
+    const { sent, user } = settings();
+
+    await user.click(await screen.findByRole("button", { name: "Double-double" }));
+    // Once added, a ready-made bonus is no longer offered.
+    expect(screen.queryByRole("button", { name: "Double-double" })).toBeNull();
+    const double = await card("Double-double");
+    expect(double.getByText(/Earned with 10\+ in any 2 of points, rebounds/)).toBeDefined();
+    const worth = double.getByLabelText("Fantasy points");
+    await user.clear(worth);
+    await user.type(worth, "2.5");
+
+    await user.click(screen.getByRole("button", { name: "5x5" }));
+    expect((await card("5x5")).getByLabelText(/How many of these/)).toHaveProperty("value", "5");
+
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await screen.findByRole("heading", { name: "Friday Night Hoops" });
+
+    const five = ["points", "rebounds", "assists", "steals", "blocks"];
+    expect(savedBonuses(sent)).toEqual([
+      ...LEAGUE.scoringRules.bonuses,
+      {
+        name: "Double-double",
+        points: 2.5,
+        required: 2,
+        conditions: five.map((stat) => ({ stat, atLeast: 10 })),
+      },
+      {
+        name: "5x5",
+        points: 10,
+        required: 5,
+        conditions: five.map((stat) => ({ stat, atLeast: 5 })),
+      },
+    ]);
+  });
+
+  it("builds a bonus from scratch: stats, how many of each, and how many must be reached", async () => {
+    const { sent, user } = settings();
+
+    await user.click(await screen.findByRole("button", { name: "Your own" }));
+    const fresh = await card("New bonus");
+    await user.type(fresh.getByLabelText("Name"), "Stat stuffer");
+    const mine = await card("Stat stuffer");
+    await user.type(mine.getByLabelText("Fantasy points"), "4");
+    await user.type(mine.getByLabelText("At least how many points"), "20");
+
+    // A second and a third stat. Until told otherwise a game needs all of them.
+    await user.click(mine.getByRole("button", { name: "Add a stat" }));
+    const rebounds = mine.getByLabelText("At least how many rebounds");
+    await user.clear(rebounds);
+    await user.type(rebounds, "10");
+    await user.click(mine.getByRole("button", { name: "Add a stat" }));
+    await user.selectOptions(mine.getByLabelText("Stat 3"), "blocks");
+    const blocks = mine.getByLabelText("At least how many blocks");
+    await user.clear(blocks);
+    await user.type(blocks, "3");
+    const required = mine.getByLabelText(/How many of these/);
+    expect(required).toHaveProperty("value", "3");
+    expect(mine.getByText("Earned with 20+ points, 10+ rebounds and 3+ blocks.")).toBeDefined();
+
+    await user.selectOptions(required, "2");
+    expect(
+      mine.getByText("Earned with any 2 of 20+ points, 10+ rebounds, 3+ blocks."),
+    ).toBeDefined();
+
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await screen.findByRole("heading", { name: "Friday Night Hoops" });
+    expect(savedBonuses(sent)[1]).toEqual({
+      name: "Stat stuffer",
+      points: 4,
+      required: 2,
+      conditions: [
+        { stat: "points", atLeast: 20 },
+        { stat: "rebounds", atLeast: 10 },
+        { stat: "blocks", atLeast: 3 },
+      ],
+    });
+  });
+
+  it("removes stats and whole bonuses", async () => {
+    const { sent, user } = settings();
+
+    await user.click(await screen.findByRole("button", { name: "Triple-double" }));
+    const triple = await card("Triple-double");
+    await user.click(triple.getByRole("button", { name: "Remove steals from Triple-double" }));
+    await user.click(triple.getByRole("button", { name: "Remove blocks from Triple-double" }));
+    // Three of the three that are left: it has become "all".
+    expect(
+      triple.getByText("Earned with 10+ in each of points, rebounds and assists."),
+    ).toBeDefined();
+    await user.click(screen.getByRole("button", { name: "Remove 40-point game" }));
+
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await screen.findByRole("heading", { name: "Friday Night Hoops" });
+    expect(savedBonuses(sent)).toEqual([
+      {
+        name: "Triple-double",
+        points: 3,
+        required: 3,
+        conditions: ["points", "rebounds", "assists"].map((stat) => ({ stat, atLeast: 10 })),
+      },
+    ]);
+  });
+
+  it("says what is missing instead of saving a half-made bonus", async () => {
+    const { sent, user } = settings();
+    const save = () => user.click(screen.getByRole("button", { name: "Save settings" }));
+    const alert = async () => (await screen.findByRole("alert")).textContent;
+
+    await user.click(await screen.findByRole("button", { name: "Your own" }));
+    await save();
+    expect(await alert()).toBe("Give every bonus a name.");
+
+    const fresh = await card("New bonus");
+    await user.type(fresh.getByLabelText("Name"), "40-POINT GAME");
+    await save();
+    expect(await alert()).toContain("Two bonuses are called");
+
+    const mine = await card("40-POINT GAME");
+    await user.type(mine.getByLabelText("Name"), " again");
+    await save();
+    expect(await alert()).toContain("Say how many fantasy points “40-POINT GAME again” is worth");
+
+    const again = await card("40-POINT GAME again");
+    await user.type(again.getByLabelText("Fantasy points"), "1.5");
+    await save();
+    expect(await alert()).toBe(
+      "In “40-POINT GAME again”, say how many points it takes: a whole number of 1 or more.",
+    );
+    expect(sent).toEqual([]);
+
+    await user.type(again.getByLabelText("At least how many points"), "50");
+    await save();
+    await screen.findByRole("heading", { name: "Friday Night Hoops" });
+    expect(savedBonuses(sent)).toHaveLength(2);
   });
 
   it("is not shown to someone who is not the commissioner", async () => {
@@ -573,5 +752,277 @@ describe("your account", () => {
     open("/account", { "GET /api/v1/me": unauthenticated });
     await screen.findByRole("heading", { name: "Sign in" });
     expect(address()).toBe("/sign-in?next=%2Faccount");
+  });
+});
+
+const player = (id: number, name: string, extra: Partial<LeaguePlayer> = {}): LeaguePlayer => ({
+  id,
+  name,
+  position: "G",
+  nbaTeam: "BOS",
+  injury: null,
+  fantasyTeam: null,
+  gamesPlayed: 2,
+  fantasyPoints: 50,
+  fantasyPointsPerGame: 25,
+  ...extra,
+});
+const SAM = player(11, "Sam Fixture");
+const RORY = player(12, "Rory Mock", {
+  position: "C",
+  nbaTeam: "DET",
+  injury: "day_to_day",
+  gamesPlayed: 0,
+  fantasyPoints: 0,
+  fantasyPointsPerGame: null,
+});
+const KIT = player(13, "Kit Unreal", { fantasyTeam: { id: 2, name: "Airballs" } });
+
+const FREE_AGENTS =
+  "GET /api/v1/leagues/7/players?availability=available&sort=points&limit=50&offset=0";
+
+describe("the players page", () => {
+  it("lists free agents with what they are worth in this league", async () => {
+    open("/leagues/7/players", {
+      "GET /api/v1/me": () => Response.json(BEN),
+      "GET /api/v1/leagues/7": () => Response.json(LEAGUE),
+      [FREE_AGENTS]: () => Response.json({ players: [SAM, RORY], total: 2 }),
+    });
+
+    const rows = await screen.findAllByRole("listitem");
+    expect(rows[0]?.textContent).toContain("Sam Fixture");
+    expect(rows[0]?.textContent).toContain("BOS · G");
+    expect(rows[0]?.textContent).toContain("25.0 a game · 50.0 pts");
+    expect(rows[1]?.textContent).toContain("DET · C · Day-to-day");
+    expect(rows[1]?.textContent).toContain("No games yet");
+    expect(screen.getByText(/Adding to/).textContent).toContain(
+      "Airballs, which has 0 of 2 players.",
+    );
+  });
+
+  it("adds a free agent to your team", async () => {
+    let added = false;
+    const league = (): League => ({
+      ...LEAGUE,
+      teams: LEAGUE.teams.map((team) =>
+        team.id === 2 && added ? { ...team, playerCount: 1 } : team,
+      ),
+    });
+    const { sent, user } = open("/leagues/7/players", {
+      "GET /api/v1/me": () => Response.json(BEN),
+      "GET /api/v1/leagues/7": () => Response.json(league()),
+      [FREE_AGENTS]: () =>
+        Response.json(added ? { players: [RORY], total: 1 } : { players: [SAM, RORY], total: 2 }),
+      "POST /api/v1/leagues/7/teams/2/players": () => {
+        added = true;
+        return Response.json({}, { status: 201 });
+      },
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Add Sam Fixture" }));
+
+    expect(sent).toEqual([
+      { request: "POST /api/v1/leagues/7/teams/2/players", body: { playerId: 11 } },
+    ]);
+    await screen.findByText(/which has 1 of 2 players/);
+    expect(screen.queryByRole("button", { name: "Add Sam Fixture" })).toBeNull();
+  });
+
+  it("says who already has a player, and why you cannot add when your roster is full", async () => {
+    const everyone = "GET /api/v1/leagues/7/players?availability=all&sort=points&limit=50&offset=0";
+    const full: League = {
+      ...LEAGUE,
+      teams: LEAGUE.teams.map((team) => ({ ...team, playerCount: 2 })),
+    };
+    const { user } = open("/leagues/7/players", {
+      "GET /api/v1/me": () => Response.json(BEN),
+      "GET /api/v1/leagues/7": () => Response.json(full),
+      [FREE_AGENTS]: () => Response.json({ players: [SAM], total: 1 }),
+      [everyone]: () => Response.json({ players: [SAM, KIT], total: 2 }),
+    });
+
+    const addSam = await screen.findByRole("button", { name: "Add Sam Fixture" });
+    expect((addSam as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText(/Drop one to make room/)).toBeDefined();
+
+    await user.selectOptions(screen.getByLabelText("Show"), "Everyone");
+    const kit = (await screen.findByText("Kit Unreal")).closest("li");
+    expect(kit?.textContent).toContain("Airballs");
+    expect(within(kit as HTMLElement).queryByRole("button")).toBeNull();
+  });
+
+  it("searches, filters and shows more", async () => {
+    const asked: string[] = [];
+    const page = (players: LeaguePlayer[], total: number) => (): Response =>
+      Response.json({ players, total });
+    const { user } = open("/leagues/7/players", {
+      "GET /api/v1/me": () => Response.json(BEN),
+      "GET /api/v1/leagues/7": () => Response.json(LEAGUE),
+      [FREE_AGENTS]: page([SAM], 51),
+      "GET /api/v1/leagues/7/players?availability=available&sort=points&limit=50&offset=50": () => {
+        asked.push("second page");
+        return Response.json({ players: [RORY], total: 51 });
+      },
+      "GET /api/v1/leagues/7/players?availability=available&sort=points&limit=50&offset=0&position=C":
+        page([RORY], 1),
+      "GET /api/v1/leagues/7/players?availability=available&sort=points&limit=50&offset=0&search=zz&position=C":
+        page([], 0),
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Show more" }));
+    expect(await screen.findByText("Rory Mock")).toBeDefined();
+    expect(asked).toEqual(["second page"]);
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+
+    await user.selectOptions(screen.getByLabelText("Position"), "Centers");
+    await waitFor(() => expect(screen.queryByText("Sam Fixture")).toBeNull());
+
+    await user.type(screen.getByLabelText("Search by name"), "zz");
+    expect(await screen.findByText("No players match.")).toBeDefined();
+  });
+
+  it("lets the commissioner choose which team to add to", async () => {
+    const { sent, user } = open("/leagues/7/players", {
+      "GET /api/v1/me": () => Response.json(ANA),
+      "GET /api/v1/leagues/7": () => Response.json(LEAGUE),
+      [FREE_AGENTS]: () => Response.json({ players: [SAM], total: 1 }),
+      "POST /api/v1/leagues/7/teams/2/players": () => Response.json({}, { status: 201 }),
+    });
+
+    const teamChoice = await screen.findByLabelText("Team to add players to");
+    expect((teamChoice as HTMLSelectElement).value).toBe("1");
+    await user.selectOptions(teamChoice, "Airballs");
+    expect(address()).toBe("/leagues/7/players?team=2");
+    await user.click(screen.getByRole("button", { name: "Add Sam Fixture" }));
+
+    expect(sent[0]).toEqual({
+      request: "POST /api/v1/leagues/7/teams/2/players",
+      body: { playerId: 11 },
+    });
+  });
+});
+
+describe("a team's page", () => {
+  const roster = (players: LeaguePlayer[]): TeamRoster => ({
+    id: 2,
+    leagueId: 7,
+    name: "Airballs",
+    owner: { id: BEN.id, name: "Ben" },
+    rosterSize: 2,
+    players,
+  });
+  const answers = (me: Me, players: LeaguePlayer[]) => ({
+    "GET /api/v1/me": () => Response.json(me),
+    "GET /api/v1/leagues/7": () => Response.json(LEAGUE),
+    "GET /api/v1/leagues/7/teams/2": () => Response.json(roster(players)),
+  });
+
+  it("shows the roster, and lets its owner drop a player", async () => {
+    vi.stubGlobal("confirm", () => true);
+    let players = [SAM, KIT];
+    const { user } = open("/leagues/7/teams/2", {
+      ...answers(BEN, players),
+      "GET /api/v1/leagues/7/teams/2": () => Response.json(roster(players)),
+      "DELETE /api/v1/leagues/7/teams/2/players/11": () => {
+        players = [KIT];
+        return Response.json(roster(players));
+      },
+    });
+
+    expect(await screen.findByRole("heading", { name: "Airballs" })).toBeDefined();
+    expect(screen.getByText("Your team · 2 of 2 players")).toBeDefined();
+    await user.click(screen.getByRole("button", { name: "Drop Sam Fixture" }));
+
+    expect(await screen.findByText("Your team · 1 of 2 players")).toBeDefined();
+    expect(screen.queryByText("Sam Fixture")).toBeNull();
+    expect(screen.getByRole("link", { name: "Add players" }).getAttribute("href")).toBe(
+      "/leagues/7/players?team=2",
+    );
+  });
+
+  it("is read-only for another member, and editable for the commissioner", async () => {
+    const cy: Me = { id: "u-cy", name: "Cy", email: "cy@example.com", emailVerified: true };
+    open("/leagues/7/teams/2", answers(cy, [SAM]));
+    expect(await screen.findByText("Ben · 1 of 2 players")).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Drop Sam Fixture" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Add players" })).toBeNull();
+    cleanup();
+
+    open("/leagues/7/teams/2", answers(ANA, [SAM]));
+    expect(await screen.findByRole("button", { name: "Drop Sam Fixture" })).toBeDefined();
+  });
+
+  it("says so when the team has nobody yet", async () => {
+    open("/leagues/7/teams/2", answers(BEN, []));
+    expect(await screen.findByText("You have no players yet.")).toBeDefined();
+  });
+});
+
+describe("rosters on the league page", () => {
+  it("links each team to its roster and shows the latest moves", async () => {
+    const moves: RosterMove[] = [
+      {
+        id: 2,
+        kind: "drop",
+        teamName: "Airballs",
+        player: { id: 13, name: "Kit Unreal" },
+        byCommissioner: true,
+        at: "2026-12-05T18:00:00.000Z",
+      },
+      {
+        id: 1,
+        kind: "add",
+        teamName: "Bricklayers",
+        player: { id: 11, name: "Sam Fixture" },
+        byCommissioner: false,
+        at: "2026-12-04T18:00:00.000Z",
+      },
+    ];
+    open("/leagues/7", {
+      "GET /api/v1/me": () => Response.json(BEN),
+      "GET /api/v1/leagues/7": () => Response.json(LEAGUE),
+      "GET /api/v1/leagues/7/moves": () => Response.json({ moves }),
+    });
+
+    const team = await screen.findByRole("link", { name: "Bricklayers" });
+    expect(team.getAttribute("href")).toBe("/leagues/7/teams/1");
+    expect(team.closest("li")?.textContent).toContain("1 player");
+    expect(screen.getByRole("link", { name: "Players" }).getAttribute("href")).toBe(
+      "/leagues/7/players",
+    );
+
+    const history = within(
+      await screen
+        .findByRole("heading", { name: "Recent moves" })
+        .then((heading) => heading.parentElement as HTMLElement),
+    );
+    const [latest, earlier] = history.getAllByRole("listitem");
+    expect(latest?.textContent).toContain("Airballs dropped Kit Unreal");
+    expect(latest?.textContent).toContain("by the commissioner");
+    expect(earlier?.textContent).toContain("Bricklayers added Sam Fixture");
+    expect(earlier?.textContent).not.toContain("commissioner");
+  });
+});
+
+describe("describing a bonus", () => {
+  const of = (
+    required: number,
+    ...conditions: [ScoringRules["bonuses"][number]["conditions"][number]["stat"], number][]
+  ) =>
+    describeTrigger({
+      required,
+      conditions: conditions.map(([stat, atLeast]) => ({ stat, atLeast })),
+    });
+
+  it("puts each kind of trigger in words", () => {
+    expect(of(1, ["points", 40])).toBe("40+ points");
+    expect(of(2, ["points", 20], ["rebounds", 10])).toBe("20+ points and 10+ rebounds");
+    expect(of(2, ["points", 10], ["rebounds", 10], ["assists", 10])).toBe(
+      "10+ in any 2 of points, rebounds and assists",
+    );
+    expect(of(2, ["steals", 5], ["blocks", 5])).toBe("5+ in each of steals and blocks");
+    expect(of(1, ["points", 30], ["threePointersMade", 6])).toBe(
+      "Any 1 of 30+ points, 6+ three-pointers made",
+    );
   });
 });

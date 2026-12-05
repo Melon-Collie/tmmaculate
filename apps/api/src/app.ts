@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import {
+  bonusesEarned,
   DEFAULT_NBA_RULES,
   ScoringRulesSchema,
   StatLineSchema,
@@ -11,8 +12,9 @@ import {
 import { type ApiError, type AppEnv, ErrorSchema, errorBody, STATUS_OF } from "./http.ts";
 import { LeagueError } from "./leagues/service.ts";
 import { type LeagueRouteDeps, registerLeagueRoutes } from "./routes/leagues.ts";
+import { type RosterRouteDeps, registerRosterRoutes } from "./routes/rosters.ts";
 
-export interface AppDeps extends LeagueRouteDeps {
+export interface AppDeps extends LeagueRouteDeps, RosterRouteDeps {
   /** Rejects when the database cannot be reached. */
   pingDb: () => Promise<void>;
   /** Directory holding the built web app. When set, it is served at `/`. */
@@ -62,6 +64,10 @@ const ScoringPreviewRequestSchema = z
 const ScoringPreviewResponseSchema = z
   .object({
     points: z.number(),
+    bonuses: z.array(z.string()).openapi({
+      description: "Names of the bonuses the stat line earned.",
+      example: ["Double-double"],
+    }),
     rules: ScoringRulesSchema,
   })
   .openapi("ScoringPreviewResponse");
@@ -72,7 +78,7 @@ const scoringPreviewRoute = createRoute({
   tags: ["scoring"],
   summary: "Score one stat line",
   description:
-    "Returns the fantasy points a single-game stat line is worth. Uses the default NBA rules unless `rules` is given.",
+    "Returns the fantasy points a single-game stat line is worth and the bonuses it earns. Uses the default NBA rules unless `rules` is given.",
   request: {
     body: {
       required: true,
@@ -123,6 +129,7 @@ export function createApp({
   emailEnabled,
   getUser,
   leagues,
+  rosters,
 }: AppDeps) {
   const app = new OpenAPIHono<AppEnv>({
     defaultHook: (result, c) => {
@@ -184,10 +191,18 @@ export function createApp({
 
   app.openapi(scoringPreviewRoute, (c) => {
     const { stats, rules = DEFAULT_NBA_RULES } = c.req.valid("json");
-    return c.json({ points: scoreStatLine(stats, rules), rules }, 200);
+    return c.json(
+      {
+        points: scoreStatLine(stats, rules),
+        bonuses: bonusesEarned(stats, rules).map((bonus) => bonus.name),
+        rules,
+      },
+      200,
+    );
   });
 
   registerLeagueRoutes(app, { getUser, leagues });
+  registerRosterRoutes(app, { getUser, rosters });
 
   app.doc("/api/openapi.json", {
     openapi: "3.1.0",

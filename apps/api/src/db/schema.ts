@@ -8,6 +8,7 @@ import { sql } from "drizzle-orm";
 import {
   boolean,
   date,
+  foreignKey,
   index,
   integer,
   jsonb,
@@ -339,6 +340,8 @@ export const leagues = pgTable("leagues", {
   sport: sport().notNull(),
   /** How many teams the league has room for. */
   maxTeams: integer().notNull(),
+  /** The most players one team can hold. */
+  rosterSize: integer().notNull().default(13),
   scoringRules: jsonb().$type<ScoringRules>().notNull(),
   commissionerId: text()
     .notNull()
@@ -366,7 +369,67 @@ export const fantasyTeams = pgTable(
   },
   (t) => [
     unique("fantasy_teams_league_owner_unique").on(t.leagueId, t.ownerId),
+    // Lets a roster row point at a team and its league together, so a player
+    // can never sit on a team under another league's id.
+    unique("fantasy_teams_id_league_unique").on(t.id, t.leagueId),
     uniqueIndex("fantasy_teams_league_name_unique").on(t.leagueId, sql`lower(${t.name})`),
     index().on(t.ownerId),
   ],
+);
+
+/**
+ * Which fantasy team has which NBA player. A player is on at most one team
+ * per league, which the primary key enforces whatever the code above it does.
+ * A team that leaves the league takes its rows with it, freeing its players.
+ */
+export const rosterPlayers = pgTable(
+  "roster_players",
+  {
+    leagueId: integer()
+      .notNull()
+      .references(() => leagues.id, { onDelete: "cascade" }),
+    teamId: integer().notNull(),
+    playerId: integer()
+      .notNull()
+      .references(() => players.id),
+    acquiredAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.leagueId, t.playerId] }),
+    foreignKey({
+      name: "roster_players_team_fk",
+      columns: [t.teamId, t.leagueId],
+      foreignColumns: [fantasyTeams.id, fantasyTeams.leagueId],
+    }).onDelete("cascade"),
+    index().on(t.teamId),
+  ],
+);
+
+export const rosterMoveKind = pgEnum("roster_move_kind", ["add", "drop"]);
+
+/**
+ * Append-only history of adds and drops in a league, for everyone in it to
+ * see. It outlives the team: the team's name is kept as it was at the time.
+ */
+export const rosterMoves = pgTable(
+  "roster_moves",
+  {
+    id: integer().primaryKey().generatedAlwaysAsIdentity(),
+    leagueId: integer()
+      .notNull()
+      .references(() => leagues.id, { onDelete: "cascade" }),
+    teamId: integer().references(() => fantasyTeams.id, { onDelete: "set null" }),
+    teamName: text().notNull(),
+    playerId: integer()
+      .notNull()
+      .references(() => players.id),
+    kind: rosterMoveKind().notNull(),
+    /** Who made the move: the team's owner, or the commissioner on their behalf. */
+    actorId: text()
+      .notNull()
+      .references(() => users.id),
+    byCommissioner: boolean().notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index().on(t.leagueId, t.id)],
 );

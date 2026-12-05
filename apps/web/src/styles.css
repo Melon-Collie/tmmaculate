@@ -37,13 +37,6 @@ header nav {
   min-width: 0;
 }
 
-header nav a {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .brand {
   font-weight: 700;
   color: inherit;
@@ -69,6 +62,13 @@ h2 {
 
 a {
   color: var(--accent);
+}
+
+.account-link {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .muted {
@@ -156,6 +156,17 @@ input {
   font-size: 1rem;
 }
 
+select {
+  min-height: 2.75rem;
+  padding: 0 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: Canvas;
+  color: CanvasText;
+  font: inherit;
+  font-size: 1rem;
+}
+
 .cards {
   display: grid;
   gap: 0.5rem;
@@ -215,11 +226,105 @@ input {
   margin: 0 0 0.5rem;
 }
 
-.scoring label {
+.weights label {
   display: grid;
   grid-template-columns: 1fr 6rem;
   align-items: center;
   gap: 0.75rem;
+}
+
+.bonus {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--surface);
+}
+
+.bonus p {
+  margin: 0;
+}
+
+.bonus-head {
+  display: grid;
+  grid-template-columns: 1fr 7rem;
+  align-items: end;
+  gap: 0.75rem;
+}
+
+.bonus-label {
+  font-weight: 600;
+}
+
+.conditions {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.conditions li {
+  display: grid;
+  grid-template-columns: auto 3.75rem minmax(0, 1fr) 2.75rem;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.conditions input {
+  padding: 0 0.5rem;
+}
+
+.conditions select {
+  min-width: 0;
+  width: 100%;
+}
+
+.conditions .button {
+  width: 100%;
+  padding: 0;
+}
+
+.add-bonus {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.add-bonus legend {
+  padding: 0 0 0.5rem;
+}
+
+.bonus-list {
+  display: grid;
+  gap: 0.5rem;
+  max-width: 26rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bonus-list li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.bonus-points {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+h3 {
+  margin: 1.25rem 0 0.5rem;
+  font-size: 1rem;
 }
 
 table {
@@ -256,4 +361,33 @@ td {
 
 [role="status"] {
   font-weight: 600;
+}
+
+/* The search box takes the full width; the three choices share a line. */
+.filters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.filters > :first-child {
+  grid-column: 1 / -1;
+}
+
+.injury {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.owner {
+  text-align: right;
+}
+
+.moves {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }

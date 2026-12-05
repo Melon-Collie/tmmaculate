@@ -105,10 +105,60 @@ browser ──▶ app container ──▶ Postgres
   league regardless of case. Changes to a league's teams take a row lock on
   the league, so two people cannot take the last spot.
 - **A league's scoring rules are stored with it** as the JSON object
-  `packages/scoring` consumes.
+  `packages/scoring` consumes. See [Scoring](#scoring).
 - **The web app and the API share response types**
   (`apps/api/src/contract.ts`), so a changed response fails the web app's
   typecheck. The OpenAPI document stays the contract for everyone else.
+
+## Rosters
+
+- **A player is on at most one team in a league.** The `roster_players` table
+  has one row per league and player, so the database refuses a second owner
+  even if two requests race. The rules live in
+  `apps/api/src/leagues/rosters.ts`.
+- **Free agents are first come, first served.** A member adds any player
+  nobody has and drops their own, at any time. There are no waivers yet, so a
+  dropped player is free at once.
+- **The commissioner can add to and drop from any team**, which is how a
+  league that drafted elsewhere gets its rosters in. Those moves are marked.
+- **Every add and drop is kept** in `roster_moves`, with the team's name as it
+  was, and members can read the league's recent moves. Nothing in that table
+  is changed or deleted afterwards.
+- **A league sets how many players a team may hold** (13 unless changed). It
+  cannot be set below what the fullest team already has.
+- **A team that leaves or is removed frees its players.**
+- **Positions are guard, forward and center.** Whatever a provider calls a
+  position is folded into G, F or C when read (`toPosition`), so a provider
+  with finer labels needs no change to stored data.
+- **A player's fantasy points are worked out when asked for**, from his stat
+  lines in regular-season games of the current season. One query sums his
+  stats and counts the games that earned each bonus, and `scoreTotals` turns
+  that into points. It takes tens of milliseconds for a full season, so
+  nothing is cached.
+- **Not built yet:** lineup slots and starters, lineup locks at tip-off,
+  waivers and trades. A roster is only the list of who a team has.
+
+## Scoring
+
+- **Rules are two things**: `weights`, the fantasy points for one of each
+  stat, and `bonuses`, extra points for a game that reaches a mark.
+  `packages/scoring` holds the schema and the math, and both apps use it.
+- **A bonus is a name, a point value, a list of tests and how many of them a
+  game must pass.** A test is "at least N of a stat". That one shape covers a
+  40-point game (one test), a double-double (10 or more in any 2 of five
+  stats), a 5x5 (5 or more in all five) and a 20-and-10 game. Points can be
+  negative, to take points away.
+- **A game collects every bonus it earns.** A triple-double also gets the
+  double-double bonus, as on the larger fantasy sites; a commissioner sets the
+  values knowing they add up.
+- **A bonus is judged on one game**, never on a week or a season.
+- **Not possible yet:** tests for "at most" (a game with no turnovers) and for
+  shooting percentages. Adding a kind of test means a new field next to
+  `atLeast` and the same test in the season query in `leagues/rosters.ts`.
+- **Totals are exact.** Weights and bonus values have at most two decimal
+  places and are summed as whole hundredths.
+- **A league can have 20 bonuses**, each with up to 10 tests and a name of its
+  own.
 
 ## NBA data
 

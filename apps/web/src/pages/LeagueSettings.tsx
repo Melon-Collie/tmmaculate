@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router";
 import { api, type League } from "../api.ts";
-import { draftOf, rulesOf, ScoringEditor } from "../scoring.tsx";
+import { draftOf, problemIn, rulesOf, ScoringEditor } from "../scoring.tsx";
 import { useMe } from "../session.ts";
 import { ErrorNote, Field, LoadFailed, Loading } from "../ui.tsx";
 import { useLeague } from "./LeaguePage.tsx";
@@ -12,6 +12,7 @@ function SettingsForm({ league }: { league: League }) {
   const queryClient = useQueryClient();
   const [name, setName] = useState(league.name);
   const [maxTeams, setMaxTeams] = useState(String(league.maxTeams));
+  const [rosterSize, setRosterSize] = useState(String(league.rosterSize));
   const [scoring, setScoring] = useState(() => draftOf(league.scoringRules));
 
   const save = useMutation({
@@ -19,6 +20,7 @@ function SettingsForm({ league }: { league: League }) {
       api.updateLeague(league.id, {
         name,
         maxTeams: Number(maxTeams),
+        rosterSize: Number(rosterSize),
         scoringRules: rulesOf(scoring),
       }),
     onSuccess: async (updated) => {
@@ -37,9 +39,13 @@ function SettingsForm({ league }: { league: League }) {
     },
   });
 
+  const [problem, setProblem] = useState<string | null>(null);
+
   function onSubmit(event: FormEvent) {
     event.preventDefault();
-    save.mutate();
+    const found = problemIn(scoring);
+    setProblem(found);
+    if (!found) save.mutate();
   }
 
   return (
@@ -61,8 +67,24 @@ function SettingsForm({ league }: { league: League }) {
           onChange={(event) => setMaxTeams(event.target.value)}
           required
         />
+        <Field
+          label="Players per team"
+          hint="The most players one team can hold."
+          type="number"
+          min={1}
+          max={30}
+          value={rosterSize}
+          onChange={(event) => setRosterSize(event.target.value)}
+          required
+        />
         <ScoringEditor draft={scoring} onChange={setScoring} />
-        <ErrorNote error={save.error} />
+        {problem ? (
+          <p role="alert" className="error">
+            {problem}
+          </p>
+        ) : (
+          <ErrorNote error={save.error} />
+        )}
         <p className="actions">
           <button className="button primary" type="submit" disabled={save.isPending}>
             Save settings
