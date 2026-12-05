@@ -499,9 +499,34 @@ export const leagueWeeks = pgTable(
 );
 
 /**
+ * A league's season: the weeks its teams play each other, and the playoffs
+ * after them. There is a row from the moment the commissioner makes the
+ * schedule; while there is one, teams can neither join nor leave.
+ */
+export const schedules = pgTable("schedules", {
+  leagueId: integer()
+    .primaryKey()
+    .references(() => leagues.id, { onDelete: "cascade" }),
+  /** The Monday of the first week. */
+  firstWeek: date().notNull(),
+  /** Weeks in the regular season. The playoff rounds follow, a week each. */
+  weeks: integer().notNull(),
+  /** How many teams make the playoffs. 0 for a season without them. */
+  playoffTeams: integer().notNull().default(0),
+  /** Whether each playoff round is drawn again, best seed left against worst. */
+  reseed: boolean().notNull().default(false),
+  createdAt: createdAt(),
+});
+
+export const matchupKind = pgEnum("matchup_kind", ["regular", "playoff", "third_place"]);
+
+/**
  * Two teams playing each other for a week. A team with no row in a week the
  * league plays has a bye. The result is the two teams' frozen lineup points
  * once the week has closed.
+ *
+ * Regular season rows are all made with the schedule. A playoff round's rows
+ * are made when the week before it closes, which is when its teams are known.
  */
 export const matchups = pgTable(
   "matchups",
@@ -512,9 +537,15 @@ export const matchups = pgTable(
       .references(() => leagues.id, { onDelete: "cascade" }),
     /** The Monday the fantasy week starts on. */
     week: date().notNull(),
-    /** "Home" only decides which side a team is listed on. */
+    kind: matchupKind().notNull().default("regular"),
+    /** The playoff round, from 1. Null in the regular season. */
+    round: integer(),
+    /** "Home" only decides which side a team is listed on. In the playoffs it is the better seed. */
     homeTeamId: integer().notNull(),
     awayTeamId: integer().notNull(),
+    /** Playoff seeds. Null in the regular season. */
+    homeSeed: integer(),
+    awaySeed: integer(),
     createdAt: createdAt(),
   },
   (t) => [
@@ -528,6 +559,31 @@ export const matchups = pgTable(
     foreignKey({
       name: "matchups_away_team_fk",
       columns: [t.awayTeamId, t.leagueId],
+      foreignColumns: [fantasyTeams.id, fantasyTeams.leagueId],
+    }).onDelete("cascade"),
+  ],
+);
+
+/**
+ * Where each playoff team finished the regular season. Written once, when
+ * the last regular season week closes.
+ */
+export const playoffSeeds = pgTable(
+  "playoff_seeds",
+  {
+    leagueId: integer()
+      .notNull()
+      .references(() => leagues.id, { onDelete: "cascade" }),
+    /** 1 for the top team. */
+    seed: integer().notNull(),
+    teamId: integer().notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.leagueId, t.seed] }),
+    unique("playoff_seeds_team_unique").on(t.teamId),
+    foreignKey({
+      name: "playoff_seeds_team_fk",
+      columns: [t.teamId, t.leagueId],
       foreignColumns: [fantasyTeams.id, fantasyTeams.leagueId],
     }).onDelete("cascade"),
   ],

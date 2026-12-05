@@ -12,10 +12,34 @@ export function useSchedule(leagueId: number) {
   });
 }
 
+/** What a week is called: "Week 3", or the playoff round it is. */
+export function weekName(week: Pick<ScheduleWeek, "number" | "playoff">): string {
+  if (!week.playoff) return `Week ${week.number}`;
+  const fromEnd = week.playoff.rounds - week.playoff.round;
+  return (
+    ["Final", "Semifinals", "Quarterfinals"][fromEnd] ?? `Playoffs, round ${week.playoff.round}`
+  );
+}
+
 /** "Bricklayers 30.0 – 20.5 Airballs" as words, for a link's name. */
-function inWords({ home, away }: Matchup) {
-  if (home.score === null || away.score === null) return `${home.team.name} vs ${away.team.name}`;
-  return `${home.team.name} ${formatPoints(home.score)}, ${away.team.name} ${formatPoints(away.score)}`;
+function inWords({ kind, home, away }: Matchup) {
+  const game =
+    home.score === null || away.score === null
+      ? `${home.team.name} vs ${away.team.name}`
+      : `${home.team.name} ${formatPoints(home.score)}, ${away.team.name} ${formatPoints(away.score)}`;
+  return kind === "third_place" ? `Third place: ${game}` : game;
+}
+
+function Side({ side, won }: { side: Matchup["home"]; won: boolean }) {
+  return (
+    <>
+      <span className={won ? "winner" : undefined}>
+        {side.seed === null ? null : <span className="seed">{side.seed}</span>}
+        {side.team.name}
+      </span>
+      <span className="slot-points">{side.score === null ? "" : formatPoints(side.score)}</span>
+    </>
+  );
 }
 
 /** One week's matchups, each leading to its page, and the teams sitting it out. */
@@ -28,33 +52,29 @@ export function MatchupList({
   week: ScheduleWeek;
   label: string;
 }) {
-  const final = week.state === "final";
+  if (week.matchups.length === 0) {
+    return (
+      <p className="muted">
+        {week.playoff?.round === 1
+          ? "Drawn from the standings when the regular season ends."
+          : "Drawn when the round before it ends."}
+      </p>
+    );
+  }
   return (
     <>
       <ul className="cards" aria-label={label}>
-        {week.matchups.map((matchup) => {
-          const { home, away } = matchup;
-          const lead = (home.score ?? 0) - (away.score ?? 0);
-          return (
-            <li key={matchup.id}>
-              <Link
-                to={`/leagues/${leagueId}/matchups/${matchup.id}`}
-                aria-label={inWords(matchup)}
-              >
-                <span className="versus">
-                  <span className={final && lead > 0 ? "winner" : undefined}>{home.team.name}</span>
-                  <span className="slot-points">
-                    {home.score === null ? "" : formatPoints(home.score)}
-                  </span>
-                  <span className={final && lead < 0 ? "winner" : undefined}>{away.team.name}</span>
-                  <span className="slot-points">
-                    {away.score === null ? "" : formatPoints(away.score)}
-                  </span>
-                </span>
-              </Link>
-            </li>
-          );
-        })}
+        {week.matchups.map((matchup) => (
+          <li key={matchup.id}>
+            <Link to={`/leagues/${leagueId}/matchups/${matchup.id}`} aria-label={inWords(matchup)}>
+              {matchup.kind === "third_place" ? <span className="muted">Third place</span> : null}
+              <span className="versus">
+                <Side side={matchup.home} won={matchup.winner === "home"} />
+                <Side side={matchup.away} won={matchup.winner === "away"} />
+              </span>
+            </Link>
+          </li>
+        ))}
       </ul>
       {week.byes.length > 0 ? (
         <p className="muted">Bye: {week.byes.map((team) => team.name).join(", ")}</p>

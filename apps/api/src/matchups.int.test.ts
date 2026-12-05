@@ -25,9 +25,13 @@ import { TEST_ORIGIN, testBrowser } from "./testing.ts";
 const database = createDb(loadEnv().DATABASE_URL);
 const { db } = database;
 
-/** Three weeks from Monday 30 November 2026. Each closes the Monday after at 17:00 UTC. */
-const WEEKS = ["2026-11-30", "2026-12-07", "2026-12-14"] as const;
-const [WEEK_1, WEEK_2, WEEK_3] = WEEKS;
+/** Five weeks from Monday 30 November 2026. Each closes the Monday after at 17:00 UTC. */
+const WEEKS = ["2026-11-30", "2026-12-07", "2026-12-14", "2026-12-21", "2026-12-28"] as const;
+const [WEEK_1, WEEK_2, WEEK_3, WEEK_4, WEEK_5] = WEEKS;
+/** When each of those weeks closes. */
+const CLOSE = ["2026-12-07", "2026-12-14", "2026-12-21", "2026-12-28", "2027-01-04"].map(
+  (day) => `${day}T17:00:00Z`,
+) as [string, string, string, string, string];
 const SUNDAY_BEFORE = new Date("2026-11-29T15:00:00Z");
 let clock = SUNDAY_BEFORE;
 const now = () => clock;
@@ -53,7 +57,7 @@ const app = createApp({
   matchups: createMatchupService(db, now),
 });
 
-/** Four guards, two on each of two NBA teams that play each other every Tuesday. */
+/** Six guards, three on each of two NBA teams that play each other every Tuesday. */
 let guard: number[];
 let nbaTeam: number[];
 let tuesday: Record<string, number>;
@@ -74,9 +78,11 @@ async function seedNba() {
     .insert(players)
     .values([
       { fullName: "Sam Fixture", teamId: bos, position: "G" },
-      { fullName: "Gil Standin", teamId: bos, position: "G" },
-      { fullName: "Kit Unreal", teamId: det, position: "G" },
+      { fullName: "Gil Standin", teamId: det, position: "G" },
+      { fullName: "Kit Unreal", teamId: bos, position: "G" },
       { fullName: "Lee Benchwarmer", teamId: det, position: "G" },
+      { fullName: "Max Madeup", teamId: bos, position: "G" },
+      { fullName: "Noa Placeholder", teamId: det, position: "G" },
     ])
     .returning({ id: players.id });
   guard = people.map((row) => row.id);
@@ -104,7 +110,7 @@ async function seedNba() {
   }
 }
 
-/** Gives the four guards these points in a week's game, in order. */
+/** Gives the guards these points in a week's game, in order. */
 async function play(week: string, points: number[]) {
   const gameId = tuesday[week];
   if (!gameId) throw new Error(`no game in ${week}`);
@@ -112,7 +118,7 @@ async function play(week: string, points: number[]) {
     points.map((scored, index) => ({
       gameId,
       playerId: guard[index] as number,
-      teamId: nbaTeam[index < 2 ? 0 : 1] as number,
+      teamId: nbaTeam[index % 2] as number,
       starter: true,
       didNotPlay: false,
       minutes: 30,
@@ -144,14 +150,14 @@ async function signedUp(name: string) {
   return user;
 }
 
-const NAMES = ["Ana", "Ben", "Cat", "Dee", "Eli"];
+const NAMES = ["Ana", "Ben", "Cat", "Dee", "Eli", "Fay"];
 
 /**
- * A league of one-guard lineups with this many teams, made the Sunday before
- * week 1. Ana is the commissioner; each of the first four teams has one of
- * the guards, in order.
+ * A league with this many teams, made the Sunday before week 1. Ana is the
+ * commissioner. Each team has a guard, in order, and a lineup of one guard;
+ * or, asked for two each, the first team has the first two guards and so on.
  */
-async function leagueOf(size: number) {
+async function leagueOf(size: number, guardsEach = 1) {
   const users: Browser[] = [];
   const ana = await signedUp("Ana");
   users.push(ana);
@@ -159,7 +165,7 @@ async function leagueOf(size: number) {
     name: "Friday Night Hoops",
     teamName: "Team Ana",
     rosterSize: 2,
-    lineupSlots: { G: 1, F: 0, C: 0, UTIL: 0 },
+    lineupSlots: { G: guardsEach, F: 0, C: 0, UTIL: 0 },
   });
   expect(created.status).toBe(201);
   let league = (await created.json()) as League;
@@ -175,11 +181,10 @@ async function leagueOf(size: number) {
   const base = `/api/v1/leagues/${league.id}`;
   const teamIds = league.teams.map((team) => team.id);
   for (const [index, user] of users.entries()) {
-    if (guard[index] === undefined) continue;
-    const added = await user.post(`${base}/teams/${teamIds[index]}/players`, {
-      playerId: guard[index],
-    });
-    expect(added.status).toBe(201);
+    for (const playerId of guard.slice(index * guardsEach, (index + 1) * guardsEach)) {
+      const added = await user.post(`${base}/teams/${teamIds[index]}/players`, { playerId });
+      expect(added.status).toBe(201);
+    }
   }
   return { users, ana, league, base, teamIds };
 }
@@ -190,8 +195,13 @@ const standingsOf = async (user: Browser, base: string) =>
   (await (await user.get(`${base}/standings`)).json()) as LeagueStandings;
 const errorOf = async (res: Response) =>
   ((await res.json()) as { error: { code: string; message: string } }).error;
-const start = (user: Browser, base: string, firstWeek: string, weeks: number) =>
-  user.post(`${base}/schedule`, { firstWeek, weeks });
+const start = (
+  user: Browser,
+  base: string,
+  firstWeek: string,
+  weeks: number,
+  playoffs: { playoffTeams?: number; reseed?: boolean } = {},
+) => user.post(`${base}/schedule`, { firstWeek, weeks, ...playoffs });
 /** "Team Ana 2-0-1" for every team, in the table's order. */
 const table = (standings: LeagueStandings) =>
   standings.teams.map((row) => `${row.team.name} ${row.wins}-${row.losses}-${row.ties}`);
@@ -202,6 +212,7 @@ describe("making the schedule", () => {
     const before = await scheduleOf(ana, base);
     expect(before).toEqual({
       weeks: [],
+      playoffs: null,
       currentWeek: "2026-11-23",
       canEdit: true,
       canDiscard: false,
@@ -247,7 +258,11 @@ describe("making the schedule", () => {
     expect(schedule.weeks.every((week) => week.matchups.length === 2)).toBe(true);
     const byes = schedule.weeks.map((week) => week.byes.map((team) => team.name));
     expect(byes.every((names) => names.length === 1)).toBe(true);
-    expect(byes.flat().sort()).toEqual(NAMES.map((name) => `Team ${name}`).sort());
+    expect(byes.flat().sort()).toEqual(
+      NAMES.slice(0, 5)
+        .map((name) => `Team ${name}`)
+        .sort(),
+    );
   });
 
   it("is the commissioner's to do, once, with two teams or more, from this week on", async () => {
@@ -350,7 +365,7 @@ describe("a matchup", () => {
     expect(early.home.slots).toEqual([{ slot: "G", lock: null }]);
 
     // Ana's guard scores 30 and Ben's 20. Only Ana locks hers.
-    await play(WEEK_1, [30, 20, 0, 0]);
+    await play(WEEK_1, [30, 20]);
     at("2026-12-02T15:00:00Z");
     const locked = await ana.post(`${base}/teams/${teamIds[0]}/lineup/locks`, {
       playerId: guard[0],
@@ -415,7 +430,7 @@ describe("a matchup", () => {
   it("closes a week under the rules it was played with, even if nobody looked in between", async () => {
     const { ana, base, teamIds } = await leagueOf(2);
     await start(ana, base, WEEK_1, 1);
-    await play(WEEK_1, [30, 20, 0, 0]);
+    await play(WEEK_1, [30, 20]);
 
     // The first request after the close is the commissioner doubling points.
     at("2026-12-08T15:00:00Z");
@@ -510,7 +525,7 @@ describe("standings", () => {
     const { ana, base } = await leagueOf(3);
     const schedule = (await (await start(ana, base, WEEK_1, 1)).json()) as LeagueSchedule;
     const resting = schedule.weeks[0]?.byes[0]?.name;
-    await play(WEEK_1, [30, 20, 10, 0]);
+    await play(WEEK_1, [30, 20, 10]);
     at("2026-12-07T17:00:00Z");
     const standings = await standingsOf(ana, base);
     const row = standings.teams.find((candidate) => candidate.team.name === resting);
@@ -532,5 +547,223 @@ describe("standings", () => {
         { rank: 1, team: { name: "Team Ben" }, wins: 0, losses: 0, ties: 0 },
       ],
     });
+  });
+});
+
+/** "(1) Team Ana v (4) Team Dee", with "playoff" or "third_place" in front. */
+const pairs = (week: LeagueSchedule["weeks"][number] | undefined) =>
+  (week?.matchups ?? []).map(
+    (m) => `${m.kind}: (${m.home.seed}) ${m.home.team.name} v (${m.away.seed}) ${m.away.team.name}`,
+  );
+const winners = (week: LeagueSchedule["weeks"][number] | undefined) =>
+  (week?.matchups ?? []).map((m) => (m.winner === "home" ? m.home : m.away).team.name);
+
+describe("playoffs", () => {
+  it("seed the top teams when the regular season ends, then play down to a champion", async () => {
+    const { ana, base } = await leagueOf(4);
+    // Three weeks is everyone against everyone. Ana always scores most and Dee least.
+    const made = (await (
+      await start(ana, base, WEEK_1, 3, { playoffTeams: 4 })
+    ).json()) as LeagueSchedule;
+    expect(made.playoffs).toEqual({
+      teams: 4,
+      rounds: 2,
+      reseed: false,
+      seeds: [],
+      champion: null,
+    });
+    expect(made.weeks.map((week) => [week.number, week.start, week.playoff])).toEqual([
+      [1, WEEK_1, null],
+      [2, WEEK_2, null],
+      [3, WEEK_3, null],
+      [4, WEEK_4, { round: 1, rounds: 2 }],
+      [5, WEEK_5, { round: 2, rounds: 2 }],
+    ]);
+    expect(made.weeks.slice(3).map((week) => [week.matchups, week.byes])).toEqual([
+      [[], []],
+      [[], []],
+    ]);
+    for (const week of [WEEK_1, WEEK_2, WEEK_3]) await play(week, [40, 30, 20, 10]);
+
+    // The playoffs are not drawn until the last regular season week closes.
+    at("2026-12-21T16:59:00Z");
+    expect((await scheduleOf(ana, base)).playoffs?.seeds).toEqual([]);
+    at(CLOSE[2]);
+    const seeded = await scheduleOf(ana, base);
+    expect(seeded.playoffs?.seeds.map((row) => `${row.seed} ${row.team.name}`)).toEqual([
+      "1 Team Ana",
+      "2 Team Ben",
+      "3 Team Cat",
+      "4 Team Dee",
+    ]);
+    expect(pairs(seeded.weeks[3])).toEqual([
+      "playoff: (1) Team Ana v (4) Team Dee",
+      "playoff: (2) Team Ben v (3) Team Cat",
+    ]);
+    expect(seeded.weeks[3]).toMatchObject({ state: "open", byes: [] });
+    expect(seeded.weeks[4]?.matchups).toEqual([]);
+    expect(await standingsOf(ana, base)).toMatchObject({
+      weeksPlayed: 3,
+      weeks: 3,
+      playoffTeams: 4,
+    });
+
+    // The fourth seed knocks out the first. The final and the game for third follow.
+    await play(WEEK_4, [10, 30, 20, 50]);
+    at(CLOSE[3]);
+    const semis = await scheduleOf(ana, base);
+    expect(winners(semis.weeks[3])).toEqual(["Team Dee", "Team Ben"]);
+    expect(pairs(semis.weeks[4])).toEqual([
+      "playoff: (2) Team Ben v (4) Team Dee",
+      "third_place: (1) Team Ana v (3) Team Cat",
+    ]);
+    expect(semis.playoffs?.champion).toBeNull();
+
+    // The final ends level, each side with one game of 25: the better seed takes it.
+    await play(WEEK_5, [5, 25, 40, 25]);
+    at(CLOSE[4]);
+    const done = await scheduleOf(ana, base);
+    expect(done.weeks[4]?.matchups.map((m) => [m.kind, m.winner, m.tiebreak])).toEqual([
+      ["playoff", "home", "seed"],
+      ["third_place", "away", null],
+    ]);
+    expect(done.playoffs?.champion?.name).toBe("Team Ben");
+
+    const final = (await (
+      await ana.get(`${base}/matchups/${done.weeks[4]?.matchups[0]?.id}`)
+    ).json()) as MatchupDetail;
+    expect(final).toMatchObject({
+      kind: "playoff",
+      number: 5,
+      playoff: { round: 2, rounds: 2 },
+      state: "final",
+      home: { team: { name: "Team Ben" }, seed: 2, total: 25, bestGame: 25 },
+      away: { team: { name: "Team Dee" }, seed: 4, total: 25, bestGame: 25 },
+      winner: "home",
+      tiebreak: "seed",
+    });
+
+    // The table is the regular season's and the playoffs leave it alone.
+    expect(table(await standingsOf(ana, base))).toEqual([
+      "Team Ana 3-0-0",
+      "Team Ben 2-1-0",
+      "Team Cat 1-2-0",
+      "Team Dee 0-3-0",
+    ]);
+  });
+
+  it.each([
+    { reseed: false, semis: ["playoff: (1) v (5)", "playoff: (2) v (6)"] },
+    { reseed: true, semis: ["playoff: (1) v (6)", "playoff: (2) v (5)"] },
+  ])(
+    "rest the top seeds of six, then keep the bracket or draw again (reseed: $reseed)",
+    async ({ reseed, semis }) => {
+      const { ana, base, league } = await leagueOf(6);
+      await start(ana, base, WEEK_1, 1, { playoffTeams: 6, reseed });
+      await play(WEEK_1, [60, 50, 40, 30, 20, 10]);
+      at(CLOSE[0]);
+      const seeded = await scheduleOf(ana, base);
+      expect(seeded.playoffs).toMatchObject({ teams: 6, rounds: 3, reseed });
+      const seeds = seeded.playoffs?.seeds ?? [];
+      expect(seeds).toHaveLength(6);
+      const seedOf = new Map(seeds.map((row) => [row.team.name, row.seed]));
+      /** Gives each team's guard the points its seed is to score this week. */
+      const playSeeds = (week: string, points: Record<number, number>) =>
+        play(
+          week,
+          league.teams.map((_, index) => points[seedOf.get(`Team ${NAMES[index]}`) ?? 0] ?? 0),
+        );
+      const bare = (week: LeagueSchedule["weeks"][number] | undefined) =>
+        (week?.matchups ?? []).map((m) => `${m.kind}: (${m.home.seed}) v (${m.away.seed})`).sort();
+
+      const first = seeded.weeks[1];
+      expect(bare(first)).toEqual(["playoff: (3) v (6)", "playoff: (4) v (5)"]);
+      expect(first?.byes).toEqual(seeds.slice(0, 2).map((row) => row.team));
+
+      // Both lower seeds win.
+      await playSeeds(WEEK_2, { 1: 99, 2: 99, 3: 10, 4: 10, 5: 20, 6: 20 });
+      at(CLOSE[1]);
+      const second = (await scheduleOf(ana, base)).weeks[2];
+      expect(bare(second)).toEqual(semis);
+      expect(second?.byes).toEqual([]);
+
+      // The top two win their semifinals, so 5 and 6 play for third.
+      await playSeeds(WEEK_3, { 1: 50, 2: 40, 5: 30, 6: 20 });
+      at(CLOSE[2]);
+      expect(bare((await scheduleOf(ana, base)).weeks[3])).toEqual([
+        "playoff: (1) v (2)",
+        "third_place: (5) v (6)",
+      ]);
+
+      await playSeeds(WEEK_4, { 1: 10, 2: 11, 5: 1, 6: 2 });
+      at(CLOSE[3]);
+      const done = await scheduleOf(ana, base);
+      expect(done.playoffs?.champion).toEqual(seeds[1]?.team);
+      expect(done.weeks.map((week) => week.state)).toEqual(Array(4).fill("final"));
+    },
+  );
+
+  it("give a level matchup to the team with the best single game", async () => {
+    const { ana, base } = await leagueOf(2, 2);
+    await start(ana, base, WEEK_1, 1, { playoffTeams: 2 });
+    // Ben wins the one regular season week and is the top seed.
+    await play(WEEK_1, [10, 10, 20, 20]);
+    // In the final both score 40, Ana with a 30 and Ben with no game above 25.
+    await play(WEEK_2, [30, 10, 25, 15]);
+    at(CLOSE[1]);
+    const schedule = await scheduleOf(ana, base);
+    expect(pairs(schedule.weeks[1])).toEqual(["playoff: (1) Team Ben v (2) Team Ana"]);
+    expect(schedule.weeks[1]?.matchups[0]).toMatchObject({
+      home: { score: 40 },
+      away: { score: 40 },
+      winner: "away",
+      tiebreak: "best_game",
+    });
+    expect(schedule.playoffs?.champion?.name).toBe("Team Ana");
+    const final = (await (
+      await ana.get(`${base}/matchups/${schedule.weeks[1]?.matchups[0]?.id}`)
+    ).json()) as MatchupDetail;
+    expect(final).toMatchObject({
+      home: { total: 40, bestGame: 25 },
+      away: { total: 40, bestGame: 30 },
+      winner: "away",
+      tiebreak: "best_game",
+    });
+  });
+
+  it("need two teams or more, and no more than the league has", async () => {
+    const { ana, base } = await leagueOf(3);
+    const one = await start(ana, base, WEEK_1, 3, { playoffTeams: 1 });
+    expect(one.status).toBe(409);
+    expect((await errorOf(one)).message).toBe("Playoffs need at least two teams.");
+    const four = await start(ana, base, WEEK_1, 3, { playoffTeams: 4 });
+    expect(four.status).toBe(409);
+    expect((await errorOf(four)).message).toBe(
+      "The league has 3 teams, so 4 cannot make the playoffs.",
+    );
+    expect((await start(ana, base, WEEK_1, 3, { playoffTeams: 17 })).status).toBe(400);
+
+    // Without playoffs the season is only its regular weeks.
+    const none = (await (
+      await start(ana, base, WEEK_1, 3, { playoffTeams: 0, reseed: true })
+    ).json()) as LeagueSchedule;
+    expect(none.playoffs).toBeNull();
+    expect(none.weeks).toHaveLength(3);
+    expect((await standingsOf(ana, base)).playoffTeams).toBe(0);
+
+    // Three teams: the top seed waits for the winner of the other two.
+    expect((await ana.delete(`${base}/schedule`)).status).toBe(204);
+    await start(ana, base, WEEK_1, 1, { playoffTeams: 3 });
+    await play(WEEK_1, [30, 20, 10]);
+    at(CLOSE[0]);
+    const seeded = await scheduleOf(ana, base);
+    expect(seeded.weeks[1]?.matchups).toHaveLength(1);
+    expect(seeded.weeks[1]?.byes).toEqual([seeded.playoffs?.seeds[0]?.team]);
+    // With one semifinal there is nobody to play for third.
+    await play(WEEK_2, [30, 20, 10]);
+    at(CLOSE[1]);
+    expect((await scheduleOf(ana, base)).weeks[2]?.matchups.map((m) => m.kind)).toEqual([
+      "playoff",
+    ]);
   });
 });

@@ -194,13 +194,41 @@ browser ──▶ app container ──▶ Postgres
   score is its lineup's points for that week, live while the week is open
   and frozen once it has closed. "Home" only decides which side a team is
   listed on.
-- **Equal scores are a tie.** Standings count wins, losses and ties from
-  closed weeks and sort by the share of games won with a tie as half a win,
-  then by points scored. A team that has not played yet sits between a win
-  and a loss. A bye week counts for nothing.
-- **Not built yet:** playoffs, changing a schedule once the season is under
-  way, and handing a team to a new owner, which is what a league will need
-  when someone quits mid-season.
+- **Equal scores are a tie** in the regular season. Standings count wins,
+  losses and ties from closed regular season weeks and sort by the share of
+  games won with a tie as half a win, then by points scored, then by name so
+  the order never wavers (`leagues/standings.ts`). A team that has not played
+  yet sits between a win and a loss. A bye week counts for nothing.
+- **Not built yet:** changing a schedule once the season is under way, and
+  handing a team to a new owner, which is what a league will need when
+  someone quits mid-season.
+
+## Playoffs
+
+- **Chosen with the schedule**: how many teams make them (none, or two up to
+  the whole league, at most 16) and whether later rounds are reseeded. The
+  `schedules` row holds both.
+- **Single elimination, a week a round**, straight after the regular season.
+  When the field is not a power of two the top seeds rest in the first round.
+  The bracket math is in `apps/api/src/leagues/bracket.ts` and knows teams
+  only by seed.
+- **Seeds are the standings when the last regular season week closes**, and
+  are written to `playoff_seeds` then. Nothing later changes them.
+- **A round is made when the week before it closes**, as part of the close
+  (`leagues/playoffs.ts`), because that is when its teams are known. Until
+  then the schedule shows the round with no matchups.
+- **Fixed or reseeded.** A fixed bracket keeps every team on the path it
+  started on (1 plays 4, 2 plays 3, winners meet). Reseeded, the best seed
+  left plays the worst seed left each round. The two differ only from five
+  teams up.
+- **A playoff matchup always has a winner.** Equal scores go to the team with
+  the best single game, and if that is equal too, to the better seed.
+- **The semifinal losers play for third** in the week of the final. With
+  fewer than four teams there is no such game.
+- **The standings stay the regular season's.** Playoff games do not count in
+  them.
+- **Not built yet:** two-week rounds, a consolation bracket, and placing
+  every team.
 
 ## Scoring
 

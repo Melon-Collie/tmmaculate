@@ -19,6 +19,7 @@ import {
   players,
   rosterPlayers,
 } from "../db/schema.ts";
+import { advancePlayoffs } from "./playoffs.ts";
 import { fillOpenSlots, SLOT_ORDER, toPosition } from "./positions.ts";
 import { addDays, lastClosedWeek, lastDayOf, weekOf } from "./weeks.ts";
 
@@ -92,6 +93,7 @@ async function closeWeek(tx: Tx, league: LeagueRow, week: string): Promise<void>
   if (fills.length > 0) await tx.insert(lineupLocks).values(fills);
   await freezePoints(tx, league, week);
   await tx.insert(leagueWeeks).values({ leagueId: league.id, week });
+  await advancePlayoffs(tx, league.id, week);
 }
 
 /**

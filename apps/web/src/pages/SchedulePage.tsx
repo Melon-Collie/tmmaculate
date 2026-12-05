@@ -3,12 +3,20 @@ import { type FormEvent, useId, useState } from "react";
 import { Link, useParams } from "react-router";
 import { api, type League, type LeagueSchedule } from "../api.ts";
 import { describeWeek, weekAfter } from "../lineups.ts";
-import { MatchupList, useSchedule } from "../matchups.tsx";
-import { ErrorNote, Field, LoadFailed, Loading } from "../ui.tsx";
+import { MatchupList, useSchedule, weekName } from "../matchups.tsx";
+import { Choice, ErrorNote, Field, LoadFailed, Loading } from "../ui.tsx";
 import { useLeague } from "./LeaguePage.tsx";
 
 const WEEKS_OFFERED = 8;
 const MAX_WEEKS = 30;
+const MAX_PLAYOFF_TEAMS = 16;
+
+/** How many rounds it takes to get from this many teams to one. */
+const roundsFor = (teams: number) => Math.ceil(Math.log2(teams));
+
+/** A usual playoff field for a league of this size: about half of it. */
+const usualPlayoffTeams = (teams: number) =>
+  teams >= 10 ? 6 : teams >= 6 ? 4 : teams >= 4 ? 2 : 0;
 
 const STATE_WORDS = { upcoming: "", open: " · this week", final: " · final" };
 
@@ -21,9 +29,26 @@ function NewSchedule({ league, currentWeek }: { league: League; currentWeek: str
   const round = teams % 2 === 0 ? teams - 1 : teams;
   const [firstWeek, setFirstWeek] = useState(currentWeek);
   const [weeks, setWeeks] = useState(String(Math.min(Math.max(round * 2, 1), 20)));
+  const [playoffTeams, setPlayoffTeams] = useState(String(usualPlayoffTeams(teams)));
+  const [bracket, setBracket] = useState<"fixed" | "reseed">("fixed");
+  const inPlayoffs = Number(playoffTeams);
+  const rounds = inPlayoffs >= 2 ? roundsFor(inPlayoffs) : 0;
+  // With four teams or fewer there is only one way to draw the rounds.
+  const canReseed = inPlayoffs > 4;
+
+  const playoffChoices: Record<string, string> = { 0: "No playoffs" };
+  for (let count = 2; count <= Math.min(teams, MAX_PLAYOFF_TEAMS); count++) {
+    playoffChoices[count] = count === teams ? `All ${count} teams` : `Top ${count} teams`;
+  }
 
   const create = useMutation({
-    mutationFn: () => api.createSchedule(league.id, { firstWeek, weeks: Number(weeks) }),
+    mutationFn: () =>
+      api.createSchedule(league.id, {
+        firstWeek,
+        weeks: Number(weeks),
+        playoffTeams: inPlayoffs,
+        reseed: canReseed && bracket === "reseed",
+      }),
     onSuccess: async (made) => {
       queryClient.setQueryData(["league", league.id, "schedule"], made);
       await queryClient.invalidateQueries({ queryKey: ["league", league.id] });
@@ -32,7 +57,8 @@ function NewSchedule({ league, currentWeek }: { league: League; currentWeek: str
 
   function onSubmit(event: FormEvent) {
     event.preventDefault();
-    const question = `Make a ${weeks}-week schedule for these ${teams} teams? Nobody can join or leave the league while it has one.`;
+    const after = rounds > 0 ? `, then playoffs for ${inPlayoffs} over ${rounds} more` : "";
+    const question = `Make a ${weeks}-week schedule for these ${teams} teams${after}? Nobody can join or leave the league while it has one.`;
     if (window.confirm(question)) create.mutate();
   }
 
@@ -75,6 +101,32 @@ function NewSchedule({ league, currentWeek }: { league: League; currentWeek: str
         onChange={(event) => setWeeks(event.target.value)}
         hint={`With ${teams} teams, everyone plays everyone else once every ${round} ${round === 1 ? "week" : "weeks"}.`}
       />
+      <Choice
+        label="Playoffs"
+        value={playoffTeams}
+        options={playoffChoices}
+        onChange={setPlayoffTeams}
+      />
+      {rounds > 0 ? (
+        <p className="muted">
+          The playoffs take {rounds} more {rounds === 1 ? "week" : "weeks"}, a round each. Teams are
+          seeded by the final standings and the loser of each game is out
+          {inPlayoffs & (inPlayoffs - 1) ? "; the top seeds sit out the first round" : ""}
+          {inPlayoffs >= 4 ? ". The semifinal losers play for third" : ""}. A level game goes to the
+          team with the best single game, then to the better seed.
+        </p>
+      ) : null}
+      {canReseed ? (
+        <Choice
+          label="After each playoff round"
+          value={bracket}
+          options={{
+            fixed: "Keep the bracket: everyone stays on their path",
+            reseed: "Reseed: the best seed left plays the worst",
+          }}
+          onChange={setBracket}
+        />
+      ) : null}
       <p className="muted">
         Once the schedule is made, nobody can join or leave the league. You can discard it until its
         first week closes.
@@ -130,7 +182,7 @@ export function SchedulePage() {
   const error = league.error ?? schedule.error;
   if (error) return <LoadFailed error={error} />;
   if (!league.data || !schedule.data) return <Loading />;
-  const { weeks, canEdit, currentWeek } = schedule.data;
+  const { weeks, playoffs, canEdit, currentWeek } = schedule.data;
 
   return (
     <>
@@ -146,15 +198,33 @@ export function SchedulePage() {
         )
       ) : (
         <>
+          {playoffs?.champion ? (
+            <p className="week-total">
+              <strong>Champion: {playoffs.champion.name}</strong>
+            </p>
+          ) : null}
+          {playoffs ? (
+            <p className="muted">
+              {playoffs.teams === league.data.teams.length
+                ? `All ${playoffs.teams} teams`
+                : `The top ${playoffs.teams} teams`}{" "}
+              make the playoffs.
+              {playoffs.rounds > 2
+                ? playoffs.reseed
+                  ? " After each round the best seed left plays the worst."
+                  : " The bracket stays as drawn."
+                : ""}
+            </p>
+          ) : null}
           {weeks.map((week) => (
             <section key={week.start}>
               <h2>
-                Week {week.number}{" "}
+                {weekName(week)}{" "}
                 <span className="muted">
                   ({describeWeek(week)}){STATE_WORDS[week.state]}
                 </span>
               </h2>
-              <MatchupList leagueId={leagueId} week={week} label={`Week ${week.number}`} />
+              <MatchupList leagueId={leagueId} week={week} label={weekName(week)} />
             </section>
           ))}
           <Discard leagueId={leagueId} schedule={schedule.data} />

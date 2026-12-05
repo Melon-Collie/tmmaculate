@@ -25,8 +25,10 @@ and `CONTRIBUTING.md` for conventions.
   `service.ts` (leagues and teams), `rosters.ts` (players on teams),
   `lineups.ts` (locking games into a week's lineup), `weeks.ts` (week math),
   `closing.ts` (closing a week and freezing its scores), `positions.ts` (which
-  player fits which slot), `schedule.ts` (round-robin pairings), `matchups.ts`
-  (the schedule, matchups and standings).
+  player fits which slot), `schedule.ts` (round-robin pairings), `standings.ts`
+  (the table), `bracket.ts` (playoff pairings and tiebreaks, by seed),
+  `playoffs.ts` (seeding and making each round when a week closes),
+  `matchups.ts` (the schedule, matchups and standings as the API gives them).
   Services take a `now` clock as their last argument so tests can move time.
   `src/routes/` only translates HTTP; shared route pieces are in
   `routes/shared.ts`. `src/contract.ts` has the response types the web app imports as

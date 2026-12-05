@@ -54,8 +54,12 @@ Left for when they are needed:
 - Done: weekly head-to-head matchups on a round-robin schedule the
   commissioner makes, results frozen when the week closes, and standings
   (wins, losses, ties, points for and against).
+- Done: playoffs after the regular season. Single elimination, a week a
+  round, for as many teams as the commissioner picks, with a fixed or a
+  reseeded bracket and a game for third place.
 - Bonus tests for "at most" and for shooting percentages.
-- Playoffs, and tiebreakers beyond points scored.
+- Standings tiebreakers beyond points scored (head-to-head, divisions).
+- Two-week playoff rounds and a consolation bracket.
 - Handing a team to a new owner mid-season, and changing a schedule once
   the season has started.
 - Category and rotisserie formats.

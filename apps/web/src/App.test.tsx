@@ -14,6 +14,7 @@ import type {
   LeagueStandings,
   LeagueSummary,
   LineupWeek,
+  Matchup,
   MatchupDetail,
   Me,
   RosterMove,
@@ -81,6 +82,7 @@ const SCORES: LeagueScores = {
 
 const NO_SCHEDULE: LeagueSchedule = {
   weeks: [],
+  playoffs: null,
   currentWeek: "2026-11-30",
   canEdit: true,
   canDiscard: false,
@@ -1264,7 +1266,22 @@ describe("a team's lineup", () => {
   });
 });
 
-const side = (id: number, name: string, score: number | null) => ({ team: { id, name }, score });
+const side = (id: number, name: string, score: number | null, seed: number | null = null) => ({
+  team: { id, name },
+  score,
+  seed,
+});
+type Side = ReturnType<typeof side>;
+/** A matchup as a week of the schedule lists it. The winner is worked out unless given. */
+const game = (id: number, home: Side, away: Side, changes: Partial<Matchup> = {}): Matchup => ({
+  id,
+  kind: "regular",
+  home,
+  away,
+  winner: null,
+  tiebreak: null,
+  ...changes,
+});
 
 /** Three weeks of Bricklayers against Airballs: one played, one open, one to come. */
 const SCHEDULE: LeagueSchedule = {
@@ -1274,7 +1291,10 @@ const SCHEDULE: LeagueSchedule = {
       start: "2026-11-23",
       end: "2026-11-29",
       state: "final",
-      matchups: [{ id: 51, home: side(1, "Bricklayers", 41.5), away: side(2, "Airballs", 38) }],
+      playoff: null,
+      matchups: [
+        game(51, side(1, "Bricklayers", 41.5), side(2, "Airballs", 38), { winner: "home" }),
+      ],
       byes: [],
     },
     {
@@ -1282,7 +1302,8 @@ const SCHEDULE: LeagueSchedule = {
       start: "2026-11-30",
       end: "2026-12-06",
       state: "open",
-      matchups: [{ id: 52, home: side(2, "Airballs", 25), away: side(1, "Bricklayers", 0) }],
+      playoff: null,
+      matchups: [game(52, side(2, "Airballs", 25), side(1, "Bricklayers", 0))],
       byes: [{ id: 3, name: "Cherry Pickers" }],
     },
     {
@@ -1290,10 +1311,12 @@ const SCHEDULE: LeagueSchedule = {
       start: "2026-12-07",
       end: "2026-12-13",
       state: "upcoming",
-      matchups: [{ id: 53, home: side(1, "Bricklayers", null), away: side(2, "Airballs", null) }],
+      playoff: null,
+      matchups: [game(53, side(1, "Bricklayers", null), side(2, "Airballs", null))],
       byes: [],
     },
   ],
+  playoffs: null,
   currentWeek: "2026-11-30",
   canEdit: true,
   canDiscard: false,
@@ -1302,6 +1325,7 @@ const SCHEDULE: LeagueSchedule = {
 const STANDINGS: LeagueStandings = {
   weeksPlayed: 1,
   weeks: 3,
+  playoffTeams: 0,
   teams: [
     {
       rank: 1,
@@ -1461,7 +1485,7 @@ describe("a league without a schedule", () => {
     expect(sent).toEqual([
       {
         request: "POST /api/v1/leagues/7/schedule",
-        body: { firstWeek: "2026-12-07", weeks: 12 },
+        body: { firstWeek: "2026-12-07", weeks: 12, playoffTeams: 0, reseed: false },
       },
     ]);
   });
@@ -1495,12 +1519,18 @@ describe("a league without a schedule", () => {
 const MATCHUP: MatchupDetail = {
   id: 52,
   leagueId: 7,
+  kind: "regular",
   number: 2,
+  playoff: null,
   week: { start: "2026-11-30", end: "2026-12-06", closesAt: "2026-12-07T17:00:00.000Z" },
   state: "open",
+  winner: null,
+  tiebreak: null,
   home: {
     team: { id: 2, name: "Airballs", owner: { id: BEN.id, name: "Ben" } },
+    seed: null,
     total: 25,
+    bestGame: 25,
     slots: [
       { slot: "G", lock: { player: KIT_G, game: GAME, fantasyPoints: 25, auto: false } },
       { slot: "C", lock: null },
@@ -1508,7 +1538,9 @@ const MATCHUP: MatchupDetail = {
   },
   away: {
     team: { id: 1, name: "Bricklayers", owner: { id: ANA.id, name: "Ana" } },
+    seed: null,
     total: 0,
+    bestGame: 0,
     slots: [
       { slot: "G", lock: null },
       { slot: "C", lock: null },
@@ -1544,17 +1576,248 @@ describe("a matchup", () => {
   });
 
   it("says who won once the week is final, or that it was a tie", async () => {
-    const final: MatchupDetail = { ...MATCHUP, state: "final" };
+    const final: MatchupDetail = { ...MATCHUP, state: "final", winner: "home" };
     open("/leagues/7/matchups/52", answers(final));
     expect(await screen.findByText("Final: Airballs won by 25.0.")).toBeDefined();
     cleanup();
 
-    open("/leagues/7/matchups/52", answers({ ...final, home: { ...final.home, total: 0 } }));
+    open(
+      "/leagues/7/matchups/52",
+      answers({ ...final, home: { ...final.home, total: 0 }, winner: "tie" }),
+    );
     expect(await screen.findByText("Final: a tie.")).toBeDefined();
     cleanup();
 
     open("/leagues/7/matchups/52", answers({ ...MATCHUP, state: "upcoming" }));
     expect(await screen.findByText("Not started yet.")).toBeDefined();
+  });
+});
+
+/**
+ * A season of one week and playoffs for four of the league's five teams: the
+ * semifinals are being played and the final is still to be drawn.
+ */
+const PLAYOFFS: LeagueSchedule = {
+  weeks: [
+    SCHEDULE.weeks[0] as LeagueSchedule["weeks"][number],
+    {
+      number: 2,
+      start: "2026-11-30",
+      end: "2026-12-06",
+      state: "open",
+      playoff: { round: 1, rounds: 2 },
+      matchups: [
+        game(61, side(1, "Bricklayers", 30, 1), side(4, "Dunkers", 12.5, 4), { kind: "playoff" }),
+        game(62, side(2, "Airballs", 0, 2), side(3, "Cherry Pickers", 0, 3), { kind: "playoff" }),
+      ],
+      byes: [],
+    },
+    {
+      number: 3,
+      start: "2026-12-07",
+      end: "2026-12-13",
+      state: "upcoming",
+      playoff: { round: 2, rounds: 2 },
+      matchups: [],
+      byes: [],
+    },
+  ],
+  playoffs: {
+    teams: 4,
+    rounds: 2,
+    reseed: false,
+    seeds: [
+      { seed: 1, team: { id: 1, name: "Bricklayers" } },
+      { seed: 2, team: { id: 2, name: "Airballs" } },
+      { seed: 3, team: { id: 3, name: "Cherry Pickers" } },
+      { seed: 4, team: { id: 4, name: "Dunkers" } },
+    ],
+    champion: null,
+  },
+  currentWeek: "2026-11-30",
+  canEdit: true,
+  canDiscard: false,
+};
+
+/** The same season once it is over: Airballs beat Dunkers in a level final. */
+const PLAYED: LeagueSchedule = {
+  ...PLAYOFFS,
+  weeks: [
+    PLAYOFFS.weeks[0] as LeagueSchedule["weeks"][number],
+    { ...(PLAYOFFS.weeks[1] as LeagueSchedule["weeks"][number]), state: "final" },
+    {
+      ...(PLAYOFFS.weeks[2] as LeagueSchedule["weeks"][number]),
+      state: "final",
+      matchups: [
+        game(71, side(2, "Airballs", 40, 2), side(4, "Dunkers", 40, 4), {
+          kind: "playoff",
+          winner: "home",
+          tiebreak: "best_game",
+        }),
+        game(72, side(1, "Bricklayers", 20, 1), side(3, "Cherry Pickers", 35, 3), {
+          kind: "third_place",
+          winner: "away",
+        }),
+      ],
+    },
+  ],
+  playoffs: {
+    ...(PLAYOFFS.playoffs as NonNullable<LeagueSchedule["playoffs"]>),
+    champion: { id: 2, name: "Airballs" },
+  },
+};
+
+describe("playoffs", () => {
+  const answers = (schedule: LeagueSchedule) => ({
+    "GET /api/v1/me": () => Response.json(ANA),
+    "GET /api/v1/leagues/7": () => Response.json({ ...LEAGUE, hasSchedule: true }),
+    "GET /api/v1/leagues/7/schedule": () => Response.json(schedule),
+    "GET /api/v1/leagues/7/standings": () => Response.json({ ...STANDINGS, playoffTeams: 1 }),
+  });
+
+  it("follow the regular season on the schedule, round by round, with seeds", async () => {
+    open("/leagues/7/schedule", answers(PLAYOFFS));
+
+    expect(
+      await screen.findByRole("heading", { name: /Semifinals.*Nov 30 – Dec 6.*this week/ }),
+    ).toBeDefined();
+    expect(screen.getByRole("heading", { name: /Week 1.*final/ })).toBeDefined();
+    expect(screen.getByText(/The top 4 teams make the playoffs\.$/)).toBeDefined();
+    const semis = within(screen.getByRole("list", { name: "Semifinals" }));
+    expect(semis.getAllByRole("listitem").map((row) => row.textContent)).toEqual([
+      "1Bricklayers30.04Dunkers12.5",
+      "2Airballs0.03Cherry Pickers0.0",
+    ]);
+    // The final has a heading but nobody in it yet.
+    expect(screen.getByRole("heading", { name: /^Final.*Dec 7 – Dec 13/ })).toBeDefined();
+    expect(screen.getByText("Drawn when the round before it ends.")).toBeDefined();
+    expect(screen.queryByText(/Champion/)).toBeNull();
+  });
+
+  it("end with a champion and a game for third", async () => {
+    open("/leagues/7/schedule", answers(PLAYED));
+
+    expect(await screen.findByText("Champion: Airballs")).toBeDefined();
+    const final = within(screen.getByRole("list", { name: "Final" }));
+    const decider = final.getByRole("link", { name: "Airballs 40.0, Dunkers 40.0" });
+    // Level on points, so the score alone does not say who won.
+    expect(within(decider).getByText("Airballs").className).toBe("winner");
+    const third = final.getByRole("link", {
+      name: "Third place: Bricklayers 20.0, Cherry Pickers 35.0",
+    });
+    expect(within(third).getByText("Third place")).toBeDefined();
+    expect(within(third).getByText("Cherry Pickers").className).toBe("winner");
+  });
+
+  it("show on the league page: the cut in the standings, the round, the champion", async () => {
+    open("/leagues/7", answers(PLAYOFFS));
+    const table = within(await screen.findByRole("table", { name: "Standings" }));
+    expect(table.getAllByRole("row").map((row) => row.className)).toEqual(["", "cut", ""]);
+    expect(screen.getByText("The top 1 make the playoffs.")).toBeDefined();
+    expect(screen.getByRole("heading", { name: /Semifinals.*Nov 30 – Dec 6/ })).toBeDefined();
+    expect(screen.getByRole("link", { name: "Bricklayers 30.0, Dunkers 12.5" })).toBeDefined();
+    cleanup();
+
+    open("/leagues/7", answers(PLAYED));
+    expect(await screen.findByText("Champion: Airballs")).toBeDefined();
+  });
+
+  it("are set up with the schedule: how many teams, and how later rounds are drawn", async () => {
+    let asked = "";
+    vi.stubGlobal("confirm", (question: string) => {
+      asked = question;
+      return true;
+    });
+    const six: League = {
+      ...LEAGUE,
+      teams: Array.from({ length: 6 }, (_, index) => ({
+        id: index + 1,
+        name: `Team ${index + 1}`,
+        owner: { id: index === 0 ? ANA.id : `u-${index}`, name: `Owner ${index + 1}` },
+        playerCount: 0,
+      })),
+    };
+    let made = false;
+    const { sent, user } = open("/leagues/7/schedule", {
+      "GET /api/v1/me": () => Response.json(ANA),
+      "GET /api/v1/leagues/7": () => Response.json(six),
+      "GET /api/v1/leagues/7/schedule": () => Response.json(made ? PLAYOFFS : NO_SCHEDULE),
+      "POST /api/v1/leagues/7/schedule": () => {
+        made = true;
+        return Response.json(PLAYOFFS, { status: 201 });
+      },
+    });
+
+    // Four of six is the usual field, and with four there is one way to draw it.
+    const playoffs = (await screen.findByLabelText("Playoffs")) as HTMLSelectElement;
+    expect(playoffs.value).toBe("4");
+    expect([...playoffs.options].map((option) => option.text)).toEqual([
+      "No playoffs",
+      "Top 2 teams",
+      "Top 3 teams",
+      "Top 4 teams",
+      "Top 5 teams",
+      "All 6 teams",
+    ]);
+    expect(screen.getByText(/^The playoffs take 2 more weeks, a round each\./)).toBeDefined();
+    expect(screen.queryByLabelText("After each playoff round")).toBeNull();
+
+    await user.selectOptions(playoffs, "6");
+    expect(
+      screen.getByText(/take 3 more weeks.*the top seeds sit out the first round/),
+    ).toBeDefined();
+    await user.selectOptions(screen.getByLabelText("After each playoff round"), "reseed");
+    await user.click(screen.getByRole("button", { name: "Make the schedule" }));
+
+    expect(await screen.findByRole("heading", { name: /Semifinals/ })).toBeDefined();
+    expect(asked).toBe(
+      "Make a 10-week schedule for these 6 teams, then playoffs for 6 over 3 more? Nobody can join or leave the league while it has one.",
+    );
+    expect(sent).toEqual([
+      {
+        request: "POST /api/v1/leagues/7/schedule",
+        body: { firstWeek: "2026-11-30", weeks: 10, playoffTeams: 6, reseed: true },
+      },
+    ]);
+  });
+
+  it("say on a matchup's page which round it is and how a level game was decided", async () => {
+    const final: MatchupDetail = {
+      ...MATCHUP,
+      id: 71,
+      kind: "playoff",
+      number: 3,
+      playoff: { round: 2, rounds: 2 },
+      state: "final",
+      home: { ...MATCHUP.home, seed: 2, total: 40, bestGame: 25 },
+      away: { ...MATCHUP.away, seed: 4, total: 40, bestGame: 30 },
+      winner: "away",
+      tiebreak: "best_game",
+    };
+    const at = (matchup: MatchupDetail) => ({
+      "GET /api/v1/me": () => Response.json(ANA),
+      "GET /api/v1/leagues/7/matchups/71": () => Response.json(matchup),
+    });
+    open("/leagues/7/matchups/71", at(final));
+    expect(
+      await screen.findByText(
+        "Final: level at 40.0. Bricklayers wins on the best single game, 30.0 to 25.0.",
+      ),
+    ).toBeDefined();
+    expect(screen.getByText(/^Final · Nov 30 – Dec 6$/)).toBeDefined();
+    expect(screen.getByRole("heading", { name: /^2Airballs/ })).toBeDefined();
+    cleanup();
+
+    open(
+      "/leagues/7/matchups/71",
+      at({ ...final, kind: "third_place", winner: "home", tiebreak: "seed" }),
+    );
+    expect(
+      await screen.findByText(
+        "Final: level at 40.0, and on the best single game. Airballs wins as the better seed.",
+      ),
+    ).toBeDefined();
+    expect(screen.getByText(/^Third place · /)).toBeDefined();
   });
 });
 

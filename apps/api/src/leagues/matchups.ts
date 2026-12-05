@@ -1,41 +1,64 @@
-// Matchups: who plays whom each week, and the standings that follow.
+// Matchups: who plays whom each week, the standings that follow, and the
+// playoffs after them.
 //
 // The commissioner makes the schedule once the league's teams are in. From
 // then on teams can neither join nor leave, since either would break it. A
 // matchup has no score of its own: each side's score is its lineup's points
 // for the week, which are frozen when the week closes (see closing.ts).
+//
+// Playoff matchups are not made here: each round appears when the week
+// before it closes (see playoffs.ts).
 import { randomInt } from "node:crypto";
-import { and, asc, eq, isNotNull, min, sql } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import type {
   LeagueSchedule,
   LeagueStandings,
+  Matchup,
   MatchupDetail,
   NewSchedule,
+  Playoffs,
   ScheduleWeek,
-  Standing,
   WeekState,
 } from "../contract.ts";
 import type { Db, Tx } from "../db/client.ts";
-import { fantasyTeams, type leagues, lineupLocks, matchups, users } from "../db/schema.ts";
+import {
+  fantasyTeams,
+  type leagues,
+  matchups,
+  playoffSeeds,
+  schedules,
+  users,
+} from "../db/schema.ts";
 import { LeagueError, lockAsCommissioner, requireMember, type Viewer } from "./access.ts";
+import { MAX_PLAYOFF_TEAMS, playoffRound, roundsFor } from "./bracket.ts";
 import { closeDueWeeks, settle } from "./closing.ts";
-import { locksOf, slotsOf, sumOf } from "./lineups.ts";
+import { locksOf, slotsOf } from "./lineups.ts";
+import {
+  decided,
+  frozenScores,
+  type MatchupRow,
+  playoffWeek,
+  type ScheduleRow,
+  type WeekScore,
+} from "./playoffs.ts";
 import { roundRobin } from "./schedule.ts";
+import { rankTeams } from "./standings.ts";
 import { addDays, closesAt, currentWeek, lastDayOf } from "./weeks.ts";
 
 type LeagueRow = typeof leagues.$inferSelect;
 
 export const MAX_SCHEDULE_WEEKS = 30;
+export { MAX_PLAYOFF_TEAMS };
+
 /** A season cannot be scheduled to start further ahead than this. */
 const MAX_WEEKS_AHEAD = 52;
 
-/** Whether the league's matchups have been made. */
+/** Whether the league's season has been scheduled. */
 export async function hasSchedule(tx: Db | Tx, leagueId: number): Promise<boolean> {
   const [row] = await tx
-    .select({ id: matchups.id })
-    .from(matchups)
-    .where(eq(matchups.leagueId, leagueId))
-    .limit(1);
+    .select({ leagueId: schedules.leagueId })
+    .from(schedules)
+    .where(eq(schedules.leagueId, leagueId));
   return row !== undefined;
 }
 
@@ -51,6 +74,21 @@ function shuffled<T>(items: readonly T[]): T[] {
     [result[i], result[j]] = [result[j] as T, result[i] as T];
   }
   return result;
+}
+
+/** Every week of a season in order: the regular season, then a week per playoff round. */
+function weeksOf(schedule: ScheduleRow) {
+  const rounds = schedule.playoffTeams >= 2 ? roundsFor(schedule.playoffTeams) : 0;
+  return [
+    ...Array.from({ length: schedule.weeks }, (_, index) => ({
+      start: addDays(schedule.firstWeek, index * 7),
+      playoff: null,
+    })),
+    ...Array.from({ length: rounds }, (_, index) => ({
+      start: playoffWeek(schedule, index + 1),
+      playoff: { round: index + 1, rounds },
+    })),
+  ];
 }
 
 const noSuchMatchup = () => new LeagueError("not_found", "No such matchup in this league.");
@@ -77,17 +115,15 @@ export function createMatchupService(db: Db, now: () => Date = () => new Date())
     }));
   }
 
-  const pairingsOf = (tx: Db | Tx, leagueId: number) =>
+  const scheduleRow = async (tx: Db | Tx, leagueId: number) =>
+    (await tx.select().from(schedules).where(eq(schedules.leagueId, leagueId)))[0];
+
+  const pairingsOf = (tx: Db | Tx, leagueId: number): Promise<MatchupRow[]> =>
     tx
-      .select({
-        id: matchups.id,
-        week: matchups.week,
-        homeTeamId: matchups.homeTeamId,
-        awayTeamId: matchups.awayTeamId,
-      })
+      .select()
       .from(matchups)
       .where(eq(matchups.leagueId, leagueId))
-      .orderBy(asc(matchups.week), asc(matchups.id));
+      .orderBy(asc(matchups.week), asc(matchups.kind), asc(matchups.id));
 
   /**
    * Looks up a team's score for a week, in hundredths: the frozen points of
@@ -95,65 +131,113 @@ export function createMatchupService(db: Db, now: () => Date = () => new Date())
    * must be settled first.
    */
   async function scoresOf(tx: Db | Tx, league: LeagueRow, at: Date) {
-    const frozen = await tx
-      .select({
-        teamId: lineupLocks.teamId,
-        week: lineupLocks.week,
-        points: sql<number>`sum(${lineupLocks.points})::int`,
-      })
-      .from(lineupLocks)
-      .where(and(eq(lineupLocks.leagueId, league.id), isNotNull(lineupLocks.points)))
-      .groupBy(lineupLocks.teamId, lineupLocks.week);
-    const scores = new Map(frozen.map((row) => [`${row.teamId}:${row.week}`, row.points]));
-
+    const frozen = await frozenScores(tx, league.id);
     const open = currentWeek(at);
+    const live = new Map<number, WeekScore>();
     for (const { teamId, lock } of await locksOf(tx, league, open)) {
-      const key = `${teamId}:${open}`;
-      scores.set(key, (scores.get(key) ?? 0) + Math.round(lock.fantasyPoints * 100));
+      const points = Math.round(lock.fantasyPoints * 100);
+      const so = live.get(teamId) ?? { total: 0, best: 0 };
+      live.set(teamId, { total: so.total + points, best: Math.max(so.best, points) });
     }
-    return (teamId: number, week: string) => scores.get(`${teamId}:${week}`) ?? 0;
+    return (teamId: number, week: string): WeekScore =>
+      week === open ? (live.get(teamId) ?? { total: 0, best: 0 }) : frozen(teamId, week);
+  }
+
+  type ScoreOf = Awaited<ReturnType<typeof scoresOf>>;
+
+  /** Who won, once the week has closed. A playoff matchup always has a winner. */
+  function resultOf(
+    row: MatchupRow,
+    state: WeekState,
+    scoreOf: ScoreOf,
+  ): Pick<Matchup, "winner" | "tiebreak"> {
+    if (state !== "final") return { winner: null, tiebreak: null };
+    if (row.kind !== "regular") return decided(row, scoreOf);
+    const lead = scoreOf(row.homeTeamId, row.week).total - scoreOf(row.awayTeamId, row.week).total;
+    return { winner: lead > 0 ? "home" : lead < 0 ? "away" : "tie", tiebreak: null };
   }
 
   async function scheduleOf(tx: Db | Tx, league: LeagueRow, viewer: Viewer) {
     const at = now();
-    const [teams, pairings, scoreOf] = await Promise.all([
+    const [schedule, teams, pairings, seeds, scoreOf] = await Promise.all([
+      scheduleRow(tx, league.id),
       teamsOf(tx, league.id),
       pairingsOf(tx, league.id),
+      tx.select().from(playoffSeeds).where(eq(playoffSeeds.leagueId, league.id)),
       scoresOf(tx, league, at),
     ]);
-    const nameOf = new Map(teams.map((team) => [team.id, team.name]));
-    const starts = [...new Set(pairings.map((pairing) => pairing.week))];
+    const base = {
+      currentWeek: currentWeek(at),
+      canEdit: league.commissionerId === viewer.id,
+    };
+    if (!schedule) return { weeks: [], playoffs: null, ...base, canDiscard: false };
 
-    const weeks = starts.map((start, index): ScheduleWeek => {
+    const named = (teamId: number) => ({
+      id: teamId,
+      name: teams.find((team) => team.id === teamId)?.name ?? "",
+    });
+    const seeded = seeds
+      .sort((a, b) => a.seed - b.seed)
+      .map((row) => ({ seed: row.seed, team: named(row.teamId) }));
+
+    let champion: Playoffs["champion"] = null;
+    const weeks = weeksOf(schedule).map(({ start, playoff }, index): ScheduleWeek => {
       const state = stateOf(start, at);
       const mine = pairings.filter((pairing) => pairing.week === start);
-      const side = (teamId: number) => ({
-        team: { id: teamId, name: nameOf.get(teamId) ?? "" },
-        score: state === "upcoming" ? null : scoreOf(teamId, start) / 100,
+      const side = (teamId: number, seed: number | null) => ({
+        team: named(teamId),
+        score: state === "upcoming" ? null : scoreOf(teamId, start).total / 100,
+        seed,
       });
+      const listed = mine.map((pairing): Matchup => {
+        const result = resultOf(pairing, state, scoreOf);
+        if (pairing.kind === "playoff" && playoff?.round === playoff?.rounds && result.winner) {
+          champion = named(result.winner === "home" ? pairing.homeTeamId : pairing.awayTeamId);
+        }
+        return {
+          id: pairing.id,
+          kind: pairing.kind,
+          home: side(pairing.homeTeamId, pairing.homeSeed),
+          away: side(pairing.awayTeamId, pairing.awaySeed),
+          ...result,
+        };
+      });
+
       const playing = new Set(mine.flatMap((pairing) => [pairing.homeTeamId, pairing.awayTeamId]));
+      // In the regular season everyone without an opponent has a bye. In the
+      // playoffs only the top seeds resting in the first round do.
+      const resting = playoff
+        ? playoff.round === 1 && seeded.length > 0
+          ? playoffRound(schedule.playoffTeams, 1, schedule.reseed, new Set()).byes.flatMap(
+              (seed) => seeded.find((row) => row.seed === seed)?.team ?? [],
+            )
+          : []
+        : teams.filter((team) => !playing.has(team.id)).map((team) => named(team.id));
       return {
         number: index + 1,
         start,
         end: lastDayOf(start),
         state,
-        matchups: mine.map((pairing) => ({
-          id: pairing.id,
-          home: side(pairing.homeTeamId),
-          away: side(pairing.awayTeamId),
-        })),
-        byes: teams
-          .filter((team) => !playing.has(team.id))
-          .map((team) => ({ id: team.id, name: team.name })),
+        playoff,
+        matchups: listed,
+        byes: resting,
       };
     });
 
-    const first = starts[0];
     return {
       weeks,
-      currentWeek: currentWeek(at),
-      canEdit: league.commissionerId === viewer.id,
-      canDiscard: first !== undefined && at < closesAt(first),
+      playoffs:
+        schedule.playoffTeams >= 2
+          ? {
+              teams: schedule.playoffTeams,
+              rounds: roundsFor(schedule.playoffTeams),
+              reseed: schedule.reseed,
+              seeds: seeded,
+              champion,
+            }
+          : null,
+      ...base,
+      canDiscard: at < closesAt(schedule.firstWeek),
     } satisfies LeagueSchedule;
   }
 
@@ -168,7 +252,7 @@ export function createMatchupService(db: Db, now: () => Date = () => new Date())
     /**
      * Commissioner only. Pairs the league's teams for a number of weeks: a
      * round robin in a random order, repeated with the sides swapped when the
-     * season is longer than one round.
+     * season is longer than one round. Playoffs, if asked for, follow it.
      */
     async createSchedule(
       viewer: Viewer,
@@ -198,7 +282,24 @@ export function createMatchupService(db: Db, now: () => Date = () => new Date())
         if (input.firstWeek > addDays(open, MAX_WEEKS_AHEAD * 7)) {
           throw new LeagueError("conflict", "A season cannot start more than a year from now.");
         }
+        const playoffTeams = input.playoffTeams ?? 0;
+        if (playoffTeams === 1) {
+          throw new LeagueError("conflict", "Playoffs need at least two teams.");
+        }
+        if (playoffTeams > teams.length) {
+          throw new LeagueError(
+            "conflict",
+            `The league has ${teams.length} teams, so ${playoffTeams} cannot make the playoffs.`,
+          );
+        }
 
+        await tx.insert(schedules).values({
+          leagueId,
+          firstWeek: input.firstWeek,
+          weeks: input.weeks,
+          playoffTeams,
+          reseed: playoffTeams >= 2 && (input.reseed ?? false),
+        });
         const order = shuffled(teams.map((team) => team.id).sort((a, b) => a - b));
         const rows = roundRobin(order, input.weeks).flatMap((pairings, index) =>
           pairings.map((pairing) => ({
@@ -222,18 +323,17 @@ export function createMatchupService(db: Db, now: () => Date = () => new Date())
         const { league } = await lockAsCommissioner(tx, leagueId, viewer);
         const at = now();
         await closeDueWeeks(tx, league, at);
-        const [first] = await tx
-          .select({ week: min(matchups.week) })
-          .from(matchups)
-          .where(eq(matchups.leagueId, leagueId));
-        if (!first?.week) throw new LeagueError("conflict", "This league has no schedule.");
-        if (at >= closesAt(first.week)) {
+        const schedule = await scheduleRow(tx, leagueId);
+        if (!schedule) throw new LeagueError("conflict", "This league has no schedule.");
+        if (at >= closesAt(schedule.firstWeek)) {
           throw new LeagueError(
             "conflict",
             "The season's first week has closed, so its schedule can no longer be discarded.",
           );
         }
         await tx.delete(matchups).where(eq(matchups.leagueId, leagueId));
+        await tx.delete(playoffSeeds).where(eq(playoffSeeds.leagueId, leagueId));
+        await tx.delete(schedules).where(eq(schedules.leagueId, leagueId));
       });
     },
 
@@ -242,108 +342,91 @@ export function createMatchupService(db: Db, now: () => Date = () => new Date())
       const { league } = await requireMember(db, leagueId, viewer);
       await settle(db, league, now());
       const at = now();
-      const [teams, pairings] = await Promise.all([
+      const [schedule, teams, pairings] = await Promise.all([
+        scheduleRow(db, leagueId),
         teamsOf(db, leagueId),
         pairingsOf(db, leagueId),
       ]);
       const pairing = pairings.find((candidate) => candidate.id === matchupId);
-      if (!pairing) throw noSuchMatchup();
-      const starts = [...new Set(pairings.map((candidate) => candidate.week))];
+      if (!pairing || !schedule) throw noSuchMatchup();
+      const weeks = weeksOf(schedule);
+      const index = weeks.findIndex((week) => week.start === pairing.week);
+      const state = stateOf(pairing.week, at);
       const locks = await locksOf(db, league, pairing.week);
 
-      const side = (teamId: number) => {
+      const scores = new Map<number, WeekScore>();
+      const side = (teamId: number, seed: number | null) => {
         const team = teams.find((candidate) => candidate.id === teamId);
         if (!team) throw noSuchMatchup();
         const mine = locks.filter((lock) => lock.teamId === teamId);
+        const points = mine.map(({ lock }) => Math.round(lock.fantasyPoints * 100));
+        const score = {
+          total: points.reduce((sum, value) => sum + value, 0),
+          best: Math.max(0, ...points),
+        };
+        scores.set(teamId, score);
         return {
           team,
-          total: sumOf(mine.map(({ lock }) => lock.fantasyPoints)),
+          seed,
+          total: score.total / 100,
+          bestGame: score.best / 100,
           slots: slotsOf(league, mine),
         };
       };
+      const home = side(pairing.homeTeamId, pairing.homeSeed);
+      const away = side(pairing.awayTeamId, pairing.awaySeed);
       return {
         id: pairing.id,
         leagueId,
-        number: starts.indexOf(pairing.week) + 1,
+        kind: pairing.kind,
+        number: index + 1,
+        playoff: weeks[index]?.playoff ?? null,
         week: {
           start: pairing.week,
           end: lastDayOf(pairing.week),
           closesAt: closesAt(pairing.week).toISOString(),
         },
-        state: stateOf(pairing.week, at),
-        home: side(pairing.homeTeamId),
-        away: side(pairing.awayTeamId),
+        state,
+        home,
+        away,
+        ...resultOf(pairing, state, (teamId) => scores.get(teamId) ?? { total: 0, best: 0 }),
       };
     },
 
-    /** The table after the weeks that have closed, for anyone in the league. */
+    /** The regular season table after the weeks that have closed, for anyone in the league. */
     async standings(viewer: Viewer, leagueId: number): Promise<LeagueStandings> {
       const { league } = await requireMember(db, leagueId, viewer);
       await settle(db, league, now());
       const at = now();
-      const [teams, pairings, scoreOf] = await Promise.all([
+      const [schedule, teams, pairings, scoreOf] = await Promise.all([
+        scheduleRow(db, leagueId),
         teamsOf(db, leagueId),
         pairingsOf(db, leagueId),
-        scoresOf(db, league, at),
+        frozenScores(db, leagueId),
       ]);
-
-      const rows = new Map(
-        teams.map((team) => [
-          team.id,
-          { team, wins: 0, losses: 0, ties: 0, pointsFor: 0, pointsAgainst: 0 },
-        ]),
+      const played = pairings.filter(
+        (pairing) => pairing.kind === "regular" && stateOf(pairing.week, at) === "final",
       );
-      const starts = [...new Set(pairings.map((pairing) => pairing.week))];
-      const played = starts.filter((week) => stateOf(week, at) === "final");
-      for (const pairing of pairings) {
-        if (!played.includes(pairing.week)) continue;
-        const home = rows.get(pairing.homeTeamId);
-        const away = rows.get(pairing.awayTeamId);
-        if (!home || !away) continue;
-        const homeScore = scoreOf(pairing.homeTeamId, pairing.week);
-        const awayScore = scoreOf(pairing.awayTeamId, pairing.week);
-        home.pointsFor += homeScore;
-        home.pointsAgainst += awayScore;
-        away.pointsFor += awayScore;
-        away.pointsAgainst += homeScore;
-        if (homeScore === awayScore) {
-          home.ties += 1;
-          away.ties += 1;
-        } else {
-          const [winner, loser] = homeScore > awayScore ? [home, away] : [away, home];
-          winner.wins += 1;
-          loser.losses += 1;
-        }
-      }
-
-      // By the share of games won, a tie counting as half a win. Compared in
-      // whole numbers: twice the wins plus the ties, over twice the games. A
-      // team yet to play sits in the middle, between a win and a loss.
-      type Row = typeof rows extends Map<number, infer R> ? R : never;
-      const games = (row: Row) => row.wins + row.losses + row.ties;
-      const halves = (row: Row) => (games(row) === 0 ? 1 : 2 * row.wins + row.ties);
-      const twice = (row: Row) => 2 * Math.max(games(row), 1);
-      const byRecord = (a: Row, b: Row) =>
-        halves(b) * twice(a) - halves(a) * twice(b) || b.pointsFor - a.pointsFor;
-      const sorted = [...rows.values()].sort(
-        (a, b) => byRecord(a, b) || a.team.name.localeCompare(b.team.name),
+      const table = rankTeams(
+        teams,
+        played.map((pairing) => ({
+          homeTeamId: pairing.homeTeamId,
+          awayTeamId: pairing.awayTeamId,
+          homeScore: scoreOf(pairing.homeTeamId, pairing.week).total,
+          awayScore: scoreOf(pairing.awayTeamId, pairing.week).total,
+        })),
       );
-
-      const standings: Standing[] = [];
-      sorted.forEach((row, index) => {
-        const above = sorted[index - 1];
-        const level = above !== undefined && byRecord(above, row) === 0;
-        standings.push({
-          rank: level ? (standings[index - 1]?.rank ?? index + 1) : index + 1,
-          team: row.team,
-          wins: row.wins,
-          losses: row.losses,
-          ties: row.ties,
+      const regular = schedule ? weeksOf(schedule).filter((week) => week.playoff === null) : [];
+      return {
+        weeksPlayed: regular.filter((week) => stateOf(week.start, at) === "final").length,
+        weeks: regular.length,
+        playoffTeams: schedule?.playoffTeams ?? 0,
+        teams: table.map((row) => ({
+          ...row,
           pointsFor: row.pointsFor / 100,
           pointsAgainst: row.pointsAgainst / 100,
-        });
-      });
-      return { weeksPlayed: played.length, weeks: starts.length, teams: standings };
+        })),
+      };
     },
   };
 }

@@ -276,17 +276,36 @@ export interface LeagueScores {
  */
 export type WeekState = "upcoming" | "open" | "final";
 
+/**
+ * "regular" is a regular season week. "playoff" is a bracket game, which
+ * knocks its loser out. "third_place" is the semifinal losers' game.
+ */
+export type MatchupKind = "regular" | "playoff" | "third_place";
+
+/**
+ * How a playoff matchup with equal scores was decided: by the best single
+ * game, or by the better seed when that was equal too.
+ */
+export type Tiebreak = "best_game" | "seed";
+
 export interface MatchupSide {
   team: { id: number; name: string };
   /** The team's lineup points for the week. Null until the week begins. */
   score: number | null;
+  /** Its playoff seed. Null in the regular season. */
+  seed: number | null;
 }
 
 /** Two teams playing each other for a week. */
 export interface Matchup {
   id: number;
+  kind: MatchupKind;
   home: MatchupSide;
   away: MatchupSide;
+  /** Null until the week has closed. Only a regular season matchup can be a tie. */
+  winner: "home" | "away" | "tie" | null;
+  /** Set when a playoff matchup ended level. */
+  tiebreak: Tiebreak | null;
 }
 
 export interface ScheduleWeek {
@@ -297,14 +316,31 @@ export interface ScheduleWeek {
   /** The Sunday. */
   end: string;
   state: WeekState;
+  /** Which playoff round this week is, of how many. Null in the regular season. */
+  playoff: { round: number; rounds: number } | null;
+  /** Empty for a playoff round whose teams are not known yet. */
   matchups: Matchup[];
-  /** Teams with no opponent this week. */
+  /** Teams with no opponent this week: a bye, in the regular season or the playoffs. */
   byes: { id: number; name: string }[];
 }
 
+export interface Playoffs {
+  /** How many teams make them. */
+  teams: number;
+  rounds: number;
+  /** Whether each round is drawn again, best seed left against worst. */
+  reseed: boolean;
+  /** Empty until the regular season has ended. */
+  seeds: { seed: number; team: { id: number; name: string } }[];
+  /** Null until the final has closed. */
+  champion: { id: number; name: string } | null;
+}
+
 export interface LeagueSchedule {
-  /** Empty until the commissioner makes the schedule. */
+  /** Empty until the commissioner makes the schedule. Playoff weeks come last. */
   weeks: ScheduleWeek[];
+  /** Null when there is no schedule, or the season has no playoffs. */
+  playoffs: Playoffs | null;
   /** The week that is open now: the earliest a new schedule can start. */
   currentWeek: string;
   /** Whether the person asking is the commissioner, who makes and discards it. */
@@ -318,12 +354,20 @@ export interface NewSchedule {
   firstWeek: string;
   /** How many weeks the regular season lasts. */
   weeks: number;
+  /** How many teams make the playoffs, which follow at a week a round. Left out or 0 for none. */
+  playoffTeams?: number | undefined;
+  /** Draw each playoff round again, best seed left against worst. Otherwise the bracket is fixed. */
+  reseed?: boolean | undefined;
 }
 
 /** One side of a matchup with the games that count for it. */
 export interface MatchupLineup {
   team: { id: number; name: string; owner: { id: string; name: string } };
+  /** Its playoff seed. Null in the regular season. */
+  seed: number | null;
   total: number;
+  /** Its best single game, which decides a playoff matchup with equal scores. */
+  bestGame: number;
   /** Every slot in order, filled or not. */
   slots: { slot: LineupSlot; lock: LineupLock | null }[];
 }
@@ -331,12 +375,18 @@ export interface MatchupLineup {
 export interface MatchupDetail {
   id: number;
   leagueId: number;
+  kind: MatchupKind;
   /** Which week of the season it is, from 1. */
   number: number;
+  /** Which playoff round it is, of how many. Null in the regular season. */
+  playoff: { round: number; rounds: number } | null;
   week: { start: string; end: string; closesAt: string };
   state: WeekState;
   home: MatchupLineup;
   away: MatchupLineup;
+  /** Null until the week has closed. Only a regular season matchup can be a tie. */
+  winner: "home" | "away" | "tie" | null;
+  tiebreak: Tiebreak | null;
 }
 
 export interface Standing {
@@ -352,12 +402,14 @@ export interface Standing {
   pointsAgainst: number;
 }
 
-/** The table after the weeks that have closed. */
+/** The regular season table after the weeks that have closed. */
 export interface LeagueStandings {
-  /** Scheduled weeks that have closed. */
+  /** Regular season weeks that have closed. */
   weeksPlayed: number;
-  /** Scheduled weeks in all; 0 when there is no schedule. */
+  /** Regular season weeks in all; 0 when there is no schedule. */
   weeks: number;
+  /** How many teams make the playoffs; 0 when there are none. */
+  playoffTeams: number;
   /** Best first: by wins with a tie as half a win, then by points scored. */
   teams: Standing[];
 }

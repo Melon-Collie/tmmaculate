@@ -470,3 +470,17 @@ td {
 .sides h2 {
   margin-bottom: 0;
 }
+
+/* A playoff seed in front of a team's name. */
+.seed {
+  display: inline-block;
+  min-width: 1.5rem;
+  color: var(--muted);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The line in the standings under the last team that makes the playoffs. */
+.standings .cut > * {
+  border-bottom: 2px solid var(--border);
+}

@@ -3,7 +3,7 @@ import { type FormEvent, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { api, type League } from "../api.ts";
 import { describeWeek, formatPoints } from "../lineups.ts";
-import { MatchupList, useSchedule } from "../matchups.tsx";
+import { MatchupList, useSchedule, weekName } from "../matchups.tsx";
 import { ScoringTable } from "../scoring.tsx";
 import { useMe } from "../session.ts";
 import { ErrorNote, Field, LoadFailed, Loading } from "../ui.tsx";
@@ -145,10 +145,16 @@ function Standings({ leagueId }: { leagueId: number }) {
     queryKey: ["league", leagueId, "standings"],
     queryFn: () => api.standings(leagueId),
   });
+  const champion = useSchedule(leagueId).data?.playoffs?.champion;
   if (!standings.data) return null;
-  const { teams, weeksPlayed, weeks } = standings.data;
+  const { teams, weeksPlayed, weeks, playoffTeams } = standings.data;
   return (
     <section>
+      {champion ? (
+        <p className="week-total">
+          <strong>Champion: {champion.name}</strong>
+        </p>
+      ) : null}
       <h2>
         Standings{" "}
         <span className="muted">
@@ -174,8 +180,9 @@ function Standings({ leagueId }: { leagueId: number }) {
           </tr>
         </thead>
         <tbody>
-          {teams.map((row) => (
-            <tr key={row.team.id}>
+          {teams.map((row, index) => (
+            // The line under the last team that makes the playoffs.
+            <tr key={row.team.id} className={index + 1 === playoffTeams ? "cut" : undefined}>
               <td>{row.rank}</td>
               <th scope="row">
                 <Link to={`/leagues/${leagueId}/teams/${row.team.id}`}>{row.team.name}</Link>
@@ -189,6 +196,9 @@ function Standings({ leagueId }: { leagueId: number }) {
           ))}
         </tbody>
       </table>
+      {playoffTeams > 0 && playoffTeams < teams.length ? (
+        <p className="muted">The top {playoffTeams} make the playoffs.</p>
+      ) : null}
     </section>
   );
 }
@@ -213,7 +223,7 @@ function ThisWeek({ leagueId, isCommissioner }: { leagueId: number; isCommission
     return (
       <section>
         <h2>
-          Week {playing.number} <span className="muted">({describeWeek(playing)})</span>
+          {weekName(playing)} <span className="muted">({describeWeek(playing)})</span>
         </h2>
         <MatchupList leagueId={leagueId} week={playing} label="This week's matchups" />
         <p className="actions">

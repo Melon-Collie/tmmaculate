@@ -3,7 +3,7 @@
 // there becomes the matching error response in the app's error handler.
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import { type AppEnv, errorResponse } from "../http.ts";
-import { MAX_SCHEDULE_WEEKS, type MatchupService } from "../leagues/matchups.ts";
+import { MAX_PLAYOFF_TEAMS, MAX_SCHEDULE_WEEKS, type MatchupService } from "../leagues/matchups.ts";
 import { isWeek } from "../leagues/weeks.ts";
 import { FilledSlotsSchema } from "./lineups.ts";
 import {
@@ -34,11 +34,31 @@ const StateSchema = z.enum(["upcoming", "open", "final"]).openapi("WeekState", {
     '"upcoming": the week has not begun. "open": it is being played and scores still move. "final": it has closed and its scores are frozen.',
 });
 
+const KindSchema = z.enum(["regular", "playoff", "third_place"]).openapi("MatchupKind", {
+  description:
+    '"regular" is a regular season week. "playoff" is a bracket game, which knocks its loser out. "third_place" is the game between the semifinal losers.',
+});
+
+const winner = z.enum(["home", "away", "tie"]).nullable().openapi({
+  description:
+    "Null until the week has closed. Only a regular season matchup can be a tie: a playoff matchup with equal scores goes to the best single game, then to the better seed.",
+});
+const tiebreak = z.enum(["best_game", "seed"]).nullable().openapi({
+  description: "How a playoff matchup with equal scores was decided.",
+});
+const seed = z.number().int().nullable().openapi({
+  description: "The team's playoff seed. Null in the regular season.",
+});
+const playoff = z.object({ round: z.number().int(), rounds: z.number().int() }).nullable().openapi({
+  description: "Which playoff round this is, of how many. Null in the regular season.",
+});
+
 const SideSchema = z.object({
   team: z.object({ id: z.number().int(), name: z.string() }),
   score: z.number().nullable().openapi({
     description: "The team's lineup points for the week. Null until the week begins.",
   }),
+  seed,
 });
 
 const ScheduleSchema = z
@@ -50,13 +70,53 @@ const ScheduleSchema = z
           start: z.string().openapi({ format: "date", description: "The Monday." }),
           end: z.string().openapi({ format: "date", description: "The Sunday." }),
           state: StateSchema,
-          matchups: z.array(z.object({ id: z.number().int(), home: SideSchema, away: SideSchema })),
+          playoff,
+          matchups: z
+            .array(
+              z.object({
+                id: z.number().int(),
+                kind: KindSchema,
+                home: SideSchema,
+                away: SideSchema,
+                winner,
+                tiebreak,
+              }),
+            )
+            .openapi({
+              description: "Empty for a playoff round whose teams are not known yet.",
+            }),
           byes: z
             .array(z.object({ id: z.number().int(), name: z.string() }))
             .openapi({ description: "Teams with no opponent this week." }),
         }),
       )
-      .openapi({ description: "Empty until the commissioner makes the schedule." }),
+      .openapi({
+        description: "Empty until the commissioner makes the schedule. Playoff weeks come last.",
+      }),
+    playoffs: z
+      .object({
+        teams: z.number().int().openapi({ description: "How many teams make them." }),
+        rounds: z.number().int(),
+        reseed: z.boolean().openapi({
+          description: "Whether each round is drawn again, best seed left against worst.",
+        }),
+        seeds: z
+          .array(
+            z.object({
+              seed: z.number().int(),
+              team: z.object({ id: z.number().int(), name: z.string() }),
+            }),
+          )
+          .openapi({ description: "Empty until the regular season has ended." }),
+        champion: z
+          .object({ id: z.number().int(), name: z.string() })
+          .nullable()
+          .openapi({ description: "Null until the final has closed." }),
+      })
+      .nullable()
+      .openapi({
+        description: "Null when there is no schedule, or the season has no playoffs.",
+      }),
     currentWeek: z.string().openapi({
       format: "date",
       description: "The week that is open now: the earliest a new schedule can start.",
@@ -78,7 +138,11 @@ const TeamSchema = z.object({
 
 const MatchupLineupSchema = z.object({
   team: TeamSchema,
+  seed,
   total: z.number(),
+  bestGame: z.number().openapi({
+    description: "Its best single game, which decides a playoff matchup with equal scores.",
+  }),
   slots: FilledSlotsSchema,
 });
 
@@ -86,7 +150,9 @@ const MatchupSchema = z
   .object({
     id: z.number().int(),
     leagueId: z.number().int(),
+    kind: KindSchema,
     number: z.number().int().openapi({ description: "Which week of the season it is, from 1." }),
+    playoff,
     week: z.object({
       start: z.string().openapi({ format: "date" }),
       end: z.string().openapi({ format: "date" }),
@@ -95,13 +161,21 @@ const MatchupSchema = z
     state: StateSchema,
     home: MatchupLineupSchema,
     away: MatchupLineupSchema,
+    winner,
+    tiebreak,
   })
   .openapi("Matchup");
 
 const StandingsSchema = z
   .object({
-    weeksPlayed: z.number().int().openapi({ description: "Scheduled weeks that have closed." }),
-    weeks: z.number().int().openapi({ description: "Scheduled weeks in all." }),
+    weeksPlayed: z
+      .number()
+      .int()
+      .openapi({ description: "Regular season weeks that have closed." }),
+    weeks: z.number().int().openapi({ description: "Regular season weeks in all." }),
+    playoffTeams: z.number().int().openapi({
+      description: "How many teams make the playoffs; 0 when there are none.",
+    }),
     teams: z
       .array(
         z.object({
@@ -135,7 +209,7 @@ export function registerMatchupRoutes(
       tags: ["matchups"],
       summary: "The season's weeks and who plays whom",
       description:
-        "Each week's matchups with both teams' scores: live while the week is open, frozen once it has closed. `weeks` is empty until the commissioner makes the schedule.",
+        "Each week's matchups with both teams' scores: live while the week is open, frozen once it has closed. `weeks` is empty until the commissioner makes the schedule. A playoff round's matchups appear when the week before it closes.",
       security: signedIn,
       middleware: [requireUser] as const,
       request: { params: z.object({ leagueId }) },
@@ -155,7 +229,7 @@ export function registerMatchupRoutes(
       tags: ["matchups"],
       summary: "Make the schedule",
       description:
-        "Commissioner only. Pairs the league's teams for the given number of weeks, as a round robin in a random order that repeats with the sides swapped. With an odd number of teams one has a bye each week. Once there is a schedule, teams can no longer join or leave the league.",
+        "Commissioner only. Pairs the league's teams for the given number of weeks, as a round robin in a random order that repeats with the sides swapped. With an odd number of teams one has a bye each week. Playoffs, if asked for, follow at a week a round: single elimination, seeded by the final standings, with the top seeds resting in the first round when the field is not a power of two, and a game for third place. Once there is a schedule, teams can no longer join or leave the league.",
       security: signedIn,
       middleware: [requireUser] as const,
       request: {
@@ -171,7 +245,19 @@ export function registerMatchupRoutes(
                   description: "The Monday of the season's first week: this week's or a later one.",
                   example: "2026-11-30",
                 }),
-              weeks: z.number().int().min(1).max(MAX_SCHEDULE_WEEKS).openapi({ example: 18 }),
+              weeks: z.number().int().min(1).max(MAX_SCHEDULE_WEEKS).openapi({
+                description: "How many weeks the regular season lasts.",
+                example: 18,
+              }),
+              playoffTeams: z.number().int().min(0).max(MAX_PLAYOFF_TEAMS).optional().openapi({
+                description:
+                  "How many teams make the playoffs: 2 or more, up to the size of the league. Left out or 0 for a season without playoffs.",
+                example: 4,
+              }),
+              reseed: z.boolean().optional().openapi({
+                description:
+                  "Draw each playoff round again, best seed left against worst. Otherwise the bracket is fixed.",
+              }),
             })
             .openapi("NewSchedule"),
         ),
@@ -183,7 +269,7 @@ export function registerMatchupRoutes(
         403: errorResponse("You are not the commissioner."),
         404: noLeague,
         409: errorResponse(
-          "There is a schedule already, the league has fewer than two teams, or the first week is over.",
+          "There is a schedule already, the league has fewer than two teams or fewer than the playoffs need, or the first week is over.",
         ),
       },
     }),
@@ -252,7 +338,7 @@ export function registerMatchupRoutes(
       tags: ["matchups"],
       summary: "The standings",
       description:
-        "Wins, losses and ties from the weeks that have closed. Equal scores are a tie, which counts as half a win. With no schedule every team is level.",
+        "Wins, losses and ties from the regular season weeks that have closed. Equal scores are a tie, which counts as half a win. With no schedule every team is level. The final order seeds the playoffs.",
       security: signedIn,
       middleware: [requireUser] as const,
       request: { params: z.object({ leagueId }) },
