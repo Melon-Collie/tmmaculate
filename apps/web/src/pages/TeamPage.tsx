@@ -43,6 +43,12 @@ export function TeamPage() {
         {mine ? "Your team" : owner.name} · {players.length} of {rosterSize} players
       </p>
 
+      <p className="actions">
+        <Link className="button" to={`/leagues/${leagueId}/teams/${teamId}/lineup`}>
+          This week's lineup
+        </Link>
+      </p>
+
       <ErrorNote error={drop.error} />
       {players.length === 0 ? (
         <p>{mine ? "You have no players yet." : "This team has no players yet."}</p>

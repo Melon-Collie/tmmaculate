@@ -22,28 +22,17 @@ import {
   teams,
   users,
 } from "../db/schema.ts";
-import { LeagueError, lockAsMember, requireMember, type Viewer } from "./access.ts";
+import {
+  LeagueError,
+  lockTeamForChange,
+  noSuchTeam,
+  requireMember,
+  type Viewer,
+} from "./access.ts";
+import { closeDueWeeks } from "./closing.ts";
+import { toPosition } from "./positions.ts";
 
-/**
- * The position a roster cares about, from whatever label a data source uses.
- * ESPN only says G, F or C; finer labels from another source fold into those.
- */
-export function toPosition(label: string | null): Position | null {
-  switch (label?.toUpperCase()) {
-    case "G":
-    case "PG":
-    case "SG":
-      return "G";
-    case "F":
-    case "SF":
-    case "PF":
-      return "F";
-    case "C":
-      return "C";
-    default:
-      return null;
-  }
-}
+export { toPosition } from "./positions.ts";
 
 /** Lower case and without accents, so "jokic" finds "Jokić". */
 const searchable = (text: string) =>
@@ -63,11 +52,9 @@ export interface PlayerQuery {
   offset?: number | undefined;
 }
 
-const noSuchTeam = () => new LeagueError("not_found", "No such team in this league.");
-
 export type RosterService = ReturnType<typeof createRosterService>;
 
-export function createRosterService(db: Db) {
+export function createRosterService(db: Db, now: () => Date = () => new Date()) {
   /**
    * Each player's regular season in progress: games played, summed stats, and
    * in how many games he earned each of the league's bonuses. A bonus depends
@@ -199,21 +186,14 @@ export function createRosterService(db: Db) {
   }
 
   /**
-   * Locks the league and checks that the viewer may change this team's
-   * roster: it is their own, or they are the commissioner.
+   * Locks the league for a change to this team's roster. Weeks that are due
+   * are closed first, so the players a team had when a week closed are the
+   * ones its empty lineup slots are filled from.
    */
   async function lockTeam(tx: Tx, leagueId: number, teamId: number, viewer: Viewer) {
-    const { league, teams: leagueTeams, isCommissioner } = await lockAsMember(tx, leagueId, viewer);
-    const team = leagueTeams.find((candidate) => candidate.id === teamId);
-    if (!team) throw noSuchTeam();
-    const own = team.ownerId === viewer.id;
-    if (!own && !isCommissioner) {
-      throw new LeagueError(
-        "forbidden",
-        "Only its owner or the commissioner can change a team's roster.",
-      );
-    }
-    return { league, team, byCommissioner: !own };
+    const locked = await lockTeamForChange(tx, leagueId, teamId, viewer);
+    await closeDueWeeks(tx, locked.league, now());
+    return locked;
   }
 
   return {
@@ -288,7 +268,7 @@ export function createRosterService(db: Db) {
           );
         }
 
-        await tx.insert(rosterPlayers).values({ leagueId, teamId, playerId });
+        await tx.insert(rosterPlayers).values({ leagueId, teamId, playerId, acquiredAt: now() });
         await tx.insert(rosterMoves).values({
           leagueId,
           teamId,
@@ -297,6 +277,7 @@ export function createRosterService(db: Db) {
           kind: "add",
           actorId: viewer.id,
           byCommissioner,
+          createdAt: now(),
         });
         return rosterOf(tx, leagueId, teamId);
       });
@@ -332,6 +313,7 @@ export function createRosterService(db: Db) {
           kind: "drop",
           actorId: viewer.id,
           byCommissioner,
+          createdAt: now(),
         });
         return rosterOf(tx, leagueId, teamId);
       });

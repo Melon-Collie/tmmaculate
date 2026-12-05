@@ -2,7 +2,7 @@
 import type { ReactNode } from "react";
 import type { LeaguePlayer } from "./api.ts";
 
-const INJURY_LABELS: Record<NonNullable<LeaguePlayer["injury"]>, string> = {
+export const INJURY_LABELS: Record<NonNullable<LeaguePlayer["injury"]>, string> = {
   out: "Out",
   doubtful: "Doubtful",
   questionable: "Questionable",

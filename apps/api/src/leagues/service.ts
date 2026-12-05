@@ -9,10 +9,11 @@ import type {
   LeagueChanges,
   LeagueSummary,
   LeagueTeam,
+  LineupSlots,
   NewLeague,
 } from "../contract.ts";
 import type { Db, Tx } from "../db/client.ts";
-import { fantasyTeams, leagues, rosterPlayers, users } from "../db/schema.ts";
+import { fantasyTeams, leagues, lineupLocks, rosterPlayers, users } from "../db/schema.ts";
 import {
   LeagueError,
   lockAsCommissioner,
@@ -21,6 +22,10 @@ import {
   requireMember,
   type Viewer,
 } from "./access.ts";
+import { closeDueWeeks } from "./closing.ts";
+import { hasSchedule } from "./matchups.ts";
+import { DEFAULT_LINEUP_SLOTS, lineupSize, SLOT_NAMES, SLOT_ORDER } from "./positions.ts";
+import { currentWeek } from "./weeks.ts";
 
 export { LeagueError, type LeagueErrorCode, type Viewer } from "./access.ts";
 
@@ -31,7 +36,19 @@ const newInviteCode = () => randomBytes(9).toString("base64url");
 
 export type LeagueService = ReturnType<typeof createLeagueService>;
 
-export function createLeagueService(db: Db) {
+/** A lineup has to fit in the roster it is picked from. */
+function requireLineupFits(slots: LineupSlots, rosterSize: number) {
+  const size = lineupSize(slots);
+  if (size < 1) throw new LeagueError("conflict", "A lineup needs at least one slot.");
+  if (size > rosterSize) {
+    throw new LeagueError(
+      "conflict",
+      `A lineup of ${size} does not fit a roster of ${rosterSize}. Make the lineup smaller or the roster larger.`,
+    );
+  }
+}
+
+export function createLeagueService(db: Db, now: () => Date = () => new Date()) {
   async function teamsOf(tx: Db | Tx, leagueId: number): Promise<LeagueTeam[]> {
     const rows = await tx
       .select({
@@ -62,10 +79,12 @@ export function createLeagueService(db: Db) {
       sport: league.sport,
       maxTeams: league.maxTeams,
       rosterSize: league.rosterSize,
+      lineupSlots: league.lineupSlots,
       scoringRules: league.scoringRules,
       commissionerId: league.commissionerId,
       inviteCode: league.inviteCode,
       createdAt: league.createdAt.toISOString(),
+      hasSchedule: await hasSchedule(tx, leagueId),
       teams: await teamsOf(tx, leagueId),
     };
   }
@@ -86,6 +105,9 @@ export function createLeagueService(db: Db) {
   return {
     /** Creates a league with the viewer as its commissioner and first team. */
     async create(viewer: Viewer, input: NewLeague): Promise<League> {
+      const rosterSize = input.rosterSize ?? DEFAULT_ROSTER_SIZE;
+      const lineupSlots = input.lineupSlots ?? DEFAULT_LINEUP_SLOTS;
+      requireLineupFits(lineupSlots, rosterSize);
       return db.transaction(async (tx) => {
         const [league] = await tx
           .insert(leagues)
@@ -93,10 +115,12 @@ export function createLeagueService(db: Db) {
             name: input.name,
             sport: "nba",
             maxTeams: input.maxTeams ?? DEFAULT_MAX_TEAMS,
-            rosterSize: input.rosterSize ?? DEFAULT_ROSTER_SIZE,
+            rosterSize,
+            lineupSlots,
             scoringRules: input.scoringRules ?? DEFAULT_NBA_RULES,
             commissionerId: viewer.id,
             inviteCode: newInviteCode(),
+            createdAt: now(),
           })
           .returning({ id: leagues.id });
         if (!league) throw new Error("Insert returned no league");
@@ -144,7 +168,7 @@ export function createLeagueService(db: Db) {
     /** Commissioner only. */
     async update(viewer: Viewer, leagueId: number, changes: LeagueChanges): Promise<League> {
       return db.transaction(async (tx) => {
-        const { teams } = await lockAsCommissioner(tx, leagueId, viewer);
+        const { league, teams } = await lockAsCommissioner(tx, leagueId, viewer);
         if (changes.maxTeams !== undefined && changes.maxTeams < teams.length) {
           throw new LeagueError(
             "conflict",
@@ -167,10 +191,43 @@ export function createLeagueService(db: Db) {
             );
           }
         }
+        if (changes.lineupSlots !== undefined || changes.rosterSize !== undefined) {
+          requireLineupFits(
+            changes.lineupSlots ?? league.lineupSlots,
+            changes.rosterSize ?? league.rosterSize,
+          );
+        }
+        if (changes.lineupSlots !== undefined || changes.scoringRules !== undefined) {
+          // Weeks that are due close under the old lineup and the old rules.
+          await closeDueWeeks(tx, league, now());
+        }
+        if (changes.lineupSlots !== undefined) {
+          // A slot holding a locked game this week cannot be taken away.
+          const taken = await tx
+            .select({ team: fantasyTeams.name, slot: lineupLocks.slot, locked: count() })
+            .from(lineupLocks)
+            .innerJoin(fantasyTeams, eq(fantasyTeams.id, lineupLocks.teamId))
+            .where(
+              and(eq(lineupLocks.leagueId, leagueId), eq(lineupLocks.week, currentWeek(now()))),
+            )
+            .groupBy(fantasyTeams.id, lineupLocks.slot);
+          for (const slot of SLOT_ORDER) {
+            const most = taken
+              .filter((row) => row.slot === slot)
+              .sort((a, b) => b.locked - a.locked)[0];
+            if (most && most.locked > changes.lineupSlots[slot]) {
+              throw new LeagueError(
+                "conflict",
+                `${most.team} has already locked ${most.locked} ${SLOT_NAMES[slot]} ${most.locked === 1 ? "slot" : "slots"} this week. Change it after the week closes.`,
+              );
+            }
+          }
+        }
         const set = {
           ...(changes.name !== undefined ? { name: changes.name } : {}),
           ...(changes.maxTeams !== undefined ? { maxTeams: changes.maxTeams } : {}),
           ...(changes.rosterSize !== undefined ? { rosterSize: changes.rosterSize } : {}),
+          ...(changes.lineupSlots !== undefined ? { lineupSlots: changes.lineupSlots } : {}),
           ...(changes.scoringRules !== undefined ? { scoringRules: changes.scoringRules } : {}),
         };
         if (Object.keys(set).length > 0) {
@@ -259,6 +316,12 @@ export function createLeagueService(db: Db) {
         if (teams.length >= league.maxTeams) {
           throw new LeagueError("conflict", "This league is full.");
         }
+        if (await hasSchedule(tx, league.id)) {
+          throw new LeagueError(
+            "conflict",
+            "This league's schedule is made, so no more teams can join.",
+          );
+        }
         requireFreeName(teams, teamName);
 
         await tx
@@ -313,6 +376,12 @@ export function createLeagueService(db: Db) {
           throw new LeagueError(
             "conflict",
             "The commissioner cannot leave the league. Delete the league instead.",
+          );
+        }
+        if (await hasSchedule(tx, leagueId)) {
+          throw new LeagueError(
+            "conflict",
+            "The league's schedule is made, so teams cannot leave. The commissioner can discard the schedule until its first week closes.",
           );
         }
         await tx.delete(fantasyTeams).where(eq(fantasyTeams.id, teamId));

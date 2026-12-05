@@ -51,8 +51,13 @@ Left for when they are needed:
   `packages/scoring`.
 - Done: bonuses a commissioner builds (double-doubles, 40-point games, 5x5 or
   anything made of "at least N of a stat").
+- Done: weekly head-to-head matchups on a round-robin schedule the
+  commissioner makes, results frozen when the week closes, and standings
+  (wins, losses, ties, points for and against).
 - Bonus tests for "at most" and for shooting percentages.
-- Weekly head-to-head matchups and standings.
+- Playoffs, and tiebreakers beyond points scored.
+- Handing a team to a new owner mid-season, and changing a schedule once
+  the season has started.
 - Category and rotisserie formats.
 
 ## 4. Rosters (started)
@@ -61,7 +66,12 @@ Left for when they are needed:
   league's rules, searchable and filtered by position (G, F, C).
 - Done: add a free agent, drop a player, a roster size the commissioner sets,
   commissioner edits to any team, and a history of moves.
-- Left: lineup slots and starters, lineup locks at tip-off.
+- Done: lineups in the "lockout" style. A league sets its slots (guards,
+  forwards, centers, utility); after a player's game his manager can lock it
+  into a slot until his next game tips off; empty slots are filled when the
+  week closes. Each team has a score for the week.
+- Left: the "free" lock style, where a team keeps a starting lineup and only
+  starters' games can be locked, as a league setting.
 - Left: waivers (rolling priority and FAAB), trades.
 
 ## 5. Draft

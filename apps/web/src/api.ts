@@ -9,12 +9,29 @@ import type {
   LeagueChanges,
   LeaguePlayer,
   LeaguePlayerList,
+  LeagueSchedule,
+  LeagueScores,
+  LeagueStandings,
   LeagueSummary,
+  LineupCandidate,
+  LineupGame,
+  LineupLock,
+  LineupSlot,
+  LineupSlots,
+  LineupWeek,
+  Matchup,
+  MatchupDetail,
+  MatchupLineup,
   Me,
   NewLeague,
+  NewSchedule,
   Position,
   RosterMove,
+  ScheduleWeek,
+  Standing,
+  TeamLineup,
   TeamRoster,
+  WeekState,
 } from "@tmmaculate/api/contract";
 
 export type {
@@ -24,12 +41,29 @@ export type {
   LeagueChanges,
   LeaguePlayer,
   LeaguePlayerList,
+  LeagueSchedule,
+  LeagueScores,
+  LeagueStandings,
   LeagueSummary,
+  LineupCandidate,
+  LineupGame,
+  LineupLock,
+  LineupSlot,
+  LineupSlots,
+  LineupWeek,
+  Matchup,
+  MatchupDetail,
+  MatchupLineup,
   Me,
   NewLeague,
+  NewSchedule,
   Position,
   RosterMove,
+  ScheduleWeek,
+  Standing,
+  TeamLineup,
   TeamRoster,
+  WeekState,
 };
 
 /** Which players to list. Left-out fields mean "any". */
@@ -172,6 +206,31 @@ export const api = {
     request<TeamRoster>("DELETE", `/leagues/${leagueId}/teams/${teamId}/players/${playerId}`),
   moves: async (leagueId: number) =>
     (await request<{ moves: RosterMove[] }>("GET", `/leagues/${leagueId}/moves`)).moves,
+
+  /** A team's lineup for a week, named by its Monday. Without one, the current week. */
+  lineup: (leagueId: number, teamId: number, week?: string) =>
+    request<TeamLineup>(
+      "GET",
+      `/leagues/${leagueId}/teams/${teamId}/lineup${week ? `?week=${week}` : ""}`,
+    ),
+  /** Locks a player's latest game into a slot of this week's lineup. It cannot be undone. */
+  lockGame: (
+    leagueId: number,
+    teamId: number,
+    lock: { playerId: number; gameId: number; slot: LineupSlot },
+  ) => request<TeamLineup>("POST", `/leagues/${leagueId}/teams/${teamId}/lineup/locks`, lock),
+  /** Every team's total for the current week. */
+  scores: (leagueId: number) => request<LeagueScores>("GET", `/leagues/${leagueId}/scores`),
+
+  /** The season's weeks and matchups. `weeks` is empty until the schedule is made. */
+  schedule: (leagueId: number) => request<LeagueSchedule>("GET", `/leagues/${leagueId}/schedule`),
+  createSchedule: (leagueId: number, input: NewSchedule) =>
+    request<LeagueSchedule>("POST", `/leagues/${leagueId}/schedule`, input),
+  discardSchedule: (leagueId: number) => request<void>("DELETE", `/leagues/${leagueId}/schedule`),
+  matchup: (leagueId: number, matchupId: number) =>
+    request<MatchupDetail>("GET", `/leagues/${leagueId}/matchups/${matchupId}`),
+  standings: (leagueId: number) =>
+    request<LeagueStandings>("GET", `/leagues/${leagueId}/standings`),
 
   invite: (code: string) => request<Invite>("GET", `/invites/${encodeURIComponent(code)}`),
   join: (code: string, teamName: string) =>
