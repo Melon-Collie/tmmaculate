@@ -290,6 +290,22 @@ describe("getBoxScore", () => {
     });
   });
 
+  it("leaves out a row with no player id, which ESPN keeps for a player it has dropped", async () => {
+    const body = await broken("summary-final", (b) => {
+      const table = b.boxscore.players[0].statistics[0];
+      table.athletes.push({
+        athlete: { links: [], shortName: "Gone" },
+        starter: false,
+        didNotPlay: false,
+        stats: ["--", ...table.keys.slice(1).map(() => "0")],
+      });
+    });
+    const original = providerReturning(await fixture("summary-final")).provider;
+    expect(await providerReturning(body).provider.getBoxScore("401000001")).toEqual(
+      await original.getBoxScore("401000001"),
+    );
+  });
+
   it("still reads correctly when ESPN reorders the columns", async () => {
     const body = await broken("summary-final", (b) => {
       for (const team of b.boxscore.players) {
