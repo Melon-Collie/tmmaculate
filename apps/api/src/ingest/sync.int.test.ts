@@ -13,15 +13,13 @@ import {
 import { loadEnv } from "../env.ts";
 import { MIGRATIONS_DIR } from "../paths.ts";
 import {
-  type ProviderBoxScore,
   ProviderError,
-  type ProviderGame,
-  type ProviderPlayer,
   type ProviderPlayerLine,
   type ProviderTeam,
   type StatsProvider,
 } from "../providers/types.ts";
 import { SyncError, syncBoxScore, syncGames, syncRosters, syncTeams } from "./sync.ts";
+import { fakeProvider, game, line, player } from "./testing.ts";
 
 const database = createDb(loadEnv().DATABASE_URL);
 const { db } = database;
@@ -31,69 +29,6 @@ afterAll(() => database.close());
 beforeEach(async () => {
   await db.execute(sql`truncate teams, players, games restart identity cascade`);
 });
-
-/** A provider backed by plain arrays that each test edits to stage a scenario. */
-function fakeProvider(id = "fake") {
-  const state = {
-    teams: [
-      { ref: "t-bos", abbreviation: "BOS", location: "Boston", name: "Celtics" },
-      { ref: "t-det", abbreviation: "DET", location: "Detroit", name: "Pistons" },
-    ] as ProviderTeam[],
-    rosters: {
-      "t-bos": [player("p-sam", "Sam Fixture", "t-bos"), player("p-dev", "Devon Sample", "t-bos")],
-      "t-det": [player("p-rory", "Rory Example", "t-det")],
-    } as Record<string, ProviderPlayer[]>,
-    games: [game("g-1", "final")] as ProviderGame[],
-    box: {
-      gameRef: "g-1",
-      status: "final",
-      players: [
-        line("p-sam", "Sam Fixture", "t-bos", { points: 20, rebounds: 5 }),
-        line("p-rory", "Rory Example", "t-det", { points: 31, assists: 9 }),
-      ],
-    } as ProviderBoxScore,
-  };
-  const provider: StatsProvider = {
-    id,
-    getTeams: async () => structuredClone(state.teams),
-    getRoster: async (teamRef) => {
-      const roster = state.rosters[teamRef];
-      if (!roster) throw new ProviderError("unavailable", `no roster for ${teamRef}`);
-      return structuredClone(roster);
-    },
-    getGames: async () => structuredClone(state.games),
-    getBoxScore: async () => structuredClone(state.box),
-  };
-  return { provider, state };
-}
-
-function player(ref: string, fullName: string, teamRef: string): ProviderPlayer {
-  return { ref, fullName, teamRef, position: "G", jersey: "7", birthDate: "1999-01-02" };
-}
-
-function game(ref: string, status: ProviderGame["status"]): ProviderGame {
-  const started = status === "live" || status === "final";
-  return {
-    ref,
-    startsAt: "2026-12-05T00:00:00.000Z",
-    status,
-    homeTeamRef: "t-bos",
-    awayTeamRef: "t-det",
-    homeScore: started ? 107 : null,
-    awayScore: started ? 98 : null,
-    period: status === "live" ? 3 : null,
-    clock: status === "live" ? "7:42" : null,
-  };
-}
-
-function line(
-  playerRef: string,
-  playerName: string,
-  teamRef: string,
-  stats: ProviderPlayerLine["stats"],
-): ProviderPlayerLine {
-  return { playerRef, playerName, teamRef, starter: true, didNotPlay: false, minutes: 30, stats };
-}
 
 /** Teams, rosters and the one game are synced; returns that game's id. */
 async function syncedGame(provider: StatsProvider): Promise<number> {

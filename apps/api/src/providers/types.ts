@@ -21,7 +21,8 @@ export interface StatsProvider {
 
   /**
    * Games on one league game day, as `YYYY-MM-DD` in US Eastern time (a 10pm
-   * Pacific tip-off belongs to that same day, not the next one).
+   * Pacific tip-off belongs to that same day, not the next one). Games whose
+   * teams are not decided yet are left out.
    */
   getGames(day: string): Promise<ProviderGame[]>;
 

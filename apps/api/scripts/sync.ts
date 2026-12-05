@@ -12,8 +12,7 @@ import { createDb } from "../src/db/client.ts";
 import { loadEnv } from "../src/env.ts";
 import { syncBoxScore, syncGames, syncRosters, syncTeams } from "../src/ingest/sync.ts";
 import { MIGRATIONS_DIR } from "../src/paths.ts";
-import { createEspnProvider } from "../src/providers/espn.ts";
-import { createGetJson } from "../src/providers/http.ts";
+import { createProvider } from "../src/providers/index.ts";
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -44,7 +43,7 @@ if (days.length === 0) {
   process.exit(2);
 }
 
-const provider = createEspnProvider({ getJson: createGetJson({ minIntervalMs: 300 }) });
+const provider = createProvider("espn");
 const database = createDb(loadEnv().DATABASE_URL);
 
 try {

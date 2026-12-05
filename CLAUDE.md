@@ -24,7 +24,10 @@ and `CONTRIBUTING.md` for conventions.
   real provider responses. `pnpm --filter @tmmaculate/api probe` runs the
   ESPN adapter against the real API (in a cloud session, prefix it with
   `NODE_USE_ENV_PROXY=1`).
-- `apps/api/src/ingest`: copies provider data into our tables.
+- `apps/api/src/ingest`: copies provider data into our tables. `sync.ts` has
+  the single syncs, `tasks.ts` decides what is due, `scheduler.ts` runs jobs
+  on timers, and `index.ts` wires them up when `STATS_PROVIDER` is not `none`
+  (the default, so `pnpm dev` contacts no provider unless `.env` says so).
   `pnpm --filter @tmmaculate/api sync [day [day]]` runs it against ESPN and
   the database in `.env` (same proxy prefix in a cloud session).
 - `apps/web`: React and Vite single-page app.

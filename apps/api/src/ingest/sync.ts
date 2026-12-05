@@ -315,6 +315,7 @@ export async function syncBoxScore(
   db: Db,
   provider: StatsProvider,
   gameId: number,
+  now: Date = new Date(),
 ): Promise<BoxScoreSyncResult> {
   const [mapping] = await db
     .select({ ref: gameExternalIds.externalId })
@@ -338,12 +339,13 @@ export async function syncBoxScore(
     const [game] = await tx.select().from(games).where(eq(games.id, gameId)).for("update");
     if (!game) throw new SyncError(`Game ${gameId} does not exist.`);
 
-    if (game.status !== box.status) {
-      await tx
-        .update(games)
-        .set({ status: box.status, updatedAt: new Date() })
-        .where(eq(games.id, gameId));
-    }
+    await tx
+      .update(games)
+      .set({
+        boxScoreSyncedAt: now,
+        ...(game.status !== box.status ? { status: box.status, updatedAt: now } : {}),
+      })
+      .where(eq(games.id, gameId));
     if (box.players.length === 0) return;
 
     const teamIds = await teamIdsByRef(tx, provider.id);

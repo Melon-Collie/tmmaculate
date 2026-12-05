@@ -18,8 +18,14 @@ CREATE TABLE "games" (
 	"away_score" integer,
 	"period" integer,
 	"clock" text,
+	"box_score_synced_at" timestamp with time zone,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE "job_runs" (
+	"name" text PRIMARY KEY NOT NULL,
+	"last_success_at" timestamp with time zone NOT NULL
 );
 --> statement-breakpoint
 CREATE TABLE "player_external_ids" (

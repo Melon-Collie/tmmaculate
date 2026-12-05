@@ -299,8 +299,13 @@ export function createEspnProvider({
       const url = `${BASE_URL}/scoreboard?dates=${day.replaceAll("-", "")}`;
       const body = parse(ScoreboardSchema, await getJson(url), "scoreboard");
 
-      return body.events.map((event) => {
+      return body.events.flatMap((event) => {
         const competitors = event.competitions[0]?.competitors ?? [];
+        // Playoff and cup games are listed before their teams are decided,
+        // with placeholder teams whose ids are negative. Leave those out; the
+        // game appears once ESPN fills the teams in.
+        if (competitors.some((c) => !/^\d+$/.test(c.team.id))) return [];
+
         const home = competitors.find((c) => c.homeAway === "home");
         const away = competitors.find((c) => c.homeAway === "away");
         if (!home || !away) {
@@ -321,7 +326,7 @@ export function createEspnProvider({
           awayScore: started ? count(away.score, `away score of game ${event.id}`) : null,
           period: status === "live" ? (event.status.period ?? null) : null,
           clock: status === "live" ? (event.status.displayClock ?? null) : null,
-        };
+        } satisfies ProviderGame;
       });
     },
 

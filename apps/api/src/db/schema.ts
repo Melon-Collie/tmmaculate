@@ -76,6 +76,8 @@ export const games = pgTable(
     awayScore: integer(),
     period: integer(),
     clock: text(),
+    /** When this game's box score was last fetched successfully, changed or not. */
+    boxScoreSyncedAt: timestamp({ withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -187,3 +189,9 @@ export const statCorrections = pgTable(
   },
   (t) => [index().on(t.gameId), index().on(t.playerId)],
 );
+
+/** When each scheduled job last succeeded, so a restart does not rerun them all. */
+export const jobRuns = pgTable("job_runs", {
+  name: text().primaryKey(),
+  lastSuccessAt: timestamp({ withTimezone: true }).notNull(),
+});

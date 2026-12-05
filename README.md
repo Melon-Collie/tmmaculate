@@ -3,9 +3,9 @@
 Open source fantasy sports: no ads, no gambling, a documented public API, and
 scoring rules you can actually customize. NBA first, other sports later.
 
-**Status: foundation only.** The repo has a working toolchain, CI and a
-deployable image, but no leagues, drafts or real data yet. See the
-[roadmap](docs/roadmap.md).
+**Status: early.** The toolchain, CI and a deployable image work, and the
+server can keep NBA teams, players, games and box scores current. There are no
+accounts, leagues or drafts yet. See the [roadmap](docs/roadmap.md).
 
 ## Run it locally
 
@@ -21,15 +21,20 @@ pnpm dev
 The web app is at http://localhost:5173 and the API at http://localhost:3000.
 The API's OpenAPI document is at http://localhost:3000/api/openapi.json.
 
-| Command                              | What it does                                                         |
-| ------------------------------------ | -------------------------------------------------------------------- |
-| `pnpm dev`                           | API and web app with reload                                          |
-| `pnpm check`                         | Lint, typecheck and unit tests                                       |
-| `pnpm test:int`                      | Integration tests against the Postgres in `.env`                     |
-| `pnpm format`                        | Fix formatting and lint issues                                       |
-| `pnpm build`                         | Production builds of the API and web app                             |
-| `pnpm db:generate`                   | Write a migration after editing `apps/api/src/db/schema.ts`          |
-| `pnpm --filter @tmmaculate/api sync` | Load NBA teams, players, games and box scores from ESPN (unofficial) |
+| Command                              | What it does                                                    |
+| ------------------------------------ | --------------------------------------------------------------- |
+| `pnpm dev`                           | API and web app with reload                                     |
+| `pnpm check`                         | Lint, typecheck and unit tests                                  |
+| `pnpm test:int`                      | Integration tests against the Postgres in `.env`                |
+| `pnpm format`                        | Fix formatting and lint issues                                  |
+| `pnpm build`                         | Production builds of the API and web app                        |
+| `pnpm db:generate`                   | Write a migration after editing `apps/api/src/db/schema.ts`     |
+| `pnpm --filter @tmmaculate/api sync` | Load NBA teams, players, games and box scores from ESPN by hand |
+
+NBA data is off by default. Set `STATS_PROVIDER=espn` in `.env` and the API
+keeps teams, rosters, the schedule and box scores current while it runs,
+including games in progress. ESPN's API is unofficial; read
+["NBA data"](docs/architecture.md#nba-data) before you turn it on.
 
 ## Self-host it
 
@@ -41,6 +46,7 @@ POSTGRES_PASSWORD=change-me docker compose up -d --build
 ```
 
 Then open http://localhost:3000. Database migrations are applied on startup.
+Add `STATS_PROVIDER=espn` to load NBA data.
 
 ## Layout
 

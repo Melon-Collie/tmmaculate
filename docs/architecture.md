@@ -23,6 +23,7 @@
 | Database        | Postgres                               | Concurrent writes (drafts, waivers), strong constraints, every host offers it.   |
 | DB access       | Drizzle ORM and drizzle-kit migrations | Typed SQL, plain SQL migration files checked into the repo.                      |
 | NBA data        | Provider adapters behind one interface | Every source is unofficial, paid or restricted, so the source must be swappable. |
+| Data refresh    | Scheduler inside the API process       | Nothing extra to run. Revisit when there is more than one instance.              |
 | Web             | React and Vite, single-page app        | Largest contributor pool; skills and code carry to React Native.                 |
 | Lint and format | Biome                                  | One fast tool, one config.                                                       |
 | Tests           | Vitest                                 | Same runner for every package.                                                   |
@@ -94,9 +95,43 @@ follows from it:
   a stat line and a league's rules, so changing rules or receiving a
   correction cannot leave stale points behind.
 
-Not built yet: syncs run only by hand (`pnpm --filter @tmmaculate/api sync`),
-and a second provider's players are not matched to existing ones (teams are,
-by name).
+Not built yet: a second provider's players are not matched to existing ones
+(teams are, by name), and a stat line that a provider later removes stays
+stored.
+
+### How NBA data is kept current
+
+Set `STATS_PROVIDER=espn` and the API process does the syncing itself
+(`apps/api/src/ingest/index.ts`). The default is `none`, so a fresh install
+contacts no provider until its operator chooses one.
+
+| Job         | Runs                    | What it does                                                  |
+| ----------- | ----------------------- | ------------------------------------------------------------- |
+| reference   | daily                   | Teams and every roster.                                       |
+| schedule    | every 6 hours           | Games from yesterday to a week ahead.                         |
+| live        | every 30 seconds        | Scores and box scores of games in progress or about to start. |
+| corrections | hourly, per game as due | Finished games again for 8 days, to pick up stat corrections. |
+
+- **The live job is silent when nothing is on.** It asks the database which
+  games are live, about to tip off, or finished without a final box score. If
+  there are none it makes no requests. During games it costs one scoreboard
+  request per game day and one box score request per game, each poll.
+- **Jobs run one at a time**, in the order they come due, so two never write
+  the same rows at once.
+- **A restart does not repeat the slow jobs.** The reference and schedule jobs
+  record their last success in `job_runs` and wait out the rest of their
+  interval after a restart.
+- **Failures back off.** A failed job retries after a minute, doubling up to
+  half an hour. A provider that is blocking us (403, 429) is left alone for
+  half an hour at once. One game's box score failing does not hold up the
+  other games.
+- **One instance only.** Nothing coordinates schedulers across processes.
+  Running two would double the requests, though the syncs themselves stay
+  correct because each is one transaction. Moving the jobs to a Postgres-backed
+  queue is the fix when it is needed.
+
+`pnpm --filter @tmmaculate/api sync` still runs the same syncs by hand, for a
+backfill or a one-off repair.
 
 ## What is not decided yet
 
@@ -109,8 +144,9 @@ Each of these is deliberately left open until a feature needs it.
 - **Authentication.** Library, session model, and how API tokens work.
 - **Realtime transport** for live drafts and scoring (WebSockets or
   server-sent events).
-- **Background jobs** (stat ingestion, waivers, lineup locks): in-process
-  scheduler or a Postgres-backed queue.
+- **Background jobs beyond data refresh** (waivers, lineup locks): these must
+  run exactly once, so they likely need a Postgres-backed queue instead of the
+  in-process scheduler.
 - **Web app libraries**: router, data fetching, styling and component system.
 - **API docs UI.** The OpenAPI document is served today; a browsable reference
   is not.

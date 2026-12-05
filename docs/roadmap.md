@@ -19,9 +19,12 @@ database migrations, generated OpenAPI document.
 - Done: provider research, the `StatsProvider` interface and an ESPN adapter.
 - Done: tables with our own ids and provider-id mappings; syncing teams,
   rosters, games and box scores by hand; a log of stat corrections.
-- Run syncs on a schedule, and poll live games.
-- Re-fetch finished games for a week to pick up corrections.
+- Done: the server keeps the data current by itself (`STATS_PROVIDER`):
+  rosters and schedule on a timer, games in progress every 30 seconds, and
+  finished games again for a week to pick up corrections.
+- Watch a full night of live games against ESPN and fix what turns up.
 - Backfill the season so far.
+- Injuries.
 - balldontlie adapter, and matching its players to existing ones.
 
 ## 3. Scoring

@@ -155,6 +155,17 @@ describe("getGames", () => {
     ]);
   });
 
+  it("leaves out a game whose teams are not decided yet", async () => {
+    const body = await broken("scoreboard", (b) => {
+      // How ESPN lists a cup semifinal before the quarterfinals are played.
+      const [home, away] = b.events[2].competitions[0].competitors;
+      home.team = { id: "-1", abbreviation: "TBD" };
+      away.team = { id: "-2", abbreviation: "TBD" };
+    });
+    const games = await providerReturning(body).provider.getGames("2026-12-04");
+    expect(games.map((game) => game.ref)).toEqual(["401000001", "401000002", "401000004"]);
+  });
+
   it("fails loudly on a game state it does not know", async () => {
     const body = await broken("scoreboard", (b) => {
       b.events[0].status.type = { name: "STATUS_MYSTERY", state: "sideways" };
