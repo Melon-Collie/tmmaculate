@@ -1,0 +1,108 @@
+{
+  "timestamp": "2026-12-05T08:00:00Z",
+  "status": "success",
+  "season": {
+    "year": 2027
+  },
+  "injuries": [
+    {
+      "id": "2",
+      "displayName": "Boston Celtics",
+      "injuries": [
+        {
+          "id": "-1",
+          "status": "Out",
+          "date": "2026-12-05T07:00Z",
+          "shortComment": "Fixture is listed as out.",
+          "athlete": {
+            "displayName": "Sam Fixture",
+            "firstName": "Sam",
+            "lastName": "Fixture",
+            "team": {
+              "id": "2"
+            },
+            "links": [
+              {
+                "rel": ["playercard"],
+                "href": "https://www.espn.com/nba/player/_/id/9000001/slug"
+              },
+              {
+                "rel": ["stats"],
+                "href": "https://www.espn.com/nba/player/stats/_/id/9000001/slug"
+              }
+            ]
+          },
+          "details": {
+            "type": "Ankle",
+            "returnDate": "2026-12-12"
+          },
+          "type": {
+            "id": "1",
+            "name": "INJURY_STATUS_OUT",
+            "abbreviation": "X"
+          }
+        },
+        {
+          "id": "-1",
+          "status": "Day-To-Day",
+          "date": "2026-12-05T07:00Z",
+          "shortComment": "Jr. is listed as day-to-day.",
+          "athlete": {
+            "displayName": "Devon Sample Jr.",
+            "firstName": "Devon",
+            "lastName": "Jr.",
+            "team": {
+              "id": "2"
+            },
+            "links": [
+              {
+                "rel": ["playercard"],
+                "href": "https://www.espn.com/nba/player/_/id/9000002/slug"
+              },
+              {
+                "rel": ["stats"],
+                "href": "https://www.espn.com/nba/player/stats/_/id/9000002/slug"
+              }
+            ]
+          },
+          "details": {
+            "type": "Ankle"
+          },
+          "type": {
+            "id": "1",
+            "name": "INJURY_STATUS_DAYTODAY",
+            "abbreviation": "X"
+          }
+        }
+      ]
+    },
+    {
+      "id": "8",
+      "displayName": "Detroit Pistons",
+      "injuries": [
+        {
+          "id": "-1",
+          "status": "Personal",
+          "date": "2026-12-05T07:00Z",
+          "shortComment": "Example is listed as personal.",
+          "athlete": {
+            "displayName": "Rory Example",
+            "firstName": "Rory",
+            "lastName": "Example",
+            "team": {
+              "id": "2"
+            }
+          },
+          "details": {
+            "type": "Ankle"
+          },
+          "type": {
+            "id": "1",
+            "name": "INJURY_STATUS_SOMETHING_NEW",
+            "abbreviation": "X"
+          }
+        }
+      ]
+    }
+  ]
+}

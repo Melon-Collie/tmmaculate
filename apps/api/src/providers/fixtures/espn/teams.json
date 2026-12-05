@@ -1,0 +1,42 @@
+{
+  "sports": [
+    {
+      "id": "40",
+      "name": "Basketball",
+      "leagues": [
+        {
+          "id": "46",
+          "abbreviation": "NBA",
+          "teams": [
+            {
+              "team": {
+                "id": "2",
+                "uid": "s:40~l:46~t:2",
+                "slug": "boston-celtics",
+                "abbreviation": "BOS",
+                "displayName": "Boston Celtics",
+                "shortDisplayName": "Celtics",
+                "name": "Celtics",
+                "location": "Boston",
+                "isActive": true
+              }
+            },
+            {
+              "team": {
+                "id": "8",
+                "uid": "s:40~l:46~t:8",
+                "slug": "detroit-pistons",
+                "abbreviation": "DET",
+                "displayName": "Detroit Pistons",
+                "shortDisplayName": "Pistons",
+                "name": "Pistons",
+                "location": "Detroit",
+                "isActive": true
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

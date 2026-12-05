@@ -16,9 +16,14 @@ database migrations, generated OpenAPI document.
 
 ## 2. NBA data
 
-- Choose a data provider (cost, latency, licence terms).
+- Done: provider research, the `StatsProvider` interface and an ESPN adapter
+  (teams, rosters, games, box scores, injuries).
+- Tables for teams, players and games with our own ids, and a mapping from
+  each provider's ids to them.
 - Ingest teams, players and the schedule.
-- Ingest box scores, first after games finish, then live.
+- Ingest box scores, first after games finish, then live by polling.
+- Detect and record stat corrections after games end.
+- balldontlie adapter.
 
 ## 3. Scoring
 

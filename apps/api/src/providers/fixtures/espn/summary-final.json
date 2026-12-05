@@ -1,0 +1,241 @@
+{
+  "header": {
+    "id": "401000001",
+    "competitions": [
+      {
+        "id": "401000001",
+        "date": "2026-12-05T00:00Z",
+        "status": {
+          "type": {
+            "id": "3",
+            "name": "STATUS_FINAL",
+            "state": "post",
+            "completed": true
+          }
+        },
+        "competitors": [
+          {
+            "homeAway": "home",
+            "id": "2",
+            "score": "107"
+          },
+          {
+            "homeAway": "away",
+            "id": "8",
+            "score": "98"
+          }
+        ]
+      }
+    ]
+  },
+  "boxscore": {
+    "teams": [],
+    "players": [
+      {
+        "team": {
+          "id": "8",
+          "abbreviation": "DET"
+        },
+        "statistics": [
+          {
+            "names": [
+              "MIN",
+              "PTS",
+              "FG",
+              "3PT",
+              "FT",
+              "REB",
+              "AST",
+              "TO",
+              "STL",
+              "BLK",
+              "OREB",
+              "DREB",
+              "PF",
+              "+/-"
+            ],
+            "keys": [
+              "minutes",
+              "points",
+              "fieldGoalsMade-fieldGoalsAttempted",
+              "threePointFieldGoalsMade-threePointFieldGoalsAttempted",
+              "freeThrowsMade-freeThrowsAttempted",
+              "rebounds",
+              "assists",
+              "turnovers",
+              "steals",
+              "blocks",
+              "offensiveRebounds",
+              "defensiveRebounds",
+              "fouls",
+              "plusMinus"
+            ],
+            "labels": [
+              "MIN",
+              "PTS",
+              "FG",
+              "3PT",
+              "FT",
+              "REB",
+              "AST",
+              "TO",
+              "STL",
+              "BLK",
+              "OREB",
+              "DREB",
+              "PF",
+              "+/-"
+            ],
+            "athletes": [
+              {
+                "active": false,
+                "athlete": {
+                  "id": "9000010",
+                  "displayName": "Rory Example",
+                  "shortName": "Rory Example",
+                  "jersey": "1",
+                  "position": {
+                    "abbreviation": "G"
+                  }
+                },
+                "starter": true,
+                "didNotPlay": false,
+                "reason": "COACH'S DECISION",
+                "ejected": false,
+                "stats": [
+                  "36",
+                  "28",
+                  "10-16",
+                  "5-7",
+                  "3-3",
+                  "4",
+                  "4",
+                  "1",
+                  "1",
+                  "0",
+                  "0",
+                  "4",
+                  "1",
+                  "-8"
+                ]
+              },
+              {
+                "active": false,
+                "athlete": {
+                  "id": "9000011",
+                  "displayName": "Kit Benchwarmer",
+                  "shortName": "Kit Benchwarmer",
+                  "jersey": "1",
+                  "position": {
+                    "abbreviation": "G"
+                  }
+                },
+                "starter": false,
+                "didNotPlay": true,
+                "reason": "COACH'S DECISION",
+                "ejected": false,
+                "stats": []
+              }
+            ],
+            "totals": []
+          }
+        ]
+      },
+      {
+        "team": {
+          "id": "2",
+          "abbreviation": "BOS"
+        },
+        "statistics": [
+          {
+            "names": [
+              "MIN",
+              "PTS",
+              "FG",
+              "3PT",
+              "FT",
+              "REB",
+              "AST",
+              "TO",
+              "STL",
+              "BLK",
+              "OREB",
+              "DREB",
+              "PF",
+              "+/-"
+            ],
+            "keys": [
+              "minutes",
+              "points",
+              "fieldGoalsMade-fieldGoalsAttempted",
+              "threePointFieldGoalsMade-threePointFieldGoalsAttempted",
+              "freeThrowsMade-freeThrowsAttempted",
+              "rebounds",
+              "assists",
+              "turnovers",
+              "steals",
+              "blocks",
+              "offensiveRebounds",
+              "defensiveRebounds",
+              "fouls",
+              "plusMinus"
+            ],
+            "labels": [
+              "MIN",
+              "PTS",
+              "FG",
+              "3PT",
+              "FT",
+              "REB",
+              "AST",
+              "TO",
+              "STL",
+              "BLK",
+              "OREB",
+              "DREB",
+              "PF",
+              "+/-"
+            ],
+            "athletes": [
+              {
+                "active": false,
+                "athlete": {
+                  "id": "9000001",
+                  "displayName": "Sam Fixture",
+                  "shortName": "Sam Fixture",
+                  "jersey": "1",
+                  "position": {
+                    "abbreviation": "G"
+                  }
+                },
+                "starter": true,
+                "didNotPlay": false,
+                "reason": "COACH'S DECISION",
+                "ejected": false,
+                "stats": [
+                  "25",
+                  "8",
+                  "4-6",
+                  "0-0",
+                  "0-0",
+                  "5",
+                  "0",
+                  "0",
+                  "0",
+                  "2",
+                  "3",
+                  "2",
+                  "4",
+                  "+5"
+                ]
+              }
+            ],
+            "totals": []
+          }
+        ]
+      }
+    ]
+  },
+  "plays": [],
+  "odds": []
+}
