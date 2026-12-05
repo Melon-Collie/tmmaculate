@@ -1,6 +1,6 @@
 // The draft's arithmetic: which team makes which pick, and what an automatic
 // pick takes. No database here.
-import type { DraftOrder, LineupSlots, Position } from "../contract.ts";
+import type { DraftOrder, LineupSlots, PlayerProjection, Position } from "../contract.ts";
 import { SLOT_ORDER } from "./positions.ts";
 
 export const MIN_PICK_SECONDS = 30;
@@ -20,30 +20,71 @@ export function turnOfPick(pick: number, teams: number, order: DraftOrder): numb
   return backwards ? teams - 1 - place : place;
 }
 
-export interface Prospect {
-  id: number;
-  name: string;
-  position: Position | null;
+/**
+ * How much one game counts in a projection: three times in the current
+ * season, twice in the one before, once in the one before that.
+ */
+export const SEASON_WEIGHTS = [3, 2, 1] as const;
+
+export interface SeasonLine {
+  /** How many seasons back: 0 is the current one. */
+  back: number;
   gamesPlayed: number;
+  /** Fantasy points in those games, under the league's rules. */
   fantasyPoints: number;
 }
 
 /**
- * Players in the order an automatic pick goes through them: best fantasy
- * points per game first. Someone who has played less than a quarter of the
- * games the busiest player has comes after everyone who has, so that one big
- * night in October does not top the list; those are ordered by their total.
+ * A player's fantasy points per game over the last three seasons, each game
+ * weighted by its season. Weighting games and not seasons means a season
+ * counts for as much as was played of it: three games in October do not
+ * outweigh seventy the year before, and by the middle of a season it is about
+ * half of the number. Null when he played in none of them.
+ */
+export function project(seasons: readonly SeasonLine[]): PlayerProjection | null {
+  let games = 0;
+  let weightedGames = 0;
+  let weightedPoints = 0;
+  for (const season of seasons) {
+    const weight = SEASON_WEIGHTS[season.back] ?? 0;
+    if (weight === 0) continue;
+    games += season.gamesPlayed;
+    weightedGames += weight * season.gamesPlayed;
+    weightedPoints += weight * season.fantasyPoints;
+  }
+  if (games === 0) return null;
+  return { pointsPerGame: Math.round((weightedPoints / weightedGames) * 100) / 100, games };
+}
+
+export interface Prospect {
+  id: number;
+  name: string;
+  position: Position | null;
+  projection: PlayerProjection | null;
+}
+
+/** A player needs this many games behind him to be ranked on his average. */
+const ENOUGH_GAMES = 10;
+
+/**
+ * Players in the order an automatic pick goes through them: best projected
+ * fantasy points per game first. Someone with only a handful of games comes
+ * after everyone with more, so that one big night does not top the list;
+ * those are ordered by what they have scored in all. Early in a first season
+ * of data nobody has ten games, and a quarter of what the busiest player has
+ * played is enough.
  */
 export function rankProspects<T extends Prospect>(players: readonly T[]): T[] {
-  const most = players.reduce((games, player) => Math.max(games, player.gamesPlayed), 0);
-  const enough = Math.max(1, Math.ceil(most / 4));
-  const proven = (player: Prospect) => player.gamesPlayed >= enough;
-  const perGame = (player: Prospect) => player.fantasyPoints / player.gamesPlayed;
+  const games = (player: Prospect) => player.projection?.games ?? 0;
+  const perGame = (player: Prospect) => player.projection?.pointsPerGame ?? 0;
+  const most = players.reduce((highest, player) => Math.max(highest, games(player)), 0);
+  const enough = Math.max(1, Math.min(ENOUGH_GAMES, Math.ceil(most / 4)));
+  const proven = (player: Prospect) => games(player) >= enough;
   return [...players].sort((a, b) => {
     if (proven(a) !== proven(b)) return proven(a) ? -1 : 1;
     return (
       (proven(a) ? perGame(b) - perGame(a) : 0) ||
-      b.fantasyPoints - a.fantasyPoints ||
+      perGame(b) * games(b) - perGame(a) * games(a) ||
       a.name.localeCompare(b.name) ||
       a.id - b.id
     );

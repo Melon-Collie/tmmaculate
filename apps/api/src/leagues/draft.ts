@@ -237,7 +237,10 @@ export function createDraftService(db: Db, now: () => Date = () => new Date()) {
       .orderBy(asc(draftQueue.rank));
     if (rows.length === 0) return { teamId, players: [] };
     const everyone = new Map(
-      (await allPlayers(tx, league.id, league.scoringRules)).map((player) => [player.id, player]),
+      (await allPlayers(tx, league.id, league.scoringRules, { projected: true })).map((player) => [
+        player.id,
+        player,
+      ]),
     );
     return {
       teamId,

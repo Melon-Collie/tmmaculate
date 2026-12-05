@@ -162,11 +162,19 @@ browser ──▶ app container ──▶ Postgres
 - **A pick names the pick it is for.** The client sends the number of the
   pick it believes is up, so a click that arrives after the time ran out is
   refused instead of spending the team's next pick.
+- **Players are ranked by a projection**: fantasy points per game under the
+  league's rules over this regular season and the two before it, where a game
+  counts three times, twice or once by how recent its season is. Weighting
+  games and not seasons lets a season count for as much as was played of it,
+  so a few games in October do not outweigh a whole year, and a draft held
+  before a season starts goes by the two before. Bonuses are counted game by
+  game in every season. A player with fewer than ten games in all ranks after
+  everyone with more. It is worked out when asked for, like season points,
+  and only for the lists the draft uses (`projection` is null elsewhere),
+  because it reads three seasons of games and not one.
 - **An automatic pick** takes the first player on the team's queue who is
-  still free. With none, it takes the best player left by fantasy points per
-  game under the league's rules, where players who have played less than a
-  quarter of the games the busiest player has rank after the rest. While the
-  team cannot yet fill its lineup, the best player who fits an empty slot
+  still free. With none, it takes the best player left by that ranking. While
+  the team cannot yet fill its lineup, the best player who fits an empty slot
   goes first. The choice is pure code in `leagues/draftpicks.ts`.
 - **Queues are private.** Only the team's owner reads or changes its queue;
   the commissioner cannot. A drafted player leaves every queue.
@@ -178,10 +186,10 @@ browser ──▶ app container ──▶ Postgres
   so does a team leaving afterwards, since the record would have holes.
 - **A drafted player is on the team from the time of the pick**, so a lineup
   cannot use a game that began before it.
-- **Not built yet:** the ranking uses this season's games, so a draft held
-  before the season starts has nothing to rank by (it falls back to names).
-  Also missing: an email when a team is on the clock, which a slow draft
-  wants; trading picks; keepers; auction drafts.
+- **Not built yet:** a rookie has no earlier season, so before his first
+  game there is nothing to rank him by and he comes last. Also missing: an
+  email when a team is on the clock, which a slow draft wants; trading
+  picks; keepers; auction drafts.
 
 ## Lineups and weeks
 
@@ -378,6 +386,11 @@ contacts no provider until its operator chooses one.
   run so the live job still gets its turn, and it records how far the schedule
   has got in `season_schedules`, so a restart carries on. From an empty
   database in December that is about 700 requests and ten minutes.
+- **Then it loads the seasons before.** `HISTORY_SEASONS` (2 unless
+  changed) says how many: their schedules, latest season first, and the box
+  scores of their regular season games, which the draft's projections are
+  worked out from. Each earlier season is about 1,500 requests, made once.
+  Set it to 0 to keep only the current season.
 - **It also repairs gaps.** If the server was off while games were played,
   catch-up notices the games still marked as scheduled, refreshes those days
   and fetches the box scores. Once nothing is missing it makes one request a

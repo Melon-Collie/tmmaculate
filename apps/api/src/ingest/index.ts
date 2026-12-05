@@ -24,6 +24,8 @@ export interface IngestionOptions {
   db: Db;
   provider: StatsProvider;
   livePollMs: number;
+  /** How many seasons before the current one to load and keep. */
+  pastSeasons: number;
   log?: (message: string) => void;
 }
 
@@ -54,13 +56,22 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
  * - the injury report, every fifteen minutes, if the provider has one
  * - the rest of the season: its whole schedule and every earlier box score,
  *   a few requests at a time until there is nothing left to fetch
+ * - the same for the regular seasons before it, as many as `pastSeasons`,
+ *   which players' averages over several seasons are worked out from
  *
  * Only notable events are logged, so quiet polls stay quiet.
  */
-export function startIngestion({ db, provider, livePollMs, log = console.log }: IngestionOptions) {
+export function startIngestion({
+  db,
+  provider,
+  livePollMs,
+  pastSeasons,
+  log = console.log,
+}: IngestionOptions) {
   const pollLiveGames = createLivePoll(db, provider);
-  const catchUp = createCatchUp(db, provider);
-  let loadingSchedule = false;
+  const catchUp = createCatchUp(db, provider, { pastSeasons });
+  /** The seasons whose schedule is being loaded, by the year they end in. */
+  const loadingSchedule = new Set<number>();
   let backfilled = 0;
   const tag = `[ingest:${provider.id}]`;
 
@@ -150,24 +161,35 @@ export function startIngestion({ db, provider, livePollMs, log = console.log }: 
         async run() {
           const result = await catchUp(new Date());
           logFailures(result.failures);
-          const { season } = result;
-
-          if (result.scheduleDays > 0 && !loadingSchedule) {
-            loadingSchedule = true;
-            log(
-              `${tag} loading the ${seasonLabel(season.year)} schedule, ` +
-                `${season.startDay} to ${season.endDay}`,
-            );
+          const schedules = [
+            { season: result.season, days: result.scheduleDays, done: result.scheduleComplete },
+            ...result.earlier.map((one) => ({
+              season: one.season,
+              days: one.scheduleDays,
+              done: one.scheduleComplete,
+            })),
+          ];
+          for (const { season, days, done } of schedules) {
+            if (days > 0 && !loadingSchedule.has(season.year)) {
+              loadingSchedule.add(season.year);
+              log(
+                `${tag} loading the ${seasonLabel(season.year)} schedule, ` +
+                  `${season.startDay} to ${season.endDay}`,
+              );
+            }
+            if (done && loadingSchedule.delete(season.year)) {
+              log(`${tag} the ${seasonLabel(season.year)} schedule is loaded`);
+            }
           }
-          if (loadingSchedule && result.scheduleComplete) {
-            loadingSchedule = false;
-            log(`${tag} the ${seasonLabel(season.year)} schedule is loaded`);
-          }
+          const allLoaded =
+            result.scheduleComplete &&
+            result.earlier.length >= pastSeasons &&
+            result.earlier.every((one) => one.scheduleComplete);
           if (result.staleDays > 0) {
             log(`${tag} refreshed ${result.staleDays} past days with games that never started`);
           }
           backfilled += result.boxScores;
-          if (backfilled > 0 && result.scheduleComplete && result.boxScoresLeft === 0) {
+          if (backfilled > 0 && allLoaded && result.boxScoresLeft === 0) {
             log(`${tag} backfilled ${backfilled} earlier box scores`);
             backfilled = 0;
           }

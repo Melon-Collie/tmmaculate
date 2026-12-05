@@ -82,7 +82,7 @@ export async function writePick(tx: Tx, leagueId: number, pick: NewPick): Promis
 
 /** What automatic picks choose from: who is free, each team's players and wish list. */
 async function loadBoard(tx: Tx, league: LeagueRow) {
-  const everyone = await allPlayers(tx, league.id, league.scoringRules);
+  const everyone = await allPlayers(tx, league.id, league.scoringRules, { projected: true });
   let free = rankProspects(everyone.filter((player) => player.fantasyTeam === null));
   const rosters = new Map<number, (Position | null)[]>();
   for (const player of everyone) {

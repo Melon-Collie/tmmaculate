@@ -74,6 +74,43 @@ const POOL = [
 ] as const;
 type Name = (typeof POOL)[number][0];
 let idOf: Record<Name, number>;
+let nbaTeams: [number, number];
+
+/** A finished game in some season, with what these players scored in it. */
+async function gameIn(
+  season: number,
+  day: string,
+  scored: Partial<Record<Name, number>>,
+  stage: "regular" | "playoffs" = "regular",
+) {
+  const [bos, det] = nbaTeams;
+  const [game] = await db
+    .insert(games)
+    .values({
+      season,
+      stage,
+      gameDay: day,
+      startsAt: new Date(`${day}T23:00:00Z`),
+      status: "final",
+      homeTeamId: bos,
+      awayTeamId: det,
+    })
+    .returning({ id: games.id });
+  if (!game) throw new Error("game missing");
+  await db.insert(playerGameStats).values(
+    (Object.entries(scored) as [Name, number][]).map(([name, points]) => ({
+      gameId: game.id,
+      playerId: idOf[name],
+      teamId: bos,
+      starter: true,
+      didNotPlay: false,
+      minutes: 30,
+      stats: { points } satisfies StatLine,
+      isFinal: true,
+      sourceProvider: "test",
+    })),
+  );
+}
 
 async function seedNba() {
   const [bos, det] = (
@@ -86,6 +123,7 @@ async function seedNba() {
       .returning({ id: teams.id })
   ).map((row) => row.id);
   if (!bos || !det) throw new Error("teams missing");
+  nbaTeams = [bos, det];
 
   const people = await db
     .insert(players)
@@ -750,6 +788,105 @@ describe("pausing", () => {
     expect(await rosterOf(ana, base, teamIds[0] as number)).toHaveLength(3);
     // Another draft would have to start from empty rosters again.
     expect((await ana.put(`${base}/draft`, {})).status).toBe(409);
+  });
+});
+
+describe("ranking players for the draft", () => {
+  const top = async (user: Browser, base: string) =>
+    (
+      (await (await user.get(`${base}/players?sort=draft&limit=4`)).json()) as LeaguePlayerList
+    ).players.map((player) => [player.name, player.projection]);
+
+  /** Ike was far better last season; Ace far worse two seasons ago. */
+  async function history() {
+    for (const day of ["2025-11-04", "2025-11-06", "2025-11-08", "2025-11-10"]) {
+      await gameIn(2026, day, { "Ike Guard": 60 });
+    }
+    await gameIn(2025, "2024-11-05", { "Ace Guard": 10 });
+    await gameIn(2025, "2024-11-07", { "Ace Guard": 10 });
+    // Neither of these counts: a playoff game, and a season too long ago.
+    await gameIn(2026, "2026-05-01", { "Jo Rookie": 99, "Cy Center": 99 }, "playoffs");
+    await gameIn(2024, "2023-11-07", { "Jo Rookie": 99, "Cy Center": 99 });
+  }
+
+  it("goes by this season and the two before, a game counting 3, 2 or 1", async () => {
+    const { ana, base } = await started();
+    expect(await top(ana, base)).toEqual([
+      ["Ace Guard", { pointsPerGame: 40, games: 2 }],
+      ["Bo Forward", { pointsPerGame: 35, games: 2 }],
+      ["Cy Center", { pointsPerGame: 30, games: 2 }],
+      ["Di Guard", { pointsPerGame: 28, games: 2 }],
+    ]);
+
+    await history();
+    expect(await top(ana, base)).toEqual([
+      // (3 x 30 + 2 x 240) / (3 x 2 + 2 x 4)
+      ["Ike Guard", { pointsPerGame: 40.71, games: 6 }],
+      ["Bo Forward", { pointsPerGame: 35, games: 2 }],
+      // (3 x 80 + 1 x 20) / (3 x 2 + 1 x 2)
+      ["Ace Guard", { pointsPerGame: 32.5, games: 4 }],
+      ["Cy Center", { pointsPerGame: 30, games: 2 }],
+    ]);
+
+    // Lists the draft does not use leave it out, and show this season alone.
+    const plain = (await (await ana.get(`${base}/players?limit=1`)).json()) as LeaguePlayerList;
+    expect(plain.players[0]).toMatchObject({
+      name: "Ace Guard",
+      fantasyPointsPerGame: 40,
+      projection: null,
+    });
+
+    // And it is what an automatic pick goes by.
+    at(100);
+    expect(board(await draftOf(ana.get(`${base}/draft`)))).toEqual(["1 Team Ana: Ike Guard"]);
+  });
+
+  it("applies the league's own rules to every season, bonuses included", async () => {
+    const { ana, base } = await leagueOf();
+    await history();
+    const changed = await ana.patch(base, {
+      scoringRules: {
+        weights: { points: 2 },
+        bonuses: [
+          {
+            name: "50-point game",
+            points: 10,
+            required: 1,
+            conditions: [{ stat: "points", atLeast: 50 }],
+          },
+        ],
+      },
+    });
+    expect(changed.status).toBe(200);
+    // Ike's four games of 60 last season are 130 each now, his two of 15 this
+    // season 30 each: (3 x 60 + 2 x 520) / 14.
+    expect((await top(ana, base))[0]).toEqual(["Ike Guard", { pointsPerGame: 87.14, games: 6 }]);
+  });
+
+  it("has last season to go by before a new one has a game", async () => {
+    const { ana, base } = await leagueOf();
+    // The schedule of the next season is in, with nothing played.
+    const [bos, det] = nbaTeams;
+    await db.insert(games).values({
+      season: 2028,
+      stage: "regular",
+      gameDay: "2027-10-20",
+      startsAt: new Date("2027-10-20T23:00:00Z"),
+      status: "scheduled",
+      homeTeamId: bos,
+      awayTeamId: det,
+    });
+    const ranked = await top(ana, base);
+    expect(ranked.map(([name]) => name)).toEqual([
+      "Ace Guard",
+      "Bo Forward",
+      "Cy Center",
+      "Di Guard",
+    ]);
+    expect(ranked[0]?.[1]).toEqual({ pointsPerGame: 40, games: 2 });
+    // The players page shows the new season, in which nobody has played.
+    const plain = (await (await ana.get(`${base}/players?limit=1`)).json()) as LeaguePlayerList;
+    expect(plain.players[0]).toMatchObject({ gamesPlayed: 0, fantasyPointsPerGame: null });
   });
 });
 

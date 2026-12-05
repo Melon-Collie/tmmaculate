@@ -217,6 +217,8 @@ describe("the player list", () => {
       gamesPlayed: 2,
       fantasyPoints: 50,
       fantasyPointsPerGame: 25,
+      // Only the lists the draft uses work this out.
+      projection: null,
     });
     // 10 points and 5 rebounds at 1.2 each.
     expect(list.players[2]).toMatchObject({ position: "F", fantasyPoints: 16, gamesPlayed: 1 });
@@ -236,6 +238,7 @@ describe("the player list", () => {
       gamesPlayed: 0,
       fantasyPoints: 0,
       fantasyPointsPerGame: null,
+      projection: null,
     });
   });
 

@@ -134,6 +134,17 @@ export type InjuryStatus =
   | "other";
 
 /** An NBA player as one league sees him. */
+/**
+ * What the draft ranks a player by: his fantasy points per game over this
+ * regular season and the two before it, where a game counts three times,
+ * twice or once by how recent its season is.
+ */
+export interface PlayerProjection {
+  pointsPerGame: number;
+  /** How many games that is worked out from. */
+  games: number;
+}
+
 export interface LeaguePlayer {
   id: number;
   name: string;
@@ -151,6 +162,11 @@ export interface LeaguePlayer {
   fantasyPoints: number;
   /** The same per game played, to one decimal place. Null before his first game. */
   fantasyPointsPerGame: number | null;
+  /**
+   * Null when he played in none of the three seasons, and in every list but
+   * the ones the draft uses: players sorted by "draft", and draft queues.
+   */
+  projection: PlayerProjection | null;
 }
 
 export interface LeaguePlayerList {

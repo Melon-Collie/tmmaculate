@@ -536,6 +536,11 @@ function Available({
   return (
     <section>
       <h2>Players</h2>
+      <p className="muted">
+        Best first, by projected points a game under this league's scoring: this season and the two
+        before it, with a game counting three times, twice or once by how recent its season is. The
+        second line is this season alone.
+      </p>
       <div className="filters">
         <Field
           label="Search by name"

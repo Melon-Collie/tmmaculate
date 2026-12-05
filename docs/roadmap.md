@@ -32,8 +32,8 @@ Left for when they are needed:
 - Done: the server keeps the data current by itself (`STATS_PROVIDER`):
   rosters, schedule and injuries on timers, games in progress every 30
   seconds, and finished games again for a week to pick up corrections.
-- Done: a new install backfills the season so far, and gaps left by downtime
-  are repaired.
+- Done: a new install backfills the season so far and the two regular
+  seasons before it, and gaps left by downtime are repaired.
 - Done: games are tagged by season and stage (preseason, regular, cup final,
   play-in, playoffs).
 
@@ -83,8 +83,9 @@ Left for when they are needed:
 - Done: a snake or linear draft the commissioner sets up and runs, with a
   time limit per pick from 30 seconds to 24 hours, private queues, auto-pick,
   pausing, and taking a pick back.
-- Left: rankings for a draft held before the season starts (last season's
-  numbers or projections).
+- Done: players ranked for the draft on three seasons under the league's
+  rules, recent games counting more, so a draft before opening night works.
+- Left: a way to rank rookies before their first game.
 - Left: an email when you are on the clock, for slow drafts.
 - Left: trading picks, keepers and dynasty options, auction drafts.
 

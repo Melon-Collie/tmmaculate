@@ -56,6 +56,7 @@ const ingestion =
         db: database.db,
         provider: createProvider(env.STATS_PROVIDER),
         livePollMs: env.LIVE_POLL_SECONDS * 1000,
+        pastSeasons: env.HISTORY_SEASONS,
       });
 console.log(
   ingestion

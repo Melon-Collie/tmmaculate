@@ -74,6 +74,8 @@ export function fakeProvider(id = "fake") {
     } as ProviderBoxScore,
     boxes: {} as Record<string, ProviderBoxScore>,
     season: { year: 2027, startDay: "2026-09-30", endDay: "2027-06-26" } as ProviderSeason,
+    /** Seasons before that one. A day inside one of them gets it instead of `season`. */
+    earlierSeasons: [] as ProviderSeason[],
     injuries: [] as ProviderInjury[],
     /**
      * Calls named here reject: "teams", "season", "roster:t-bos",
@@ -94,7 +96,13 @@ export function fakeProvider(id = "fake") {
   const provider: StatsProvider = {
     id,
     getTeams: async () => call("teams", () => state.teams),
-    getSeason: async () => call("season", () => state.season),
+    getSeason: async (day) =>
+      call(
+        "season",
+        () =>
+          state.earlierSeasons.find((one) => one.startDay <= day && day <= one.endDay) ??
+          state.season,
+      ),
     getInjuries: async () => call("injuries", () => state.injuries),
     getRoster: async (teamRef) =>
       call(`roster:${teamRef}`, () => {

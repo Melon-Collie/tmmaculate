@@ -243,8 +243,22 @@ export async function sweepCorrections(
 /** The longest a day or game that keeps failing is left alone before another try. */
 const CATCH_UP_RETRY_CAP = DAY;
 
-const dayAfter = (day: string) =>
-  new Date(Date.parse(`${day}T00:00:00Z`) + DAY).toISOString().slice(0, 10);
+const daysFrom = (day: string, days: number) =>
+  new Date(Date.parse(`${day}T00:00:00Z`) + days * DAY).toISOString().slice(0, 10);
+const dayAfter = (day: string) => daysFrom(day, 1);
+
+/**
+ * How far before a season's first day to look for the season before it. A
+ * season begins in October, so this lands in the spring of the one before.
+ */
+const INTO_THE_SEASON_BEFORE = -150;
+
+export interface EarlierSeason {
+  season: ProviderSeason;
+  /** Days of its schedule loaded by this run. */
+  scheduleDays: number;
+  scheduleComplete: boolean;
+}
 
 export interface CatchUpResult {
   season: ProviderSeason;
@@ -252,6 +266,8 @@ export interface CatchUpResult {
   scheduleDays: number;
   /** Whether the whole season's schedule has now been loaded. */
   scheduleComplete: boolean;
+  /** The seasons before this one that are being kept, latest first, as far as they are known. */
+  earlier: EarlierSeason[];
   /** Past days fetched again because a game on them never left "scheduled". */
   staleDays: number;
   boxScores: number;
@@ -272,17 +288,28 @@ export interface CatchUpResult {
  *    after it should have started (the server was off when it was played);
  * 2. loads the season's whole schedule, a day at a time from the first day of
  *    preseason, remembering how far it got in `season_schedules`;
- * 3. fetches the box score of every finished game that has none, newest first.
+ * 3. does the same for the `pastSeasons` seasons before this one, latest first;
+ * 4. fetches the box score of every finished game that has none, newest
+ *    first. Of an earlier season only regular season games are fetched: they
+ *    are kept for players' averages, which is all they are used for.
  *
- * On a new database that amounts to backfilling the season so far. After that
- * it finds nothing to do and makes one request a day, to learn the season.
+ * On a new database that amounts to backfilling the season so far and the
+ * ones before it. After that it finds nothing to do and makes one request a
+ * day, to learn the season.
  *
  * A day or game that keeps failing is retried with a growing delay, up to once
  * a day, and does not hold up the rest.
  */
-export function createCatchUp(db: Db, provider: StatsProvider, { maxRequests = 20 } = {}) {
+export function createCatchUp(
+  db: Db,
+  provider: StatsProvider,
+  { maxRequests = 20, pastSeasons = 0 } = {},
+) {
   const retries = new Map<string, { failures: number; notBefore: number }>();
   let known: { season: ProviderSeason; asOf: string } | null = null;
+  // Seasons that are over do not change, so each is asked about once.
+  const earlier: ProviderSeason[] = [];
+  let noneBefore = false;
 
   return async function catchUp(now: Date): Promise<CatchUpResult> {
     let requestsLeft = maxRequests;
@@ -297,14 +324,21 @@ export function createCatchUp(db: Db, provider: StatsProvider, { maxRequests = 2
 
     const today = leagueDay(now);
     if (known?.asOf !== today) {
-      known = { season: await provider.getSeason(today), asOf: today };
+      const season = await provider.getSeason(today);
       requestsLeft--;
+      if (known && known.season.year !== season.year) {
+        // A new season has begun, so "the seasons before" are different ones.
+        earlier.length = 0;
+        noneBefore = false;
+      }
+      known = { season, asOf: today };
     }
     const { season } = known;
     const result: CatchUpResult = {
       season,
       scheduleDays: 0,
       scheduleComplete: false,
+      earlier: [],
       staleDays: 0,
       boxScores: 0,
       boxScoresLeft: 0,
@@ -336,27 +370,58 @@ export function createCatchUp(db: Db, provider: StatsProvider, { maxRequests = 2
       result.staleDays++;
     }
 
-    const [progress] = await db
-      .select({ loadedThrough: seasonSchedules.loadedThrough })
-      .from(seasonSchedules)
-      .where(
-        and(eq(seasonSchedules.provider, provider.id), eq(seasonSchedules.season, season.year)),
-      );
-    let next = progress ? dayAfter(progress.loadedThrough) : season.startDay;
-    while (requestsLeft > 0 && next <= season.endDay) {
-      requestsLeft--;
-      await syncGames(db, provider, next);
-      await db
-        .insert(seasonSchedules)
-        .values({ provider: provider.id, season: season.year, loadedThrough: next })
-        .onConflictDoUpdate({
-          target: [seasonSchedules.provider, seasonSchedules.season],
-          set: { loadedThrough: next },
-        });
-      result.scheduleDays++;
-      next = dayAfter(next);
+    /** Loads as much of a season's schedule as this run has requests for. */
+    async function loadSchedule(of: ProviderSeason) {
+      const [progress] = await db
+        .select({ loadedThrough: seasonSchedules.loadedThrough })
+        .from(seasonSchedules)
+        .where(and(eq(seasonSchedules.provider, provider.id), eq(seasonSchedules.season, of.year)));
+      let next = progress ? dayAfter(progress.loadedThrough) : of.startDay;
+      let days = 0;
+      while (requestsLeft > 0 && next <= of.endDay) {
+        requestsLeft--;
+        await syncGames(db, provider, next);
+        await db
+          .insert(seasonSchedules)
+          .values({ provider: provider.id, season: of.year, loadedThrough: next })
+          .onConflictDoUpdate({
+            target: [seasonSchedules.provider, seasonSchedules.season],
+            set: { loadedThrough: next },
+          });
+        days++;
+        next = dayAfter(next);
+      }
+      return { days, complete: next > of.endDay };
     }
-    result.scheduleComplete = next > season.endDay;
+
+    const current = await loadSchedule(season);
+    result.scheduleDays = current.days;
+    result.scheduleComplete = current.complete;
+
+    // Earlier seasons wait for this one, and each for the one after it.
+    let after = season;
+    for (let index = 0; index < pastSeasons && result.scheduleComplete; index++) {
+      let before = earlier[index];
+      if (!before) {
+        if (noneBefore || requestsLeft <= 0) break;
+        requestsLeft--;
+        before = await provider.getSeason(daysFrom(after.startDay, INTO_THE_SEASON_BEFORE));
+        if (before.year >= after.year) {
+          // The provider does not go back that far.
+          noneBefore = true;
+          break;
+        }
+        earlier[index] = before;
+      }
+      const loaded = await loadSchedule(before);
+      result.earlier.push({
+        season: before,
+        scheduleDays: loaded.days,
+        scheduleComplete: loaded.complete,
+      });
+      if (!loaded.complete) break;
+      after = before;
+    }
 
     // The live poll looks after games that finished in the last two days.
     const missing = await db
@@ -369,6 +434,7 @@ export function createCatchUp(db: Db, provider: StatsProvider, { maxRequests = 2
           eq(games.status, "final"),
           isNull(games.boxScoreSyncedAt),
           lt(games.startsAt, new Date(now.getTime() - FINAL_CAPTURE_WINDOW)),
+          or(gte(games.season, season.year), eq(games.stage, "regular")),
         ),
       )
       .orderBy(desc(games.startsAt));
