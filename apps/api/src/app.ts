@@ -8,27 +8,23 @@ import {
   StatLineSchema,
   scoreStatLine,
 } from "@tmmaculate/scoring";
+import { type ApiError, type AppEnv, ErrorSchema, errorBody, STATUS_OF } from "./http.ts";
+import { LeagueError } from "./leagues/service.ts";
+import { type LeagueRouteDeps, registerLeagueRoutes } from "./routes/leagues.ts";
 
-export interface AppDeps {
+export interface AppDeps extends LeagueRouteDeps {
   /** Rejects when the database cannot be reached. */
   pingDb: () => Promise<void>;
   /** Directory holding the built web app. When set, it is served at `/`. */
   staticDir?: string | undefined;
+  /** Answers everything under /api/auth: sign-up, sign-in, sign-out, the session. */
+  authHandler: (request: Request, connectionAddress?: string) => Response | Promise<Response>;
+  /**
+   * The origins a browser may send changes from: the app's own address, plus
+   * a dev server's. A change from a page anywhere else is refused.
+   */
+  trustedOrigins: string[];
 }
-
-/** Every non-2xx response from the API has this shape. */
-const ErrorSchema = z
-  .object({
-    error: z.object({
-      code: z.enum(["invalid_request", "not_found", "internal_error"]),
-      message: z.string(),
-      /** Present for `invalid_request`: one entry per failed field. */
-      issues: z.array(z.object({ path: z.string(), message: z.string() })).optional(),
-    }),
-  })
-  .openapi("Error");
-
-type ApiError = z.infer<typeof ErrorSchema>;
 
 const HealthSchema = z
   .object({
@@ -93,8 +89,17 @@ const scoringPreviewRoute = createRoute({
   },
 });
 
-export function createApp({ pingDb, staticDir }: AppDeps) {
-  const app = new OpenAPIHono({
+const CHANGES = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+export function createApp({
+  pingDb,
+  staticDir,
+  authHandler,
+  trustedOrigins,
+  getUser,
+  leagues,
+}: AppDeps) {
+  const app = new OpenAPIHono<AppEnv>({
     defaultHook: (result, c) => {
       if (result.success) return;
       const body: ApiError = {
@@ -112,12 +117,34 @@ export function createApp({ pingDb, staticDir }: AppDeps) {
   });
 
   app.onError((err, c) => {
+    if (err instanceof LeagueError) {
+      return c.json(errorBody(err.code, err.message), STATUS_OF[err.code]);
+    }
     console.error(err);
-    const body: ApiError = {
-      error: { code: "internal_error", message: "Something went wrong on our side." },
-    };
-    return c.json(body, 500);
+    return c.json(errorBody("internal_error", "Something went wrong on our side."), 500);
   });
+
+  // Sessions are cookies, which a browser sends along with requests made by
+  // any page. So a change is only accepted from our own pages. Requests with
+  // no Origin header do not come from a browser page and are let through.
+  app.use("/api/v1/*", async (c, next) => {
+    const origin = c.req.header("origin");
+    if (CHANGES.has(c.req.method) && origin !== undefined && !trustedOrigins.includes(origin)) {
+      return c.json(
+        errorBody(
+          "forbidden",
+          `Requests from ${origin} are not accepted. If that is this app's own address, set APP_URL to it.`,
+        ),
+        403,
+      );
+    }
+    return next();
+  });
+
+  // Better Auth does its own origin checks, rate limiting and error responses.
+  app.on(["GET", "POST"], "/api/auth/*", (c) =>
+    authHandler(c.req.raw, c.env?.incoming?.socket.remoteAddress),
+  );
 
   app.openapi(healthRoute, async (c) => {
     try {
@@ -133,22 +160,22 @@ export function createApp({ pingDb, staticDir }: AppDeps) {
     return c.json({ points: scoreStatLine(stats, rules), rules }, 200);
   });
 
+  registerLeagueRoutes(app, { getUser, leagues });
+
   app.doc("/api/openapi.json", {
     openapi: "3.1.0",
     info: {
       title: "tmmaculate API",
       version: "0.0.0",
-      description: "Public API for tmmaculate. Unstable until 1.0.",
+      description:
+        "Public API for tmmaculate. Unstable until 1.0. Signing up, in and out is under /api/auth, documented at /api/auth/reference.",
     },
   });
 
   // Unknown API paths get a JSON 404, never the web app's HTML.
-  app.all("/api/*", (c) => {
-    const body: ApiError = {
-      error: { code: "not_found", message: `No such endpoint: ${c.req.method} ${c.req.path}` },
-    };
-    return c.json(body, 404);
-  });
+  app.all("/api/*", (c) =>
+    c.json(errorBody("not_found", `No such endpoint: ${c.req.method} ${c.req.path}`), 404),
+  );
 
   if (staticDir) {
     app.use("*", serveStatic({ root: staticDir }));

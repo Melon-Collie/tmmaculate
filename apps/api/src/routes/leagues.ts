@@ -1,0 +1,392 @@
+// Accounts and leagues: who you are, the leagues you are in, and joining one.
+// The rules live in ../leagues/service.ts; a `LeagueError` thrown there is
+// turned into the matching error response by the app's error handler.
+import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
+import { ScoringRulesSchema } from "@tmmaculate/scoring";
+import { createMiddleware } from "hono/factory";
+import type { SessionUser } from "../auth.ts";
+import { type AppEnv, errorBody, errorResponse } from "../http.ts";
+import type { LeagueService } from "../leagues/service.ts";
+
+export interface LeagueRouteDeps {
+  /** The signed-in user for a request's headers, or null. */
+  getUser: (headers: Headers) => Promise<SessionUser | null>;
+  leagues: LeagueService;
+}
+
+const LeagueName = z.string().trim().min(1).max(60).openapi({ example: "Friday Night Hoops" });
+const TeamName = z.string().trim().min(1).max(40).openapi({ example: "Bricklayers" });
+const MaxTeams = z.number().int().min(2).max(30).openapi({ example: 10 });
+
+const leagueId = z.coerce
+  .number()
+  .int()
+  .positive()
+  .openapi({ param: { name: "leagueId", in: "path" }, example: 1 });
+const teamId = z.coerce
+  .number()
+  .int()
+  .positive()
+  .openapi({ param: { name: "teamId", in: "path" }, example: 1 });
+const inviteCode = z
+  .string()
+  .min(1)
+  .max(64)
+  .openapi({ param: { name: "inviteCode", in: "path" }, example: "pZ3kq0Vt8sXw" });
+
+const MeSchema = z.object({ id: z.string(), name: z.string(), email: z.string() }).openapi("Me");
+
+const LeagueSchema = z
+  .object({
+    id: z.number().int(),
+    name: z.string(),
+    sport: z.enum(["nba"]),
+    maxTeams: z.number().int(),
+    scoringRules: ScoringRulesSchema,
+    commissionerId: z.string(),
+    inviteCode: z.string().openapi({
+      description:
+        "Anyone who has this can join while there is room. Share it as /join/{inviteCode}.",
+    }),
+    createdAt: z.string().openapi({ format: "date-time" }),
+    teams: z.array(
+      z.object({
+        id: z.number().int(),
+        name: z.string(),
+        owner: z.object({ id: z.string(), name: z.string() }),
+      }),
+    ),
+  })
+  .openapi("League");
+
+const LeagueListSchema = z
+  .object({
+    leagues: z.array(
+      z.object({
+        id: z.number().int(),
+        name: z.string(),
+        sport: z.enum(["nba"]),
+        maxTeams: z.number().int(),
+        teamCount: z.number().int(),
+        commissionerId: z.string(),
+        myTeam: z.object({ id: z.number().int(), name: z.string() }),
+      }),
+    ),
+  })
+  .openapi("LeagueList");
+
+const InviteSchema = z
+  .object({
+    leagueId: z.number().int(),
+    name: z.string(),
+    sport: z.enum(["nba"]),
+    maxTeams: z.number().int(),
+    teamCount: z.number().int(),
+    commissionerName: z.string(),
+    isMember: z.boolean().openapi({
+      description: "Whether you already have a team in the league. Always false when signed out.",
+    }),
+  })
+  .openapi("Invite");
+
+const json = <T extends z.ZodType>(schema: T) => ({ "application/json": { schema } });
+const body = <T extends z.ZodType>(schema: T) => ({ required: true, content: json(schema) });
+
+const signedIn = [{ session: [] }];
+const unauthenticated = errorResponse("Nobody is signed in.");
+const invalid = errorResponse("The request failed validation.");
+const noLeague = errorResponse("No such league, or you do not have a team in it.");
+const notCommissioner = errorResponse("Only the commissioner can do this.");
+
+export function registerLeagueRoutes(
+  app: OpenAPIHono<AppEnv>,
+  { getUser, leagues }: LeagueRouteDeps,
+) {
+  app.openAPIRegistry.registerComponent("securitySchemes", "session", {
+    type: "apiKey",
+    in: "cookie",
+    name: "tmmaculate.session_token",
+    description:
+      "Set by signing in or up through /api/auth. On an https address the cookie is named __Secure-tmmaculate.session_token.",
+  });
+
+  const requireUser = createMiddleware<AppEnv>(async (c, next) => {
+    const user = await getUser(c.req.raw.headers);
+    if (!user) return c.json(errorBody("unauthenticated", "Sign in to do that."), 401);
+    c.set("user", user);
+    return next();
+  });
+
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/api/v1/me",
+      tags: ["account"],
+      summary: "Who is signed in",
+      security: signedIn,
+      middleware: [requireUser] as const,
+      responses: {
+        200: { description: "The signed-in user.", content: json(MeSchema) },
+        401: unauthenticated,
+      },
+    }),
+    (c) => c.json(c.get("user"), 200),
+  );
+
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/api/v1/leagues",
+      tags: ["leagues"],
+      summary: "Your leagues",
+      security: signedIn,
+      middleware: [requireUser] as const,
+      responses: {
+        200: {
+          description: "The leagues you have a team in, newest first.",
+          content: json(LeagueListSchema),
+        },
+        401: unauthenticated,
+      },
+    }),
+    async (c) => c.json({ leagues: await leagues.listFor(c.get("user")) }, 200),
+  );
+
+  app.openapi(
+    createRoute({
+      method: "post",
+      path: "/api/v1/leagues",
+      tags: ["leagues"],
+      summary: "Create a league",
+      description: "You become its commissioner and get its first team.",
+      security: signedIn,
+      middleware: [requireUser] as const,
+      request: {
+        body: body(
+          z
+            .object({
+              name: LeagueName,
+              teamName: TeamName,
+              maxTeams: MaxTeams.optional().openapi({ description: "Defaults to 10." }),
+              scoringRules: ScoringRulesSchema.optional().openapi({
+                description: "Defaults to the standard NBA points rules.",
+              }),
+            })
+            .openapi("NewLeague"),
+        ),
+      },
+      responses: {
+        201: { description: "The new league.", content: json(LeagueSchema) },
+        400: invalid,
+        401: unauthenticated,
+      },
+    }),
+    async (c) => c.json(await leagues.create(c.get("user"), c.req.valid("json")), 201),
+  );
+
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/api/v1/leagues/{leagueId}",
+      tags: ["leagues"],
+      summary: "One league and its teams",
+      security: signedIn,
+      middleware: [requireUser] as const,
+      request: { params: z.object({ leagueId }) },
+      responses: {
+        200: { description: "The league.", content: json(LeagueSchema) },
+        401: unauthenticated,
+        404: noLeague,
+      },
+    }),
+    async (c) => c.json(await leagues.get(c.get("user"), c.req.valid("param").leagueId), 200),
+  );
+
+  app.openapi(
+    createRoute({
+      method: "patch",
+      path: "/api/v1/leagues/{leagueId}",
+      tags: ["leagues"],
+      summary: "Change a league's settings",
+      description: "Commissioner only. Send only the settings to change.",
+      security: signedIn,
+      middleware: [requireUser] as const,
+      request: {
+        params: z.object({ leagueId }),
+        body: body(
+          z
+            .object({
+              name: LeagueName.optional(),
+              maxTeams: MaxTeams.optional(),
+              scoringRules: ScoringRulesSchema.optional(),
+            })
+            .openapi("LeagueChanges"),
+        ),
+      },
+      responses: {
+        200: { description: "The league after the change.", content: json(LeagueSchema) },
+        400: invalid,
+        401: unauthenticated,
+        403: notCommissioner,
+        404: noLeague,
+        409: errorResponse("The league has more teams than the new size allows."),
+      },
+    }),
+    async (c) =>
+      c.json(
+        await leagues.update(c.get("user"), c.req.valid("param").leagueId, c.req.valid("json")),
+        200,
+      ),
+  );
+
+  app.openapi(
+    createRoute({
+      method: "delete",
+      path: "/api/v1/leagues/{leagueId}",
+      tags: ["leagues"],
+      summary: "Delete a league",
+      description: "Commissioner only. Removes the league and every team in it for good.",
+      security: signedIn,
+      middleware: [requireUser] as const,
+      request: { params: z.object({ leagueId }) },
+      responses: {
+        204: { description: "The league is gone." },
+        401: unauthenticated,
+        403: notCommissioner,
+        404: noLeague,
+      },
+    }),
+    async (c) => {
+      await leagues.remove(c.get("user"), c.req.valid("param").leagueId);
+      return c.body(null, 204);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "post",
+      path: "/api/v1/leagues/{leagueId}/invite-code",
+      tags: ["leagues"],
+      summary: "Replace the invite code",
+      description: "Commissioner only. Every invite link shared before stops working.",
+      security: signedIn,
+      middleware: [requireUser] as const,
+      request: { params: z.object({ leagueId }) },
+      responses: {
+        200: { description: "The league, with its new invite code.", content: json(LeagueSchema) },
+        401: unauthenticated,
+        403: notCommissioner,
+        404: noLeague,
+      },
+    }),
+    async (c) =>
+      c.json(await leagues.resetInviteCode(c.get("user"), c.req.valid("param").leagueId), 200),
+  );
+
+  app.openapi(
+    createRoute({
+      method: "patch",
+      path: "/api/v1/leagues/{leagueId}/teams/{teamId}",
+      tags: ["leagues"],
+      summary: "Rename a team",
+      description: "The team's owner or the commissioner.",
+      security: signedIn,
+      middleware: [requireUser] as const,
+      request: {
+        params: z.object({ leagueId, teamId }),
+        body: body(z.object({ name: TeamName }).openapi("TeamChanges")),
+      },
+      responses: {
+        200: { description: "The league after the change.", content: json(LeagueSchema) },
+        400: invalid,
+        401: unauthenticated,
+        403: errorResponse("The team is not yours and you are not the commissioner."),
+        404: errorResponse("No such league or team."),
+        409: errorResponse("Another team in the league has that name."),
+      },
+    }),
+    async (c) => {
+      const { leagueId: league, teamId: team } = c.req.valid("param");
+      return c.json(
+        await leagues.renameTeam(c.get("user"), league, team, c.req.valid("json").name),
+        200,
+      );
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "delete",
+      path: "/api/v1/leagues/{leagueId}/teams/{teamId}",
+      tags: ["leagues"],
+      summary: "Leave a league, or remove a team from it",
+      description:
+        "Your own team to leave; anyone's if you are the commissioner. The commissioner's own team cannot be removed.",
+      security: signedIn,
+      middleware: [requireUser] as const,
+      request: { params: z.object({ leagueId, teamId }) },
+      responses: {
+        204: { description: "The team is gone." },
+        401: unauthenticated,
+        403: errorResponse("The team is not yours and you are not the commissioner."),
+        404: errorResponse("No such league or team."),
+        409: errorResponse("The team is the commissioner's."),
+      },
+    }),
+    async (c) => {
+      const { leagueId: league, teamId: team } = c.req.valid("param");
+      await leagues.removeTeam(c.get("user"), league, team);
+      return c.body(null, 204);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/api/v1/invites/{inviteCode}",
+      tags: ["leagues"],
+      summary: "What an invite leads to",
+      description: "Works without signing in, so an invite link can show the league first.",
+      request: { params: z.object({ inviteCode }) },
+      responses: {
+        200: { description: "The league the invite is for.", content: json(InviteSchema) },
+        404: errorResponse("The invite code is not valid, or has been replaced."),
+      },
+    }),
+    async (c) => {
+      const user = await getUser(c.req.raw.headers);
+      return c.json(await leagues.previewInvite(user, c.req.valid("param").inviteCode), 200);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "post",
+      path: "/api/v1/invites/{inviteCode}/join",
+      tags: ["leagues"],
+      summary: "Join a league",
+      security: signedIn,
+      middleware: [requireUser] as const,
+      request: {
+        params: z.object({ inviteCode }),
+        body: body(z.object({ teamName: TeamName }).openapi("JoinLeague")),
+      },
+      responses: {
+        201: { description: "The league, now with your team in it.", content: json(LeagueSchema) },
+        400: invalid,
+        401: unauthenticated,
+        404: errorResponse("The invite code is not valid, or has been replaced."),
+        409: errorResponse("You are already in the league, it is full, or the team name is taken."),
+      },
+    }),
+    async (c) =>
+      c.json(
+        await leagues.join(
+          c.get("user"),
+          c.req.valid("param").inviteCode,
+          c.req.valid("json").teamName,
+        ),
+        201,
+      ),
+  );
+}

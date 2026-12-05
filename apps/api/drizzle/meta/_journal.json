@@ -8,6 +8,13 @@
       "when": 1796479215928,
       "tag": "0000_nba_data",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796495384716,
+      "tag": "0001_accounts_and_leagues",
+      "breakpoints": true
     }
   ]
 }

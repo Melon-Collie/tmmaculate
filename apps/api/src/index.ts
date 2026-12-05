@@ -1,8 +1,10 @@
 import { serve } from "@hono/node-server";
 import { createApp } from "./app.ts";
+import { createAuth, resolveAuthSecret } from "./auth.ts";
 import { createDb } from "./db/client.ts";
 import { loadEnv } from "./env.ts";
 import { startIngestion } from "./ingest/index.ts";
+import { createLeagueService } from "./leagues/service.ts";
 import { MIGRATIONS_DIR } from "./paths.ts";
 import { createProvider } from "./providers/index.ts";
 
@@ -11,10 +13,26 @@ const database = createDb(env.DATABASE_URL);
 
 await database.migrate(MIGRATIONS_DIR);
 
-const app = createApp({ pingDb: database.ping, staticDir: env.STATIC_DIR });
+const auth = createAuth({
+  db: database.db,
+  secret: await resolveAuthSecret(database.db, env.AUTH_SECRET),
+  appUrl: env.APP_URL,
+  trustedOrigins: env.TRUSTED_ORIGINS,
+  trustedProxies: env.TRUSTED_PROXIES,
+});
+
+const app = createApp({
+  pingDb: database.ping,
+  staticDir: env.STATIC_DIR,
+  authHandler: auth.handler,
+  getUser: auth.getUser,
+  trustedOrigins: [env.APP_URL, ...env.TRUSTED_ORIGINS],
+  leagues: createLeagueService(database.db),
+});
 
 const server = serve({ fetch: app.fetch, port: env.PORT }, ({ port }) => {
   console.log(`tmmaculate API listening on http://localhost:${port}`);
+  console.log(`Sign-in works from ${[env.APP_URL, ...env.TRUSTED_ORIGINS].join(" and ")}`);
 });
 
 const ingestion =

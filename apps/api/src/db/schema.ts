@@ -3,7 +3,8 @@
 //
 // Column names are written in camelCase here and stored in snake_case (see the
 // `casing` option in client.ts and drizzle.config.ts).
-import type { StatLine } from "@tmmaculate/scoring";
+import type { ScoringRules, StatLine } from "@tmmaculate/scoring";
+import { sql } from "drizzle-orm";
 import {
   boolean,
   date,
@@ -16,6 +17,7 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
 } from "drizzle-orm/pg-core";
 
 const createdAt = () => timestamp({ withTimezone: true }).notNull().defaultNow();
@@ -253,3 +255,118 @@ export const jobRuns = pgTable("job_runs", {
   name: text().primaryKey(),
   lastSuccessAt: timestamp({ withTimezone: true }).notNull(),
 });
+
+// Accounts. These four tables are read and written by Better Auth (see
+// ../auth.ts) and their columns are the ones it requires; add to them only
+// through its `additionalFields` option. Ids are random strings it generates.
+
+export const users = pgTable("users", {
+  id: text().primaryKey(),
+  /** Display name, shown to other people in the user's leagues. */
+  name: text().notNull(),
+  email: text().notNull().unique(),
+  emailVerified: boolean().notNull().default(false),
+  image: text(),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+export const sessions = pgTable(
+  "sessions",
+  {
+    id: text().primaryKey(),
+    userId: text()
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    token: text().notNull().unique(),
+    expiresAt: timestamp({ withTimezone: true }).notNull(),
+    ipAddress: text(),
+    userAgent: text(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index().on(t.userId)],
+);
+
+/** One way of signing in to a user. For email and password, it holds the password hash. */
+export const accounts = pgTable(
+  "accounts",
+  {
+    id: text().primaryKey(),
+    userId: text()
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    accountId: text().notNull(),
+    providerId: text().notNull(),
+    password: text(),
+    accessToken: text(),
+    refreshToken: text(),
+    idToken: text(),
+    accessTokenExpiresAt: timestamp({ withTimezone: true }),
+    refreshTokenExpiresAt: timestamp({ withTimezone: true }),
+    scope: text(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index().on(t.userId)],
+);
+
+export const verifications = pgTable(
+  "verifications",
+  {
+    id: text().primaryKey(),
+    identifier: text().notNull(),
+    value: text().notNull(),
+    expiresAt: timestamp({ withTimezone: true }).notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index().on(t.identifier)],
+);
+
+/** Secrets this instance generated for itself, so that self-hosting needs no setup. */
+export const instanceSecrets = pgTable("instance_secrets", {
+  name: text().primaryKey(),
+  value: text().notNull(),
+  createdAt: createdAt(),
+});
+
+export const sport = pgEnum("sport", ["nba"]);
+
+export const leagues = pgTable("leagues", {
+  id: integer().primaryKey().generatedAlwaysAsIdentity(),
+  name: text().notNull(),
+  sport: sport().notNull(),
+  /** How many teams the league has room for. */
+  maxTeams: integer().notNull(),
+  scoringRules: jsonb().$type<ScoringRules>().notNull(),
+  commissionerId: text()
+    .notNull()
+    .references(() => users.id),
+  /** Anyone who has this can join while there is room. Changing it turns old links off. */
+  inviteCode: text().notNull().unique(),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+/** A user's team in a league. ("teams" are the NBA's.) */
+export const fantasyTeams = pgTable(
+  "fantasy_teams",
+  {
+    id: integer().primaryKey().generatedAlwaysAsIdentity(),
+    leagueId: integer()
+      .notNull()
+      .references(() => leagues.id, { onDelete: "cascade" }),
+    ownerId: text()
+      .notNull()
+      .references(() => users.id),
+    name: text().notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    unique("fantasy_teams_league_owner_unique").on(t.leagueId, t.ownerId),
+    uniqueIndex("fantasy_teams_league_name_unique").on(t.leagueId, sql`lower(${t.name})`),
+    index().on(t.ownerId),
+  ],
+);

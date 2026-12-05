@@ -3,9 +3,15 @@
 #   Self-hosting:       docker compose up -d
 #   Local development:  docker compose up -d --wait db   (then `pnpm dev`)
 #
-# Set POSTGRES_PASSWORD in the environment or a .env file before exposing this
-# to anyone but yourself. Set STATS_PROVIDER=espn there to load NBA data (see
-# "NBA data" in docs/architecture.md first).
+# Before exposing this to anyone but yourself, set in the environment or a
+# .env file:
+#
+#   POSTGRES_PASSWORD   anything but the default
+#   APP_URL             the address people will open, e.g. https://fantasy.example.com
+#                       (sign-in only works from that address)
+#
+# Set STATS_PROVIDER=espn there to load NBA data (see "NBA data" in
+# docs/architecture.md first).
 name: tmmaculate
 
 services:
@@ -36,6 +42,7 @@ services:
         condition: service_healthy
     environment:
       DATABASE_URL: postgres://tmmaculate:${POSTGRES_PASSWORD:-tmmaculate}@db:5432/tmmaculate
+      APP_URL: ${APP_URL:-http://localhost:${PORT:-3000}}
       STATS_PROVIDER: ${STATS_PROVIDER:-none}
       LIVE_POLL_SECONDS: ${LIVE_POLL_SECONDS:-30}
     ports:
