@@ -11,6 +11,7 @@ import {
 } from "@tmmaculate/scoring";
 import { type ApiError, type AppEnv, ErrorSchema, errorBody, STATUS_OF } from "./http.ts";
 import { LeagueError } from "./leagues/service.ts";
+import { type DraftRouteDeps, registerDraftRoutes } from "./routes/draft.ts";
 import { type LeagueRouteDeps, registerLeagueRoutes } from "./routes/leagues.ts";
 import { type LineupRouteDeps, registerLineupRoutes } from "./routes/lineups.ts";
 import { type MatchupRouteDeps, registerMatchupRoutes } from "./routes/matchups.ts";
@@ -20,7 +21,8 @@ export interface AppDeps
   extends LeagueRouteDeps,
     RosterRouteDeps,
     LineupRouteDeps,
-    MatchupRouteDeps {
+    MatchupRouteDeps,
+    DraftRouteDeps {
   /** Rejects when the database cannot be reached. */
   pingDb: () => Promise<void>;
   /** Directory holding the built web app. When set, it is served at `/`. */
@@ -138,6 +140,7 @@ export function createApp({
   rosters,
   lineups,
   matchups,
+  draft,
 }: AppDeps) {
   const app = new OpenAPIHono<AppEnv>({
     defaultHook: (result, c) => {
@@ -213,6 +216,7 @@ export function createApp({
   registerRosterRoutes(app, { getUser, rosters });
   registerLineupRoutes(app, { getUser, lineups });
   registerMatchupRoutes(app, { getUser, matchups });
+  registerDraftRoutes(app, { getUser, draft });
 
   app.doc("/api/openapi.json", {
     openapi: "3.1.0",

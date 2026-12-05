@@ -1,12 +1,20 @@
 // Every call the web app makes to the API. Body types come from the API's own
 // contract, so a change there that this file does not follow fails typecheck.
 import type {
+  Draft,
+  DraftClock,
+  DraftPick,
+  DraftQueue,
+  DraftSettings,
+  DraftStatus,
+  DraftTurn,
   ErrorBody,
   ErrorCode,
   Instance,
   Invite,
   League,
   LeagueChanges,
+  LeagueDraft,
   LeaguePlayer,
   LeaguePlayerList,
   LeagueSchedule,
@@ -36,10 +44,18 @@ import type {
 } from "@tmmaculate/api/contract";
 
 export type {
+  Draft,
+  DraftClock,
+  DraftPick,
+  DraftQueue,
+  DraftSettings,
+  DraftStatus,
+  DraftTurn,
   Instance,
   Invite,
   League,
   LeagueChanges,
+  LeagueDraft,
   LeaguePlayer,
   LeaguePlayerList,
   LeagueSchedule,
@@ -73,7 +89,8 @@ export interface PlayerFilters {
   search: string;
   position: Position | "";
   availability: "available" | "all";
-  sort: "points" | "average" | "name";
+  /** "draft": the order an automatic draft pick goes by. */
+  sort: "points" | "average" | "draft" | "name";
 }
 
 export const PLAYER_PAGE_SIZE = 50;
@@ -233,6 +250,28 @@ export const api = {
     request<MatchupDetail>("GET", `/leagues/${leagueId}/matchups/${matchupId}`),
   standings: (leagueId: number) =>
     request<LeagueStandings>("GET", `/leagues/${leagueId}/standings`),
+
+  draft: (leagueId: number) => request<LeagueDraft>("GET", `/leagues/${leagueId}/draft`),
+  /** Sets the draft up, or changes its settings before it starts. */
+  setUpDraft: (leagueId: number, settings: DraftSettings) =>
+    request<LeagueDraft>("PUT", `/leagues/${leagueId}/draft`, settings),
+  removeDraft: (leagueId: number) => request<LeagueDraft>("DELETE", `/leagues/${leagueId}/draft`),
+  /** The first round's order. Without one, a new order is drawn. */
+  setDraftOrder: (leagueId: number, teamIds?: number[]) =>
+    request<LeagueDraft>("PUT", `/leagues/${leagueId}/draft/order`, { teamIds }),
+  runDraft: (leagueId: number, action: "start" | "pause" | "resume") =>
+    request<LeagueDraft>("POST", `/leagues/${leagueId}/draft/${action}`),
+  /** Drafts a player with the pick that is up, which the caller names so a late click cannot spend a later one. */
+  draftPlayer: (leagueId: number, playerId: number, pick: number) =>
+    request<LeagueDraft>("POST", `/leagues/${leagueId}/draft/picks`, { playerId, pick }),
+  undoDraftPick: (leagueId: number) =>
+    request<LeagueDraft>("DELETE", `/leagues/${leagueId}/draft/picks/last`),
+  setAutopick: (leagueId: number, teamId: number, on: boolean) =>
+    request<LeagueDraft>("PUT", `/leagues/${leagueId}/teams/${teamId}/draft/autopick`, { on }),
+  draftQueue: (leagueId: number, teamId: number) =>
+    request<DraftQueue>("GET", `/leagues/${leagueId}/teams/${teamId}/draft/queue`),
+  setDraftQueue: (leagueId: number, teamId: number, playerIds: number[]) =>
+    request<DraftQueue>("PUT", `/leagues/${leagueId}/teams/${teamId}/draft/queue`, { playerIds }),
 
   invite: (code: string) => request<Invite>("GET", `/invites/${encodeURIComponent(code)}`),
   join: (code: string, teamName: string) =>

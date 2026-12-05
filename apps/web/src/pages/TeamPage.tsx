@@ -31,7 +31,10 @@ export function TeamPage() {
 
   const { name, owner, players, rosterSize } = team.data;
   const mine = owner.id === me.id;
-  const canChange = mine || league.data.commissionerId === me.id;
+  const { draftStatus } = league.data;
+  // Until a draft is over, it is the only way onto or off a roster.
+  const drafting = draftStatus !== null && draftStatus !== "done";
+  const canChange = !drafting && (mine || league.data.commissionerId === me.id);
 
   return (
     <>
@@ -51,7 +54,15 @@ export function TeamPage() {
 
       <ErrorNote error={drop.error} />
       {players.length === 0 ? (
-        <p>{mine ? "You have no players yet." : "This team has no players yet."}</p>
+        <p>
+          {mine ? "You have no players yet." : "This team has no players yet."}
+          {drafting ? (
+            <>
+              {" "}
+              <Link to={`/leagues/${leagueId}/draft`}>Go to the draft</Link>
+            </>
+          ) : null}
+        </p>
       ) : (
         <ul className="cards">
           {players.map((player) => (

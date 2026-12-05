@@ -72,6 +72,10 @@ const LeagueSchema = z
     hasSchedule: z.boolean().openapi({
       description: "Once there is a schedule, teams can no longer join or leave.",
     }),
+    draftStatus: z.enum(["setup", "active", "paused", "done"]).nullable().openapi({
+      description:
+        'Where the league\'s draft stands, or null when it has none. Until it is "done", players reach rosters only through it.',
+    }),
     teams: z.array(
       z.object({
         id: z.number().int(),

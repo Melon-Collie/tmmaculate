@@ -6,8 +6,11 @@ import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App.tsx";
 import type {
+  Draft,
+  DraftPick,
   Invite,
   League,
+  LeagueDraft,
   LeaguePlayer,
   LeagueSchedule,
   LeagueScores,
@@ -21,6 +24,7 @@ import type {
   TeamLineup,
   TeamRoster,
 } from "./api.ts";
+import { clockText } from "./pages/DraftPage.tsx";
 import { describeTrigger } from "./scoring.tsx";
 import { safeNext } from "./session.ts";
 
@@ -50,6 +54,7 @@ const LEAGUE: League = {
   inviteCode: "pZ3kq0Vt8sXw",
   createdAt: "2026-12-05T12:00:00.000Z",
   hasSchedule: false,
+  draftStatus: null,
   teams: [
     { id: 1, name: "Bricklayers", owner: { id: ANA.id, name: "Ana" }, playerCount: 1 },
     { id: 2, name: "Airballs", owner: { id: BEN.id, name: "Ben" }, playerCount: 0 },
@@ -1818,6 +1823,445 @@ describe("playoffs", () => {
       ),
     ).toBeDefined();
     expect(screen.getByText(/^Third place · /)).toBeDefined();
+  });
+});
+
+describe("the draft", () => {
+  const AIRBALLS = { id: 2, name: "Airballs" };
+  const BRICKLAYERS = { id: 1, name: "Bricklayers" };
+  const TURNS = [
+    { pick: 1, round: 1, team: AIRBALLS },
+    { pick: 2, round: 1, team: BRICKLAYERS },
+    { pick: 3, round: 2, team: BRICKLAYERS },
+    { pick: 4, round: 2, team: AIRBALLS },
+  ] as const;
+  const draftOf = (changes: Partial<Draft> = {}): Draft => ({
+    status: "setup",
+    order: "snake",
+    rounds: 2,
+    pickSeconds: 90,
+    teams: [
+      { team: { ...AIRBALLS, owner: { id: BEN.id, name: "Ben" } }, position: 1, autopick: false },
+      {
+        team: { ...BRICKLAYERS, owner: { id: ANA.id, name: "Ana" } },
+        position: 2,
+        autopick: false,
+      },
+    ],
+    totalPicks: 4,
+    picks: [],
+    onTheClock: null,
+    upcoming: [...TURNS],
+    startedAt: null,
+    finishedAt: null,
+    ...changes,
+  });
+  const pickOf = (turn: (typeof TURNS)[number], who: LeaguePlayer, extra = {}): DraftPick => ({
+    ...turn,
+    player: { id: who.id, name: who.name, position: who.position, nbaTeam: who.nbaTeam },
+    auto: false,
+    byCommissioner: false,
+    at: "2026-12-05T20:00:00.000Z",
+    ...extra,
+  });
+  /** A draft with this many picks made, the next team on the clock. */
+  const under = (made: DraftPick[], changes: Partial<Draft> = {}): Draft => {
+    const next = TURNS[made.length];
+    return draftOf({
+      status: "active",
+      picks: made,
+      onTheClock: next ? { ...next, deadline: "2026-12-05T20:01:30.000Z", secondsLeft: 75 } : null,
+      upcoming: TURNS.slice(made.length + 1),
+      startedAt: "2026-12-05T20:00:00.000Z",
+      ...changes,
+    });
+  };
+  const stateOf = (
+    me: Me,
+    draft: Draft | null,
+    changes: Partial<LeagueDraft> = {},
+  ): LeagueDraft => ({
+    draft,
+    canEdit: me.id === ANA.id,
+    myTeamId: me.id === ANA.id ? 1 : 2,
+    rosterSize: 2,
+    rosteredPlayers: 0,
+    ...changes,
+  });
+  const TO_DRAFT =
+    "GET /api/v1/leagues/7/players?availability=available&sort=draft&limit=50&offset=0";
+  /** A fake API whose draft is whatever `current()` says at the time. */
+  const answers = (me: Me, current: () => Draft | null, changes: Partial<LeagueDraft> = {}) => ({
+    "GET /api/v1/me": () => Response.json(me),
+    "GET /api/v1/leagues/7": () =>
+      Response.json({ ...LEAGUE, draftStatus: current()?.status ?? null }),
+    "GET /api/v1/leagues/7/draft": () => Response.json(stateOf(me, current(), changes)),
+    [TO_DRAFT]: () => Response.json({ players: [SAM, RORY], total: 2 }),
+    [`GET /api/v1/leagues/7/teams/${me.id === ANA.id ? 1 : 2}/draft/queue`]: () =>
+      Response.json({ teamId: me.id === ANA.id ? 1 : 2, players: [] }),
+  });
+
+  it("is reached from the league page, by the commissioner before it exists", async () => {
+    open(
+      "/leagues/7",
+      answers(ANA, () => null),
+    );
+    const link = await screen.findByRole("link", { name: "Draft" });
+    expect(link.getAttribute("href")).toBe("/leagues/7/draft");
+    cleanup();
+
+    open(
+      "/leagues/7",
+      answers(BEN, () => null),
+    );
+    await screen.findByRole("link", { name: "Players" });
+    expect(screen.queryByRole("link", { name: "Draft" })).toBeNull();
+    cleanup();
+
+    open(
+      "/leagues/7",
+      answers(BEN, () => under([])),
+    );
+    expect((await screen.findByRole("status")).textContent).toContain("The draft is under way.");
+    expect(screen.getByRole("link", { name: "Go to the draft" }).getAttribute("href")).toBe(
+      "/leagues/7/draft",
+    );
+  });
+
+  it("is set up by the commissioner; everyone else waits", async () => {
+    let draft: Draft | null = null;
+    const { sent, user } = open("/leagues/7/draft", {
+      ...answers(ANA, () => draft),
+      "PUT /api/v1/leagues/7/draft": (body) => {
+        draft = draftOf(body as Partial<Draft>);
+        return Response.json(stateOf(ANA, draft));
+      },
+    });
+
+    const rounds = await screen.findByLabelText("Rounds");
+    expect((rounds as HTMLInputElement).value).toBe("2");
+    await user.selectOptions(screen.getByLabelText("Time for each pick"), "1 hour");
+    await user.selectOptions(screen.getByLabelText("Order"), "linear");
+    await user.click(screen.getByRole("button", { name: "Set up the draft" }));
+
+    expect(sent).toEqual([
+      {
+        request: "PUT /api/v1/leagues/7/draft",
+        body: { rounds: 2, pickSeconds: 3600, order: "linear" },
+      },
+    ]);
+    expect(await screen.findByText("2 rounds · 1 hour a pick · linear")).toBeDefined();
+    const order = within(screen.getByRole("list", { name: "Draft order" }));
+    expect(order.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      expect.stringContaining("1. Airballs"),
+      expect.stringContaining("2. Bricklayers"),
+    ]);
+    cleanup();
+
+    open(
+      "/leagues/7/draft",
+      answers(BEN, () => null),
+    );
+    expect(await screen.findByText("The commissioner has not set up a draft.")).toBeDefined();
+  });
+
+  it("asks before releasing the players already on rosters", async () => {
+    const asked: string[] = [];
+    let agree = false;
+    vi.stubGlobal("confirm", (question: string) => {
+      asked.push(question);
+      return agree;
+    });
+    const { sent, user } = open("/leagues/7/draft", {
+      ...answers(ANA, () => null, { rosteredPlayers: 3 }),
+      "PUT /api/v1/leagues/7/draft": () => Response.json(stateOf(ANA, draftOf())),
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Set up the draft" }));
+    expect(asked[0]).toContain("The 3 players now on rosters will be released");
+    expect(sent).toEqual([]);
+
+    agree = true;
+    await user.click(screen.getByRole("button", { name: "Set up the draft" }));
+    expect(sent[0]?.body).toEqual({
+      rounds: 2,
+      pickSeconds: 90,
+      order: "snake",
+      clearRosters: true,
+    });
+  });
+
+  it("lets the commissioner arrange the order and start", async () => {
+    vi.stubGlobal("confirm", () => true);
+    let draft = draftOf();
+    const { sent, user } = open("/leagues/7/draft", {
+      ...answers(ANA, () => draft),
+      "PUT /api/v1/leagues/7/draft/order": (body) => {
+        const { teamIds } = body as { teamIds?: number[] };
+        if (teamIds) {
+          draft = draftOf({
+            teams: teamIds.map((id, index) => {
+              const entry = draft.teams.find((one) => one.team.id === id);
+              if (!entry) throw new Error("no such team");
+              return { ...entry, position: index + 1 };
+            }),
+          });
+        }
+        return Response.json(stateOf(ANA, draft));
+      },
+      "PUT /api/v1/leagues/7/teams/2/draft/autopick": (body) => {
+        draft = draftOf({
+          teams: draft.teams.map((entry) =>
+            entry.team.id === 2 ? { ...entry, autopick: (body as { on: boolean }).on } : entry,
+          ),
+        });
+        return Response.json(stateOf(ANA, draft));
+      },
+      "POST /api/v1/leagues/7/draft/start": () => {
+        draft = under([], { teams: draft.teams });
+        return Response.json(stateOf(ANA, draft));
+      },
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Move Bricklayers up" }));
+    await waitFor(() =>
+      expect(screen.getByRole("list", { name: "Draft order" }).textContent).toMatch(
+        /1\. Bricklayers.*2\. Airballs/,
+      ),
+    );
+    await user.click(screen.getByRole("button", { name: "Draw the order again" }));
+    await user.click(screen.getByRole("button", { name: "Auto-pick for Airballs" }));
+    expect(
+      (await screen.findByRole("button", { name: "Auto-pick for Airballs" })).textContent,
+    ).toBe("Auto-pick: on");
+    await user.click(screen.getByRole("button", { name: "Start the draft" }));
+
+    expect(sent).toEqual([
+      { request: "PUT /api/v1/leagues/7/draft/order", body: { teamIds: [1, 2] } },
+      { request: "PUT /api/v1/leagues/7/draft/order", body: {} },
+      { request: "PUT /api/v1/leagues/7/teams/2/draft/autopick", body: { on: true } },
+    ]);
+    expect((await screen.findByRole("timer")).textContent).toBe("1:15");
+    expect(screen.queryByRole("button", { name: "Start the draft" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Pause" })).toBeDefined();
+  });
+
+  it("lets the team on the clock draft a player, and anyone queue one", async () => {
+    let draft = under([]);
+    let queue: LeaguePlayer[] = [];
+    const { sent, user } = open("/leagues/7/draft", {
+      ...answers(BEN, () => draft),
+      [TO_DRAFT]: () =>
+        Response.json(
+          draft.picks.length === 0
+            ? { players: [SAM, RORY], total: 2 }
+            : { players: [RORY], total: 1 },
+        ),
+      "GET /api/v1/leagues/7/teams/2/draft/queue": () =>
+        Response.json({ teamId: 2, players: queue }),
+      "PUT /api/v1/leagues/7/teams/2/draft/queue": (body) => {
+        queue = (body as { playerIds: number[] }).playerIds.map((id) =>
+          id === RORY.id ? RORY : SAM,
+        );
+        return Response.json({ teamId: 2, players: queue });
+      },
+      "POST /api/v1/leagues/7/draft/picks": () => {
+        draft = under([pickOf(TURNS[0], SAM)]);
+        queue = queue.filter((one) => one.id !== SAM.id);
+        return Response.json(stateOf(BEN, draft));
+      },
+    });
+
+    expect((await screen.findByRole("status")).textContent).toBe("Your pick");
+    expect(screen.getByText("Round 1 of 2 · pick 1 of 4")).toBeDefined();
+    expect(screen.getByText("Then Bricklayers, Bricklayers, Airballs")).toBeDefined();
+
+    await user.click(await screen.findByRole("button", { name: "Queue Rory Mock" }));
+    const queued = await screen.findByRole("list", { name: "Your queue" });
+    expect(queued.textContent).toContain("Rory Mock");
+    expect(
+      (screen.getByRole("button", { name: "Rory Mock is queued" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+
+    await user.click(screen.getByRole("button", { name: "Draft Sam Fixture" }));
+    expect(sent).toEqual([
+      { request: "PUT /api/v1/leagues/7/teams/2/draft/queue", body: { playerIds: [12] } },
+      { request: "POST /api/v1/leagues/7/draft/picks", body: { playerId: 11, pick: 1 } },
+    ]);
+
+    await waitFor(() =>
+      expect(screen.getByRole("status").textContent).toBe("Bricklayers is on the clock"),
+    );
+    expect(screen.getByRole("list", { name: "Picks" }).textContent).toContain(
+      "1.1 · Airballs Sam Fixture · G · BOS",
+    );
+    // It is someone else's pick now: Ben can still queue, not draft.
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^Draft / })).toBeNull());
+    expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Take Rory Mock off your queue" }));
+    expect(await screen.findByText(/Nobody queued/)).toBeDefined();
+    expect(sent.at(-1)?.body).toEqual({ playerIds: [] });
+  });
+
+  it("lets the commissioner pick for a team, pause, take a pick back and resume", async () => {
+    const asked: string[] = [];
+    vi.stubGlobal("confirm", (question: string) => {
+      asked.push(question);
+      return true;
+    });
+    let draft = under([]);
+    const answer = (next: () => Draft) => () => {
+      draft = next();
+      return Response.json(stateOf(ANA, draft));
+    };
+    const { sent, user } = open("/leagues/7/draft", {
+      ...answers(ANA, () => draft),
+      "POST /api/v1/leagues/7/draft/picks": answer(() =>
+        under([pickOf(TURNS[0], SAM, { byCommissioner: true })]),
+      ),
+      "POST /api/v1/leagues/7/draft/pause": answer(() =>
+        under(draft.picks, {
+          status: "paused",
+          onTheClock: { ...TURNS[1], deadline: null, secondsLeft: 40 },
+        }),
+      ),
+      "DELETE /api/v1/leagues/7/draft/picks/last": answer(() =>
+        under([], {
+          status: "paused",
+          onTheClock: { ...TURNS[0], deadline: null, secondsLeft: 90 },
+        }),
+      ),
+      "POST /api/v1/leagues/7/draft/resume": answer(() => under([])),
+    });
+
+    expect((await screen.findByRole("status")).textContent).toBe("Airballs is on the clock");
+    await user.click(await screen.findByRole("button", { name: "Draft Sam Fixture for Airballs" }));
+    expect(asked).toEqual(["Draft Sam Fixture for Airballs?"]);
+    expect(sent[0]?.body).toEqual({ playerId: 11, pick: 1 });
+    expect((await screen.findByRole("list", { name: "Picks" })).textContent).toContain(
+      "by the commissioner",
+    );
+
+    await user.click(screen.getByRole("button", { name: "Pause" }));
+    expect(await screen.findByText("left · the draft is paused")).toBeDefined();
+    expect(screen.getByRole("timer").textContent).toBe("0:40");
+    // Nobody drafts while it is paused.
+    expect(screen.queryByRole("button", { name: /^Draft Rory/ })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Take back the last pick" }));
+    expect(asked[1]).toBe("Take back pick 1, Sam Fixture to Airballs?");
+    await waitFor(() => expect(screen.queryByRole("list", { name: "Picks" })).toBeNull());
+    expect(screen.getByRole("timer").textContent).toBe("1:30");
+    expect(screen.getByRole("button", { name: "Call the draft off" })).toBeDefined();
+
+    await user.click(screen.getByRole("button", { name: "Resume" }));
+    expect(await screen.findByRole("button", { name: "Pause" })).toBeDefined();
+  });
+
+  it("has a switch by your queue for picking automatically", async () => {
+    let draft = draftOf();
+    const { sent, user } = open("/leagues/7/draft", {
+      ...answers(BEN, () => draft),
+      "PUT /api/v1/leagues/7/teams/2/draft/autopick": (body) => {
+        draft = draftOf({
+          teams: draft.teams.map((entry) =>
+            entry.team.id === 2 ? { ...entry, autopick: (body as { on: boolean }).on } : entry,
+          ),
+        });
+        return Response.json(stateOf(BEN, draft));
+      },
+    });
+
+    const toggle = await screen.findByRole("button", { name: "Auto-pick for your team" });
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    await user.click(toggle);
+    expect(sent).toEqual([
+      { request: "PUT /api/v1/leagues/7/teams/2/draft/autopick", body: { on: true } },
+    ]);
+    await waitFor(() => expect(toggle.getAttribute("aria-pressed")).toBe("true"));
+    expect(screen.getByRole("list", { name: "Draft order" }).textContent).toContain(
+      "You · auto-pick",
+    );
+    // Only the commissioner arranges the order or switches it for others.
+    expect(screen.queryByRole("button", { name: "Move Bricklayers up" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Auto-pick for Bricklayers" })).toBeNull();
+    expect(screen.getByText("The draft is set up. The commissioner starts it.")).toBeDefined();
+  });
+
+  it("shows how it went once it is over", async () => {
+    const done = under(
+      [
+        pickOf(TURNS[0], SAM),
+        pickOf(TURNS[1], RORY, { auto: true }),
+        pickOf(TURNS[2], KIT),
+        pickOf(TURNS[3], player(14, "Lee Benchwarmer", { position: null, nbaTeam: null })),
+      ],
+      { status: "done", finishedAt: "2026-12-05T20:05:00.000Z" },
+    );
+    open(
+      "/leagues/7/draft",
+      answers(BEN, () => done),
+    );
+
+    expect(await screen.findByText("The draft is over.")).toBeDefined();
+    const picks = within(screen.getByRole("list", { name: "Picks" })).getAllByRole("listitem");
+    expect(picks.map((item) => item.textContent)).toEqual([
+      "1.1 · Airballs Sam Fixture · G · BOS",
+      "1.2 · Bricklayers Rory Mock · C · DET · auto-pick",
+      "2.1 · Bricklayers Kit Unreal · G · BOS",
+      "2.2 · Airballs Lee Benchwarmer",
+    ]);
+    expect(screen.queryByRole("timer")).toBeNull();
+    expect(screen.queryByRole("list", { name: "Players to draft" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Your queue" })).toBeNull();
+    cleanup();
+
+    open(
+      "/leagues/7",
+      answers(BEN, () => done),
+    );
+    expect(await screen.findByRole("link", { name: "Draft results" })).toBeDefined();
+  });
+
+  it("closes adding and dropping everywhere else until it is over", async () => {
+    const drafting = () => under([]);
+    open("/leagues/7/players", {
+      ...answers(BEN, drafting),
+      [FREE_AGENTS]: () => Response.json({ players: [SAM], total: 1 }),
+    });
+    expect(await screen.findByText(/players can only be drafted/)).toBeDefined();
+    await screen.findByText("Sam Fixture");
+    expect(screen.queryByRole("button", { name: "Add Sam Fixture" })).toBeNull();
+    expect(screen.queryByText(/Adding to/)).toBeNull();
+    cleanup();
+
+    open("/leagues/7/teams/2", {
+      ...answers(BEN, drafting),
+      "GET /api/v1/leagues/7/teams/2": () =>
+        Response.json({
+          id: 2,
+          leagueId: 7,
+          name: "Airballs",
+          owner: { id: BEN.id, name: "Ben" },
+          rosterSize: 2,
+          players: [SAM],
+        } satisfies TeamRoster),
+    });
+    await screen.findByText("Sam Fixture");
+    expect(screen.queryByRole("button", { name: "Drop Sam Fixture" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Add players" })).toBeNull();
+  });
+
+  it("writes the time left as a clock", () => {
+    expect([0, 9, 75, 600, 3600, 86399].map(clockText)).toEqual([
+      "0:00",
+      "0:09",
+      "1:15",
+      "10:00",
+      "1:00:00",
+      "23:59:59",
+    ]);
   });
 });
 

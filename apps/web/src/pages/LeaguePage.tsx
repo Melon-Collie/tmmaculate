@@ -296,12 +296,27 @@ export function LeaguePage() {
   if (league.error) return <LoadFailed error={league.error} />;
   if (!league.data || !me) return <Loading />;
 
-  const { name, teams, maxTeams, commissionerId, scoringRules, hasSchedule } = league.data;
+  const { name, teams, maxTeams, commissionerId, scoringRules, hasSchedule, draftStatus } =
+    league.data;
   const isCommissioner = commissionerId === me.id;
+  const draftPath = `/leagues/${leagueId}/draft`;
 
   return (
     <>
       <h1>{name}</h1>
+
+      {draftStatus === "active" || draftStatus === "paused" ? (
+        <p className="week-total" role="status">
+          <strong>
+            {draftStatus === "active" ? "The draft is under way." : "The draft is paused."}
+          </strong>{" "}
+          <Link to={draftPath}>Go to the draft</Link>
+        </p>
+      ) : draftStatus === "setup" ? (
+        <p role="status">
+          A draft is set up and has not started. <Link to={draftPath}>Go to the draft</Link>
+        </p>
+      ) : null}
 
       <section>
         <h2>
@@ -365,6 +380,11 @@ export function LeaguePage() {
         <Link className="button primary" to={`/leagues/${leagueId}/players`}>
           Players
         </Link>
+        {draftStatus !== null || isCommissioner ? (
+          <Link className="button" to={draftPath}>
+            {draftStatus === "done" ? "Draft results" : "Draft"}
+          </Link>
+        ) : null}
       </p>
 
       {hasSchedule ? <Standings leagueId={leagueId} /> : null}

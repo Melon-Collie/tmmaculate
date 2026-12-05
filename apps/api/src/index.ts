@@ -5,6 +5,7 @@ import { createDb } from "./db/client.ts";
 import { chooseMailer, createOutbox } from "./email/index.ts";
 import { loadEnv } from "./env.ts";
 import { startIngestion } from "./ingest/index.ts";
+import { createDraftService } from "./leagues/draft.ts";
 import { createLineupService } from "./leagues/lineups.ts";
 import { createMatchupService } from "./leagues/matchups.ts";
 import { createRosterService } from "./leagues/rosters.ts";
@@ -40,6 +41,7 @@ const app = createApp({
   rosters: createRosterService(database.db),
   lineups: createLineupService(database.db),
   matchups: createMatchupService(database.db),
+  draft: createDraftService(database.db),
 });
 
 const server = serve({ fetch: app.fetch, port: env.PORT }, ({ port }) => {

@@ -137,6 +137,52 @@ browser ──▶ app container ──▶ Postgres
   nothing is cached.
 - **Not built yet:** waivers and trades.
 
+## Draft
+
+- **A league has at most one draft**, in the `drafts` row: set up, active,
+  paused or done. The commissioner sets it up and runs it. The rules are in
+  `apps/api/src/leagues/draft.ts`.
+- **It starts from empty rosters**, and from the moment it is set up until
+  its last pick, players reach rosters only through it: adds and drops are
+  refused. Setting one up over rosters that hold players needs the
+  commissioner to say so, which releases them all.
+- **Snake or linear, in a drawn order.** The order is random and the
+  commissioner can rearrange or redraw it until the draft starts. A team that
+  joins before the start goes to the end of it. Once the draft is active or
+  paused, teams can neither join nor leave.
+- **One time limit for every pick**, from 30 seconds to 24 hours, so the same
+  draft works live in an evening or slowly over a week.
+- **No timer runs on the server.** The draft stores the deadline of the pick
+  being waited for. The next request that touches the league makes every pick
+  that is overdue, each stamped with its own deadline, exactly as a week is
+  closed (`leagues/drafting.ts`, called from `closeDueWeeks`). The draft page
+  asks again every two seconds while a draft is active, so in practice a pick
+  is made within moments of its deadline; with nobody looking, it is made
+  whenever someone next does, and the result is the same.
+- **A pick names the pick it is for.** The client sends the number of the
+  pick it believes is up, so a click that arrives after the time ran out is
+  refused instead of spending the team's next pick.
+- **An automatic pick** takes the first player on the team's queue who is
+  still free. With none, it takes the best player left by fantasy points per
+  game under the league's rules, where players who have played less than a
+  quarter of the games the busiest player has rank after the rest. While the
+  team cannot yet fill its lineup, the best player who fits an empty slot
+  goes first. The choice is pure code in `leagues/draftpicks.ts`.
+- **Queues are private.** Only the team's owner reads or changes its queue;
+  the commissioner cannot. A drafted player leaves every queue.
+- **Auto-pick is a switch per team**, set by its owner or the commissioner.
+  Such a team picks the moment it is up.
+- **The commissioner can pick for any team, pause, and take back the latest
+  pick while paused.** A paused draft that is removed is undone: its players
+  are free again. Removing a finished draft only removes the record, and
+  so does a team leaving afterwards, since the record would have holes.
+- **A drafted player is on the team from the time of the pick**, so a lineup
+  cannot use a game that began before it.
+- **Not built yet:** the ranking uses this season's games, so a draft held
+  before the season starts has nothing to rank by (it falls back to names).
+  Also missing: an email when a team is on the clock, which a slow draft
+  wants; trading picks; keepers; auction drafts.
+
 ## Lineups and weeks
 
 - **A week is Monday to Sunday** by game day in US Eastern time, and is named

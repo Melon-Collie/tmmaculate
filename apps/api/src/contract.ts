@@ -69,6 +69,11 @@ export interface League {
   createdAt: string;
   /** Once there is a schedule, teams can no longer join or leave. */
   hasSchedule: boolean;
+  /**
+   * Where the league's draft stands, or null when it has none. Until it is
+   * "done", players reach rosters only through it.
+   */
+  draftStatus: DraftStatus | null;
   teams: LeagueTeam[];
 }
 
@@ -412,4 +417,95 @@ export interface LeagueStandings {
   playoffTeams: number;
   /** Best first: by wins with a tie as half a win, then by points scored. */
   teams: Standing[];
+}
+
+/**
+ * "setup": the commissioner is still arranging it. "active": a team is on
+ * the clock. "paused": the clock is stopped. "done": every pick is made.
+ */
+export type DraftStatus = "setup" | "active" | "paused" | "done";
+
+/** "snake" turns around after every round; "linear" keeps the same order. */
+export type DraftOrder = "snake" | "linear";
+
+export interface DraftTeam {
+  team: { id: number; name: string; owner: { id: string; name: string } };
+  /** Its place in the first round, from 1. */
+  position: number;
+  /** Its picks are made for it the moment it is up. */
+  autopick: boolean;
+}
+
+export interface DraftPick {
+  /** Counted through the whole draft, from 1. */
+  pick: number;
+  round: number;
+  team: { id: number; name: string };
+  player: { id: number; name: string; position: Position | null; nbaTeam: string | null };
+  /** Made for the team: its time ran out, or it has auto-pick on. */
+  auto: boolean;
+  /** Made by the commissioner for someone else's team. */
+  byCommissioner: boolean;
+  at: string;
+}
+
+/** A pick still to come. */
+export interface DraftTurn {
+  pick: number;
+  round: number;
+  team: { id: number; name: string };
+}
+
+export interface DraftClock extends DraftTurn {
+  /** When the pick is made automatically. Null while the draft is paused. */
+  deadline: string | null;
+  /** Time left for the pick, as of this response. */
+  secondsLeft: number;
+}
+
+export interface Draft {
+  status: DraftStatus;
+  order: DraftOrder;
+  rounds: number;
+  /** How long a team has for one pick. */
+  pickSeconds: number;
+  /** In the order they pick in the first round. */
+  teams: DraftTeam[];
+  totalPicks: number;
+  /** The picks made so far, first to latest. */
+  picks: DraftPick[];
+  /** Whose pick it is. Null before the draft starts and after it ends. */
+  onTheClock: DraftClock | null;
+  /** The picks after that one, soonest first; at most two rounds' worth. */
+  upcoming: DraftTurn[];
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
+export interface LeagueDraft {
+  /** Null when the league has no draft. */
+  draft: Draft | null;
+  /** True for the commissioner, who sets the draft up and runs it. */
+  canEdit: boolean;
+  myTeamId: number;
+  /** The most rounds a draft can have: one per roster spot. */
+  rosterSize: number;
+  /** Players on rosters now. A draft can only be set up over empty rosters. */
+  rosteredPlayers: number;
+}
+
+export interface DraftSettings {
+  /** Defaults to the roster size. */
+  rounds?: number | undefined;
+  /** 30 seconds to 24 hours. Defaults to 90 seconds. */
+  pickSeconds?: number | undefined;
+  order?: DraftOrder | undefined;
+  /** Releases every player on a roster first. Needed when rosters are not empty. */
+  clearRosters?: boolean | undefined;
+}
+
+/** A team's private wish list for the draft, most wanted first. */
+export interface DraftQueue {
+  teamId: number;
+  players: LeaguePlayer[];
 }

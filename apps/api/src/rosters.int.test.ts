@@ -9,6 +9,7 @@ import type { League, LeaguePlayer, LeaguePlayerList, RosterMove, TeamRoster } f
 import { createDb } from "./db/client.ts";
 import { games, playerGameStats, playerInjuries, players, teams } from "./db/schema.ts";
 import { loadEnv } from "./env.ts";
+import { createDraftService } from "./leagues/draft.ts";
 import { createLineupService } from "./leagues/lineups.ts";
 import { createMatchupService } from "./leagues/matchups.ts";
 import { createRosterService, toPosition } from "./leagues/rosters.ts";
@@ -35,6 +36,7 @@ const app = createApp({
   rosters: createRosterService(db),
   lineups: createLineupService(db),
   matchups: createMatchupService(db),
+  draft: createDraftService(db),
 });
 
 /** Ids of the made-up players, by first name. */

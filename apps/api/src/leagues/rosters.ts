@@ -1,7 +1,4 @@
-// Players and rosters inside a league: who is on which team, and what every
-// NBA player is worth under the league's scoring rules.
-import { NBA_STAT_KEYS, type ScoringRules, type StatLine, scoreTotals } from "@tmmaculate/scoring";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import type {
   LeaguePlayer,
   LeaguePlayerList,
@@ -10,18 +7,7 @@ import type {
   TeamRoster,
 } from "../contract.ts";
 import type { Db, Tx } from "../db/client.ts";
-import {
-  fantasyTeams,
-  games,
-  leagues,
-  playerGameStats,
-  playerInjuries,
-  players,
-  rosterMoves,
-  rosterPlayers,
-  teams,
-  users,
-} from "../db/schema.ts";
+import { fantasyTeams, leagues, players, rosterMoves, rosterPlayers, users } from "../db/schema.ts";
 import {
   LeagueError,
   lockTeamForChange,
@@ -29,8 +15,10 @@ import {
   requireMember,
   type Viewer,
 } from "./access.ts";
-import { closeDueWeeks } from "./closing.ts";
-import { toPosition } from "./positions.ts";
+import { closeDueWeeks, settle } from "./closing.ts";
+import { draftOf, isDrafting } from "./drafting.ts";
+import { rankProspects } from "./draftpicks.ts";
+import { allPlayers } from "./players.ts";
 
 export { toPosition } from "./positions.ts";
 
@@ -47,7 +35,8 @@ export interface PlayerQuery {
   position?: Position | undefined;
   /** "available": on no team in this league. "rostered": on one. */
   availability?: "all" | "available" | "rostered" | undefined;
-  sort?: "points" | "average" | "name" | undefined;
+  /** "draft": the order an automatic draft pick goes by. */
+  sort?: "points" | "average" | "draft" | "name" | undefined;
   limit?: number | undefined;
   offset?: number | undefined;
 }
@@ -55,103 +44,6 @@ export interface PlayerQuery {
 export type RosterService = ReturnType<typeof createRosterService>;
 
 export function createRosterService(db: Db, now: () => Date = () => new Date()) {
-  /**
-   * Each player's regular season in progress: games played, summed stats, and
-   * in how many games he earned each of the league's bonuses. A bonus depends
-   * on single games, so those are counted here, where the games are, with the
-   * same test as `earnsBonus` in the scoring package.
-   */
-  async function seasonTotals(tx: Db | Tx, rules: ScoringRules) {
-    const stat = (key: string) => sql`(${playerGameStats.stats}->>${key})::int`;
-    const sums = NBA_STAT_KEYS.map(
-      (key) => sql`coalesce(sum(${stat(key)}), 0)::int as ${sql.identifier(key)}`,
-    );
-    const earned = rules.bonuses.map((bonus, index) => {
-      const passed = sql.join(
-        bonus.conditions.map(
-          (condition) =>
-            sql`(case when ${stat(condition.stat)} >= ${condition.atLeast}::int then 1 else 0 end)`,
-        ),
-        sql` + `,
-      );
-      return sql`(count(*) filter (where ${passed} >= ${bonus.required}::int))::int as ${sql.identifier(`bonus_${index}`)}`;
-    });
-    type Row = { player_id: number; games_played: number } & StatLine & Record<string, number>;
-    const rows = await tx.execute<Row>(sql`
-      select ${playerGameStats.playerId} as player_id,
-             (count(*) filter (where not ${playerGameStats.didNotPlay}))::int as games_played,
-             ${sql.join([...sums, ...earned], sql`, `)}
-      from ${playerGameStats}
-      join ${games} on ${games.id} = ${playerGameStats.gameId}
-      where ${games.stage} = 'regular'
-        and ${games.season} = (select max(${games.season}) from ${games})
-      group by ${playerGameStats.playerId}
-    `);
-    return new Map(
-      rows.map((row) => [
-        row.player_id,
-        {
-          gamesPlayed: row.games_played,
-          fantasyPoints: scoreTotals(
-            row,
-            rules.bonuses.map((_, index) => row[`bonus_${index}`] ?? 0),
-            rules,
-          ),
-        },
-      ]),
-    );
-  }
-
-  /** Every player as this league sees them, unsorted. */
-  async function allPlayers(
-    tx: Db | Tx,
-    leagueId: number,
-    rules: ScoringRules,
-  ): Promise<LeaguePlayer[]> {
-    const [rows, totals] = await Promise.all([
-      tx
-        .select({
-          id: players.id,
-          name: players.fullName,
-          position: players.position,
-          nbaTeam: teams.abbreviation,
-          injury: playerInjuries.status,
-          fantasyTeamId: fantasyTeams.id,
-          fantasyTeamName: fantasyTeams.name,
-        })
-        .from(players)
-        .leftJoin(teams, eq(teams.id, players.teamId))
-        .leftJoin(playerInjuries, eq(playerInjuries.playerId, players.id))
-        .leftJoin(
-          rosterPlayers,
-          and(eq(rosterPlayers.playerId, players.id), eq(rosterPlayers.leagueId, leagueId)),
-        )
-        .leftJoin(fantasyTeams, eq(fantasyTeams.id, rosterPlayers.teamId)),
-      seasonTotals(tx, rules),
-    ]);
-
-    return rows.map((row) => {
-      const season = totals.get(row.id);
-      const gamesPlayed = season?.gamesPlayed ?? 0;
-      const fantasyPoints = season?.fantasyPoints ?? 0;
-      return {
-        id: row.id,
-        name: row.name,
-        position: toPosition(row.position),
-        nbaTeam: row.nbaTeam,
-        injury: row.injury,
-        fantasyTeam:
-          row.fantasyTeamId === null || row.fantasyTeamName === null
-            ? null
-            : { id: row.fantasyTeamId, name: row.fantasyTeamName },
-        gamesPlayed,
-        fantasyPoints,
-        fantasyPointsPerGame:
-          gamesPlayed === 0 ? null : Math.round((fantasyPoints / gamesPlayed) * 10) / 10,
-      };
-    });
-  }
-
   const byName = (a: LeaguePlayer, b: LeaguePlayer) => a.name.localeCompare(b.name);
   const byPoints = (a: LeaguePlayer, b: LeaguePlayer) =>
     b.fantasyPoints - a.fantasyPoints || byName(a, b);
@@ -188,11 +80,15 @@ export function createRosterService(db: Db, now: () => Date = () => new Date()) 
   /**
    * Locks the league for a change to this team's roster. Weeks that are due
    * are closed first, so the players a team had when a week closed are the
-   * ones its empty lineup slots are filled from.
+   * ones its empty lineup slots are filled from. A league that is drafting
+   * has its rosters closed to anything else.
    */
   async function lockTeam(tx: Tx, leagueId: number, teamId: number, viewer: Viewer) {
     const locked = await lockTeamForChange(tx, leagueId, teamId, viewer);
     await closeDueWeeks(tx, locked.league, now());
+    if (isDrafting(await draftOf(tx, leagueId))) {
+      throw new LeagueError("conflict", "The league's rosters are closed until its draft is over.");
+    }
     return locked;
   }
 
@@ -204,23 +100,31 @@ export function createRosterService(db: Db, now: () => Date = () => new Date()) 
       query: PlayerQuery = {},
     ): Promise<LeaguePlayerList> {
       const { league } = await requireMember(db, leagueId, viewer);
+      // A draft pick that is due changes who is free.
+      await settle(db, league, now());
       const { availability = "all", sort = "points", limit = 50, offset = 0 } = query;
       const search = query.search ? searchable(query.search.trim()) : "";
 
-      const matching = (await allPlayers(db, leagueId, league.scoringRules)).filter(
+      // The draft order ranks a player against everyone, not against the
+      // ones that match, so the same player always has the same place.
+      const everyone = await allPlayers(db, leagueId, league.scoringRules);
+      const matching = (sort === "draft" ? rankProspects(everyone) : everyone).filter(
         (player) =>
           (search === "" || searchable(player.name).includes(search)) &&
           (query.position === undefined || player.position === query.position) &&
           (availability === "all" ||
             (availability === "available") === (player.fantasyTeam === null)),
       );
-      matching.sort(sort === "name" ? byName : sort === "average" ? byAverage : byPoints);
+      if (sort !== "draft") {
+        matching.sort(sort === "name" ? byName : sort === "average" ? byAverage : byPoints);
+      }
       return { players: matching.slice(offset, offset + limit), total: matching.length };
     },
 
     /** One team and its roster, for anyone in the league. */
     async team(viewer: Viewer, leagueId: number, teamId: number): Promise<TeamRoster> {
-      await requireMember(db, leagueId, viewer);
+      const { league } = await requireMember(db, leagueId, viewer);
+      await settle(db, league, now());
       return rosterOf(db, leagueId, teamId);
     },
 

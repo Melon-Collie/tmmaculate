@@ -78,10 +78,15 @@ Left for when they are needed:
   starters' games can be locked, as a league setting.
 - Left: waivers (rolling priority and FAAB), trades.
 
-## 5. Draft
+## 5. Draft (started)
 
-- Live snake draft with a pick clock and autodraft.
-- Auction draft, keeper and dynasty options.
+- Done: a snake or linear draft the commissioner sets up and runs, with a
+  time limit per pick from 30 seconds to 24 hours, private queues, auto-pick,
+  pausing, and taking a pick back.
+- Left: rankings for a draft held before the season starts (last season's
+  numbers or projections).
+- Left: an email when you are on the clock, for slow drafts.
+- Left: trading picks, keepers and dynasty options, auction drafts.
 
 ## 6. Public API
 

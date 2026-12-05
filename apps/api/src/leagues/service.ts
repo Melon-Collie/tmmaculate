@@ -2,7 +2,7 @@
 // routes in ../routes/leagues.ts only translate requests into these calls.
 import { randomBytes } from "node:crypto";
 import { DEFAULT_NBA_RULES } from "@tmmaculate/scoring";
-import { and, asc, count, eq, ne, sql } from "drizzle-orm";
+import { and, asc, count, eq, max, ne, sql } from "drizzle-orm";
 import type {
   Invite,
   League,
@@ -13,7 +13,16 @@ import type {
   NewLeague,
 } from "../contract.ts";
 import type { Db, Tx } from "../db/client.ts";
-import { fantasyTeams, leagues, lineupLocks, rosterPlayers, users } from "../db/schema.ts";
+import {
+  draftQueue,
+  drafts,
+  draftTeams,
+  fantasyTeams,
+  leagues,
+  lineupLocks,
+  rosterPlayers,
+  users,
+} from "../db/schema.ts";
 import {
   LeagueError,
   lockAsCommissioner,
@@ -22,7 +31,8 @@ import {
   requireMember,
   type Viewer,
 } from "./access.ts";
-import { closeDueWeeks } from "./closing.ts";
+import { closeDueWeeks, settle } from "./closing.ts";
+import { draftOf, isDrafting } from "./drafting.ts";
 import { hasSchedule } from "./matchups.ts";
 import { DEFAULT_LINEUP_SLOTS, lineupSize, SLOT_NAMES, SLOT_ORDER } from "./positions.ts";
 import { currentWeek } from "./weeks.ts";
@@ -85,6 +95,7 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
       inviteCode: league.inviteCode,
       createdAt: league.createdAt.toISOString(),
       hasSchedule: await hasSchedule(tx, leagueId),
+      draftStatus: (await draftOf(tx, leagueId))?.status ?? null,
       teams: await teamsOf(tx, leagueId),
     };
   }
@@ -161,7 +172,9 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
 
     /** One league, for someone who has a team in it. */
     async get(viewer: Viewer, leagueId: number): Promise<League> {
-      await requireMember(db, leagueId, viewer);
+      const { league } = await requireMember(db, leagueId, viewer);
+      // Draft picks that are due change the teams' player counts.
+      await settle(db, league, now());
       return detail(db, leagueId);
     },
 
@@ -188,6 +201,15 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
             throw new LeagueError(
               "conflict",
               `${fullest.name} has ${fullest.players} players. Drop some before making rosters smaller.`,
+            );
+          }
+        }
+        if (changes.rosterSize !== undefined) {
+          const draft = await draftOf(tx, leagueId);
+          if (draft && isDrafting(draft) && draft.rounds > changes.rosterSize) {
+            throw new LeagueError(
+              "conflict",
+              `The draft has ${draft.rounds} rounds, which a roster of ${changes.rosterSize} cannot hold.`,
             );
           }
         }
@@ -322,11 +344,34 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
             "This league's schedule is made, so no more teams can join.",
           );
         }
+        // Picks that are due are made first, so a draft that has run out of
+        // time is seen as it really stands.
+        await closeDueWeeks(tx, league, now());
+        const draft = await draftOf(tx, league.id);
+        if (draft?.status === "active" || draft?.status === "paused") {
+          throw new LeagueError(
+            "conflict",
+            "This league's draft is under way, so no teams can join until it ends.",
+          );
+        }
         requireFreeName(teams, teamName);
 
-        await tx
+        const [team] = await tx
           .insert(fantasyTeams)
-          .values({ leagueId: league.id, ownerId: viewer.id, name: teamName });
+          .values({ leagueId: league.id, ownerId: viewer.id, name: teamName })
+          .returning({ id: fantasyTeams.id });
+        if (!team) throw new Error("Insert returned no team");
+        if (draft?.status === "setup") {
+          // A team that joins before the draft starts picks last, until the
+          // commissioner draws or sets the order again.
+          const [last] = await tx
+            .select({ position: max(draftTeams.position) })
+            .from(draftTeams)
+            .where(eq(draftTeams.leagueId, league.id));
+          await tx
+            .insert(draftTeams)
+            .values({ leagueId: league.id, teamId: team.id, position: (last?.position ?? 0) + 1 });
+        }
         return detail(tx, league.id);
       });
     },
@@ -383,6 +428,20 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
             "conflict",
             "The league's schedule is made, so teams cannot leave. The commissioner can discard the schedule until its first week closes.",
           );
+        }
+        await closeDueWeeks(tx, league, now());
+        const draft = await draftOf(tx, leagueId);
+        if (draft?.status === "active" || draft?.status === "paused") {
+          throw new LeagueError(
+            "conflict",
+            "The league's draft is under way, so teams cannot leave until it ends.",
+          );
+        }
+        if (draft?.status === "done") {
+          // Without this team's picks the record of the draft would have
+          // holes in it, so it goes too. The other rosters stay.
+          await tx.delete(draftQueue).where(eq(draftQueue.leagueId, leagueId));
+          await tx.delete(drafts).where(eq(drafts.leagueId, leagueId));
         }
         await tx.delete(fantasyTeams).where(eq(fantasyTeams.id, teamId));
       });

@@ -588,3 +588,111 @@ export const playoffSeeds = pgTable(
     }).onDelete("cascade"),
   ],
 );
+
+export const draftStatus = pgEnum("draft_status", ["setup", "active", "paused", "done"]);
+export const draftOrder = pgEnum("draft_order", ["snake", "linear"]);
+
+/**
+ * A league's draft: at most one at a time. While it is being set up or is
+ * under way, players reach rosters only through it.
+ */
+export const drafts = pgTable("drafts", {
+  leagueId: integer()
+    .primaryKey()
+    .references(() => leagues.id, { onDelete: "cascade" }),
+  status: draftStatus().notNull().default("setup"),
+  /** "snake" turns around after every round; "linear" keeps the same order. */
+  order: draftOrder().notNull().default("snake"),
+  rounds: integer().notNull(),
+  /** How long a team has for one pick. */
+  pickSeconds: integer().notNull(),
+  /**
+   * When the pick being waited for is made automatically. Set while the
+   * draft is active; nothing happens at that moment, the next request to
+   * touch the draft makes the pick as of then.
+   */
+  deadline: timestamp({ withTimezone: true }),
+  /** While paused: how much of the current pick's time was left. */
+  pausedSecondsLeft: integer(),
+  startedAt: timestamp({ withTimezone: true }),
+  finishedAt: timestamp({ withTimezone: true }),
+  createdAt: createdAt(),
+});
+
+/** The order teams pick in during the first round, and who has auto-pick on. */
+export const draftTeams = pgTable(
+  "draft_teams",
+  {
+    leagueId: integer()
+      .notNull()
+      .references(() => drafts.leagueId, { onDelete: "cascade" }),
+    teamId: integer().notNull(),
+    /** Lower picks earlier. Not always 1, 2, 3: a team that left leaves a gap. */
+    position: integer().notNull(),
+    /** Pick for this team the moment it is up, without waiting. */
+    autopick: boolean().notNull().default(false),
+  },
+  (t) => [
+    primaryKey({ columns: [t.leagueId, t.teamId] }),
+    foreignKey({
+      name: "draft_teams_team_fk",
+      columns: [t.teamId, t.leagueId],
+      foreignColumns: [fantasyTeams.id, fantasyTeams.leagueId],
+    }).onDelete("cascade"),
+  ],
+);
+
+/** A pick that has been made. `pick` counts through the whole draft from 1. */
+export const draftPicks = pgTable(
+  "draft_picks",
+  {
+    leagueId: integer()
+      .notNull()
+      .references(() => drafts.leagueId, { onDelete: "cascade" }),
+    pick: integer().notNull(),
+    teamId: integer().notNull(),
+    playerId: integer()
+      .notNull()
+      .references(() => players.id),
+    /** Made because the time ran out or the team had auto-pick on. */
+    auto: boolean().notNull().default(false),
+    /** Who chose. Null for an automatic pick. */
+    actorId: text().references(() => users.id),
+    byCommissioner: boolean().notNull().default(false),
+    pickedAt: timestamp({ withTimezone: true }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.leagueId, t.pick] }),
+    unique("draft_picks_player_unique").on(t.leagueId, t.playerId),
+    foreignKey({
+      name: "draft_picks_team_fk",
+      columns: [t.teamId, t.leagueId],
+      foreignColumns: [fantasyTeams.id, fantasyTeams.leagueId],
+    }).onDelete("cascade"),
+  ],
+);
+
+/**
+ * A team's private wish list. An automatic pick takes the first player on it
+ * who is still free.
+ */
+export const draftQueue = pgTable(
+  "draft_queue",
+  {
+    leagueId: integer().notNull(),
+    teamId: integer().notNull(),
+    playerId: integer()
+      .notNull()
+      .references(() => players.id),
+    /** Lower is wanted more. */
+    rank: integer().notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.teamId, t.playerId] }),
+    foreignKey({
+      name: "draft_queue_team_fk",
+      columns: [t.teamId, t.leagueId],
+      foreignColumns: [fantasyTeams.id, fantasyTeams.leagueId],
+    }).onDelete("cascade"),
+  ],
+);

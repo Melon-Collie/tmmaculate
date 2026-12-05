@@ -2,6 +2,7 @@ import { useMutation } from "@tanstack/react-query";
 import { Link, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from "react-router";
 import { api } from "./api.ts";
 import { Account } from "./pages/Account.tsx";
+import { DraftPage } from "./pages/DraftPage.tsx";
 import { ForgotPassword } from "./pages/ForgotPassword.tsx";
 import { Home } from "./pages/Home.tsx";
 import { Join } from "./pages/Join.tsx";
@@ -108,6 +109,7 @@ export function App() {
           <Route path="leagues/:leagueId/settings" element={<LeagueSettings />} />
           <Route path="leagues/:leagueId/players" element={<Players />} />
           <Route path="leagues/:leagueId/schedule" element={<SchedulePage />} />
+          <Route path="leagues/:leagueId/draft" element={<DraftPage />} />
           <Route path="leagues/:leagueId/matchups/:matchupId" element={<MatchupPage />} />
           <Route path="leagues/:leagueId/teams/:teamId" element={<TeamPage />} />
           <Route path="leagues/:leagueId/teams/:teamId/lineup" element={<LineupPage />} />
