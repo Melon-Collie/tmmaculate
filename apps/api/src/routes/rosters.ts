@@ -28,9 +28,9 @@ const playerId = z.coerce
   .positive()
   .openapi({ param: { name: "playerId", in: "path" }, example: 1 });
 
-const PositionSchema = z.enum(["G", "F", "C"]);
+export const PositionSchema = z.enum(["G", "F", "C"]);
 
-const LeaguePlayerSchema = z
+export const LeaguePlayerSchema = z
   .object({
     id: z.number().int(),
     name: z.string(),
@@ -104,8 +104,9 @@ export function registerRosterRoutes(
             description:
               '"available" for free agents, "rostered" for players on a team. Defaults to "all".',
           }),
-          sort: z.enum(["points", "average", "name"]).optional().openapi({
-            description: "Season fantasy points (the default), fantasy points per game, or name.",
+          sort: z.enum(["points", "average", "draft", "name"]).optional().openapi({
+            description:
+              'Season fantasy points (the default), fantasy points per game, or name. "draft" is the order an automatic draft pick goes by: points per game, with players who have barely played after the rest.',
           }),
           limit: z.coerce.number().int().min(1).max(100).optional().openapi({
             description: "Defaults to 50.",

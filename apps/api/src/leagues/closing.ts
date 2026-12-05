@@ -19,6 +19,8 @@ import {
   players,
   rosterPlayers,
 } from "../db/schema.ts";
+import { hasPicksDue, makeDuePicks } from "./drafting.ts";
+import { advancePlayoffs } from "./playoffs.ts";
 import { fillOpenSlots, SLOT_ORDER, toPosition } from "./positions.ts";
 import { addDays, lastClosedWeek, lastDayOf, weekOf } from "./weeks.ts";
 
@@ -48,9 +50,14 @@ export async function hasWeeksToClose(
   return !latest?.week || latest.week < due;
 }
 
-/** Closes the league's due weeks before anything is read from them. */
+/**
+ * Brings the league up to date before anything is read from it: closes its
+ * due weeks and makes its due draft picks.
+ */
 export async function settle(db: Db, league: LeagueRow, now: Date): Promise<void> {
-  if (!(await hasWeeksToClose(db, league, now))) return;
+  if (!(await hasWeeksToClose(db, league, now)) && !(await hasPicksDue(db, league.id, now))) {
+    return;
+  }
   await db.transaction(async (tx) => {
     const [locked] = await tx.select().from(leagues).where(eq(leagues.id, league.id)).for("update");
     if (locked) await closeDueWeeks(tx, locked, now);
@@ -60,8 +67,13 @@ export async function settle(db: Db, league: LeagueRow, now: Date): Promise<void
 /**
  * Closes every week of the league that is due. The caller must hold the
  * league's row lock.
+ *
+ * Draft picks that are due are made first. A pick puts a player on a roster
+ * as of its own deadline, and a close only counts games a player was on the
+ * team for, so the two come out right in whichever order they fell.
  */
 export async function closeDueWeeks(tx: Tx, league: LeagueRow, now: Date): Promise<void> {
+  await makeDuePicks(tx, league, now);
   const due = lastClosedWeek(now);
   const [latest] = await tx
     .select({ week: max(leagueWeeks.week) })
@@ -92,6 +104,7 @@ async function closeWeek(tx: Tx, league: LeagueRow, week: string): Promise<void>
   if (fills.length > 0) await tx.insert(lineupLocks).values(fills);
   await freezePoints(tx, league, week);
   await tx.insert(leagueWeeks).values({ leagueId: league.id, week });
+  await advancePlayoffs(tx, league.id, week);
 }
 
 /**

@@ -25,8 +25,13 @@ and `CONTRIBUTING.md` for conventions.
   `service.ts` (leagues and teams), `rosters.ts` (players on teams),
   `lineups.ts` (locking games into a week's lineup), `weeks.ts` (week math),
   `closing.ts` (closing a week and freezing its scores), `positions.ts` (which
-  player fits which slot), `schedule.ts` (round-robin pairings), `matchups.ts`
-  (the schedule, matchups and standings).
+  player fits which slot), `schedule.ts` (round-robin pairings), `standings.ts`
+  (the table), `bracket.ts` (playoff pairings and tiebreaks, by seed),
+  `playoffs.ts` (seeding and making each round when a week closes),
+  `matchups.ts` (the schedule, matchups and standings as the API gives them),
+  `players.ts` (every NBA player as a league sees him), `draft.ts` (the
+  draft's rules), `drafting.ts` (its clock: making the picks that are due),
+  `draftpicks.ts` (whose turn a pick is and what an automatic pick takes).
   Services take a `now` clock as their last argument so tests can move time.
   `src/routes/` only translates HTTP; shared route pieces are in
   `routes/shared.ts`. `src/contract.ts` has the response types the web app imports as
@@ -69,6 +74,11 @@ and `CONTRIBUTING.md` for conventions.
 - Anything that changes a roster or the scoring rules, or reads a lineup, a
   matchup or the standings, must call `closeDueWeeks` (or `settle`) first;
   weeks close lazily, and the close must see rosters and rules as they were.
+  The same call makes the draft picks that are due, so anything that reads
+  rosters or who is free calls it too.
+- A draft has no timer. `drafts.deadline` is when the pick being waited for
+  is made, and `makeDuePicks` makes it on the next request. While a draft is
+  not `done`, rosters change only through `writePick`.
 - A closed week's score is the frozen `lineup_locks.points`, never rescored.
   Teams cannot join or leave a league that has a schedule.
 - Integration test files share one database. They run one file at a time and

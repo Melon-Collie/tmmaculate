@@ -124,14 +124,17 @@ h2 .muted {
   gap: 0.75rem;
 }
 
+/* One column that can shrink, so a wide control cannot stretch the page. */
 form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1rem;
   max-width: 26rem;
 }
 
 .field {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.25rem;
 }
 
@@ -157,6 +160,8 @@ input {
 }
 
 select {
+  /* A long option must not push the page wider than the screen. */
+  max-width: 100%;
   min-height: 2.75rem;
   padding: 0 0.5rem;
   border: 1px solid var(--border);
@@ -469,4 +474,52 @@ td {
 
 .sides h2 {
   margin-bottom: 0;
+}
+
+/* A playoff seed in front of a team's name. */
+.seed {
+  display: inline-block;
+  min-width: 1.5rem;
+  color: var(--muted);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The line in the standings under the last team that makes the playoffs. */
+.standings .cut > * {
+  border-bottom: 2px solid var(--border);
+}
+
+/* The draft: who is on the clock. */
+.clock {
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--surface);
+}
+
+.clock.mine {
+  border-color: var(--accent);
+  border-width: 2px;
+}
+
+.clock p {
+  margin: 0.25rem 0;
+}
+
+.clock .time {
+  font-size: 1.6rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Small buttons side by side at the end of a row: they must not wrap under each other. */
+.row > .actions {
+  flex-wrap: nowrap;
+  gap: 0.4rem;
+  flex-shrink: 0;
+}
+
+.row > .actions .button {
+  padding: 0 0.7rem;
 }

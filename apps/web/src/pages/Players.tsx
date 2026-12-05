@@ -47,12 +47,14 @@ export function Players() {
   if (league.error) return <LoadFailed error={league.error} />;
   if (!league.data || !me) return <Loading />;
 
-  const { teams, rosterSize, commissionerId } = league.data;
+  const { teams, rosterSize, commissionerId, draftStatus } = league.data;
+  // Until a draft is over, it is the only way onto a roster.
+  const drafting = draftStatus !== null && draftStatus !== "done";
   const isCommissioner = commissionerId === me.id;
   const mine = teams.find((team) => team.owner.id === me.id);
   // The commissioner can fill any team, picked here or by the link that led here.
   const asked = teams.find((team) => team.id === Number(params.get("team")));
-  const team = (isCommissioner ? asked : undefined) ?? mine;
+  const team = drafting ? undefined : ((isCommissioner ? asked : undefined) ?? mine);
   const full = team ? team.playerCount >= rosterSize : true;
 
   const set = (change: Partial<PlayerFilters>) => setFilters({ ...filters, ...change });
@@ -65,6 +67,13 @@ export function Players() {
         <Link to={`/leagues/${leagueId}`}>← {league.data.name}</Link>
       </p>
       <h1>Players</h1>
+
+      {drafting ? (
+        <p>
+          The league is drafting, so players can only be drafted.{" "}
+          <Link to={`/leagues/${leagueId}/draft`}>Go to the draft</Link>
+        </p>
+      ) : null}
 
       {team ? (
         <p>
@@ -111,7 +120,12 @@ export function Players() {
         <Choice
           label="Sort by"
           value={filters.sort}
-          options={{ points: "Season points", average: "Points a game", name: "Name" }}
+          options={{
+            points: "Season points",
+            average: "Points a game",
+            draft: "Draft rank",
+            name: "Name",
+          }}
           onChange={(sort) => set({ sort })}
         />
       </div>

@@ -69,6 +69,11 @@ export interface League {
   createdAt: string;
   /** Once there is a schedule, teams can no longer join or leave. */
   hasSchedule: boolean;
+  /**
+   * Where the league's draft stands, or null when it has none. Until it is
+   * "done", players reach rosters only through it.
+   */
+  draftStatus: DraftStatus | null;
   teams: LeagueTeam[];
 }
 
@@ -276,17 +281,36 @@ export interface LeagueScores {
  */
 export type WeekState = "upcoming" | "open" | "final";
 
+/**
+ * "regular" is a regular season week. "playoff" is a bracket game, which
+ * knocks its loser out. "third_place" is the semifinal losers' game.
+ */
+export type MatchupKind = "regular" | "playoff" | "third_place";
+
+/**
+ * How a playoff matchup with equal scores was decided: by the best single
+ * game, or by the better seed when that was equal too.
+ */
+export type Tiebreak = "best_game" | "seed";
+
 export interface MatchupSide {
   team: { id: number; name: string };
   /** The team's lineup points for the week. Null until the week begins. */
   score: number | null;
+  /** Its playoff seed. Null in the regular season. */
+  seed: number | null;
 }
 
 /** Two teams playing each other for a week. */
 export interface Matchup {
   id: number;
+  kind: MatchupKind;
   home: MatchupSide;
   away: MatchupSide;
+  /** Null until the week has closed. Only a regular season matchup can be a tie. */
+  winner: "home" | "away" | "tie" | null;
+  /** Set when a playoff matchup ended level. */
+  tiebreak: Tiebreak | null;
 }
 
 export interface ScheduleWeek {
@@ -297,14 +321,31 @@ export interface ScheduleWeek {
   /** The Sunday. */
   end: string;
   state: WeekState;
+  /** Which playoff round this week is, of how many. Null in the regular season. */
+  playoff: { round: number; rounds: number } | null;
+  /** Empty for a playoff round whose teams are not known yet. */
   matchups: Matchup[];
-  /** Teams with no opponent this week. */
+  /** Teams with no opponent this week: a bye, in the regular season or the playoffs. */
   byes: { id: number; name: string }[];
 }
 
+export interface Playoffs {
+  /** How many teams make them. */
+  teams: number;
+  rounds: number;
+  /** Whether each round is drawn again, best seed left against worst. */
+  reseed: boolean;
+  /** Empty until the regular season has ended. */
+  seeds: { seed: number; team: { id: number; name: string } }[];
+  /** Null until the final has closed. */
+  champion: { id: number; name: string } | null;
+}
+
 export interface LeagueSchedule {
-  /** Empty until the commissioner makes the schedule. */
+  /** Empty until the commissioner makes the schedule. Playoff weeks come last. */
   weeks: ScheduleWeek[];
+  /** Null when there is no schedule, or the season has no playoffs. */
+  playoffs: Playoffs | null;
   /** The week that is open now: the earliest a new schedule can start. */
   currentWeek: string;
   /** Whether the person asking is the commissioner, who makes and discards it. */
@@ -318,12 +359,20 @@ export interface NewSchedule {
   firstWeek: string;
   /** How many weeks the regular season lasts. */
   weeks: number;
+  /** How many teams make the playoffs, which follow at a week a round. Left out or 0 for none. */
+  playoffTeams?: number | undefined;
+  /** Draw each playoff round again, best seed left against worst. Otherwise the bracket is fixed. */
+  reseed?: boolean | undefined;
 }
 
 /** One side of a matchup with the games that count for it. */
 export interface MatchupLineup {
   team: { id: number; name: string; owner: { id: string; name: string } };
+  /** Its playoff seed. Null in the regular season. */
+  seed: number | null;
   total: number;
+  /** Its best single game, which decides a playoff matchup with equal scores. */
+  bestGame: number;
   /** Every slot in order, filled or not. */
   slots: { slot: LineupSlot; lock: LineupLock | null }[];
 }
@@ -331,12 +380,18 @@ export interface MatchupLineup {
 export interface MatchupDetail {
   id: number;
   leagueId: number;
+  kind: MatchupKind;
   /** Which week of the season it is, from 1. */
   number: number;
+  /** Which playoff round it is, of how many. Null in the regular season. */
+  playoff: { round: number; rounds: number } | null;
   week: { start: string; end: string; closesAt: string };
   state: WeekState;
   home: MatchupLineup;
   away: MatchupLineup;
+  /** Null until the week has closed. Only a regular season matchup can be a tie. */
+  winner: "home" | "away" | "tie" | null;
+  tiebreak: Tiebreak | null;
 }
 
 export interface Standing {
@@ -352,12 +407,105 @@ export interface Standing {
   pointsAgainst: number;
 }
 
-/** The table after the weeks that have closed. */
+/** The regular season table after the weeks that have closed. */
 export interface LeagueStandings {
-  /** Scheduled weeks that have closed. */
+  /** Regular season weeks that have closed. */
   weeksPlayed: number;
-  /** Scheduled weeks in all; 0 when there is no schedule. */
+  /** Regular season weeks in all; 0 when there is no schedule. */
   weeks: number;
+  /** How many teams make the playoffs; 0 when there are none. */
+  playoffTeams: number;
   /** Best first: by wins with a tie as half a win, then by points scored. */
   teams: Standing[];
+}
+
+/**
+ * "setup": the commissioner is still arranging it. "active": a team is on
+ * the clock. "paused": the clock is stopped. "done": every pick is made.
+ */
+export type DraftStatus = "setup" | "active" | "paused" | "done";
+
+/** "snake" turns around after every round; "linear" keeps the same order. */
+export type DraftOrder = "snake" | "linear";
+
+export interface DraftTeam {
+  team: { id: number; name: string; owner: { id: string; name: string } };
+  /** Its place in the first round, from 1. */
+  position: number;
+  /** Its picks are made for it the moment it is up. */
+  autopick: boolean;
+}
+
+export interface DraftPick {
+  /** Counted through the whole draft, from 1. */
+  pick: number;
+  round: number;
+  team: { id: number; name: string };
+  player: { id: number; name: string; position: Position | null; nbaTeam: string | null };
+  /** Made for the team: its time ran out, or it has auto-pick on. */
+  auto: boolean;
+  /** Made by the commissioner for someone else's team. */
+  byCommissioner: boolean;
+  at: string;
+}
+
+/** A pick still to come. */
+export interface DraftTurn {
+  pick: number;
+  round: number;
+  team: { id: number; name: string };
+}
+
+export interface DraftClock extends DraftTurn {
+  /** When the pick is made automatically. Null while the draft is paused. */
+  deadline: string | null;
+  /** Time left for the pick, as of this response. */
+  secondsLeft: number;
+}
+
+export interface Draft {
+  status: DraftStatus;
+  order: DraftOrder;
+  rounds: number;
+  /** How long a team has for one pick. */
+  pickSeconds: number;
+  /** In the order they pick in the first round. */
+  teams: DraftTeam[];
+  totalPicks: number;
+  /** The picks made so far, first to latest. */
+  picks: DraftPick[];
+  /** Whose pick it is. Null before the draft starts and after it ends. */
+  onTheClock: DraftClock | null;
+  /** The picks after that one, soonest first; at most two rounds' worth. */
+  upcoming: DraftTurn[];
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
+export interface LeagueDraft {
+  /** Null when the league has no draft. */
+  draft: Draft | null;
+  /** True for the commissioner, who sets the draft up and runs it. */
+  canEdit: boolean;
+  myTeamId: number;
+  /** The most rounds a draft can have: one per roster spot. */
+  rosterSize: number;
+  /** Players on rosters now. A draft can only be set up over empty rosters. */
+  rosteredPlayers: number;
+}
+
+export interface DraftSettings {
+  /** Defaults to the roster size. */
+  rounds?: number | undefined;
+  /** 30 seconds to 24 hours. Defaults to 90 seconds. */
+  pickSeconds?: number | undefined;
+  order?: DraftOrder | undefined;
+  /** Releases every player on a roster first. Needed when rosters are not empty. */
+  clearRosters?: boolean | undefined;
+}
+
+/** A team's private wish list for the draft, most wanted first. */
+export interface DraftQueue {
+  teamId: number;
+  players: LeaguePlayer[];
 }

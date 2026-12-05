@@ -9,6 +9,7 @@ import type { League, LeagueScores, TeamLineup } from "./contract.ts";
 import { createDb } from "./db/client.ts";
 import { games, leagueWeeks, lineupLocks, playerGameStats, players, teams } from "./db/schema.ts";
 import { loadEnv } from "./env.ts";
+import { createDraftService } from "./leagues/draft.ts";
 import { createLineupService } from "./leagues/lineups.ts";
 import { createMatchupService } from "./leagues/matchups.ts";
 import { createRosterService } from "./leagues/rosters.ts";
@@ -46,6 +47,7 @@ const app = createApp({
   rosters: createRosterService(db, now),
   lineups: createLineupService(db, now),
   matchups: createMatchupService(db, now),
+  draft: createDraftService(db, now),
 });
 
 let nba: Record<"sam" | "gil" | "devon" | "rory" | "kit" | "lee" | "max", number>;

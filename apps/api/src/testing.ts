@@ -1,5 +1,6 @@
 // Shared by tests. Not used by the app.
 import type { AppDeps } from "./app.ts";
+import type { DraftService } from "./leagues/draft.ts";
 import type { LineupService } from "./leagues/lineups.ts";
 import type { MatchupService } from "./leagues/matchups.ts";
 import type { RosterService } from "./leagues/rosters.ts";
@@ -30,6 +31,7 @@ export function signedOutDeps(): Omit<AppDeps, "pingDb"> {
     rosters: refusing<RosterService>("rosters"),
     lineups: refusing<LineupService>("lineups"),
     matchups: refusing<MatchupService>("matchups"),
+    draft: refusing<DraftService>("draft"),
   };
 }
 
@@ -69,6 +71,7 @@ export function testBrowser(app: {
     get: (path: string) => request("GET", path),
     post: (path: string, body?: unknown) => request("POST", path, body),
     patch: (path: string, body: unknown) => request("PATCH", path, body),
+    put: (path: string, body: unknown) => request("PUT", path, body),
     delete: (path: string) => request("DELETE", path),
     /** A post made by a page at another address in this browser. */
     postFrom: (origin: string, path: string, body?: unknown) => request("POST", path, body, origin),
