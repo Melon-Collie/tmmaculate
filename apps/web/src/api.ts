@@ -98,6 +98,16 @@ export const api = {
   resetPassword: (token: string, newPassword: string) =>
     authRequest("POST", "/reset-password", { token, newPassword }),
 
+  /** Changes the display name other people see. */
+  updateName: (name: string) => authRequest("POST", "/update-user", { name }),
+  /** Needs the current password. Signs the account out everywhere but here. */
+  changePassword: (currentPassword: string, newPassword: string) =>
+    authRequest("POST", "/change-password", {
+      currentPassword,
+      newPassword,
+      revokeOtherSessions: true,
+    }),
+
   instance: () => request<Instance>("GET", "/instance"),
 
   me: () => request<Me>("GET", "/me"),

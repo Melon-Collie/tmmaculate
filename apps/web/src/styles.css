@@ -37,7 +37,8 @@ header nav {
   min-width: 0;
 }
 
-header nav span {
+header nav a {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

@@ -58,6 +58,11 @@ browser ──▶ app container ──▶ Postgres
   serves everything under `/api/auth` and owns the `users`, `sessions`,
   `accounts` and `verifications` tables (`apps/api/src/auth.ts`). Passwords
   are stored hashed. Its own endpoint reference is at `/api/auth/reference`.
+- **A display name is 1 to 60 characters**, with spaces tidied, whether set
+  at sign-up or changed later; `auth.ts` enforces it for both. It is what
+  other people in a league see.
+- **Changing a password needs the current one** and signs the account out
+  everywhere except the browser that made the change.
 - **Email goes out over SMTP** (Nodemailer, `apps/api/src/email/`), so any
   mail provider or a self-hoster's own server works. It is used for two
   things: confirming an address and resetting a forgotten password.

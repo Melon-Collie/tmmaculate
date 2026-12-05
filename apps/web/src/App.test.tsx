@@ -497,3 +497,81 @@ describe("a forgotten password", () => {
     expect(await screen.findByRole("heading", { name: "That link didn't work" })).toBeDefined();
   });
 });
+
+describe("your account", () => {
+  it("is reached from your name in the header", async () => {
+    open("/", {
+      "GET /api/v1/me": () => Response.json(ANA),
+      "GET /api/v1/leagues": () => Response.json({ leagues: [] }),
+    });
+    const link = await screen.findByRole("link", { name: "Ana, your account" });
+    expect(link.getAttribute("href")).toBe("/account");
+  });
+
+  it("changes the display name and shows the new one", async () => {
+    let name = "Ana";
+    const { sent, user } = open("/account", {
+      "GET /api/v1/me": () => Response.json({ ...ANA, name }),
+      "POST /api/auth/update-user": (body) => {
+        name = (body as { name: string }).name;
+        return Response.json({ status: true });
+      },
+    });
+
+    const field = await screen.findByLabelText("Display name");
+    expect((field as HTMLInputElement).value).toBe("Ana");
+    await user.clear(field);
+    await user.type(field, " Ana Lima ");
+    await user.click(screen.getByRole("button", { name: "Save name" }));
+
+    expect((await screen.findByRole("status")).textContent).toBe("Saved.");
+    expect(sent).toEqual([{ request: "POST /api/auth/update-user", body: { name: "Ana Lima" } }]);
+    expect(await screen.findByRole("link", { name: "Ana Lima, your account" })).toBeDefined();
+  });
+
+  it("changes the password, given the current one", async () => {
+    const { sent, user } = open("/account", {
+      "GET /api/v1/me": () => Response.json(ANA),
+      "POST /api/auth/change-password": () => Response.json({ token: null, user: {} }),
+    });
+
+    await user.type(await screen.findByLabelText("Current password"), "correct horse battery");
+    await user.type(screen.getByLabelText("New password"), "a brand new password");
+    await user.click(screen.getByRole("button", { name: "Change password" }));
+
+    expect((await screen.findByRole("status")).textContent).toContain("Your password is changed.");
+    expect(sent).toEqual([
+      {
+        request: "POST /api/auth/change-password",
+        body: {
+          currentPassword: "correct horse battery",
+          newPassword: "a brand new password",
+          revokeOtherSessions: true,
+        },
+      },
+    ]);
+    expect((screen.getByLabelText("Current password") as HTMLInputElement).value).toBe("");
+  });
+
+  it("says so when the current password is wrong", async () => {
+    const { user } = open("/account", {
+      "GET /api/v1/me": () => Response.json(ANA),
+      "POST /api/auth/change-password": () => authError("INVALID_PASSWORD", "Invalid password"),
+    });
+
+    await user.type(await screen.findByLabelText("Current password"), "not my password");
+    await user.type(screen.getByLabelText("New password"), "a brand new password");
+    await user.click(screen.getByRole("button", { name: "Change password" }));
+
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "That is not your current password.",
+    );
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("needs you to be signed in", async () => {
+    open("/account", { "GET /api/v1/me": unauthenticated });
+    await screen.findByRole("heading", { name: "Sign in" });
+    expect(address()).toBe("/sign-in?next=%2Faccount");
+  });
+});

@@ -390,6 +390,120 @@ describe("resetting a forgotten password", () => {
   });
 });
 
+describe("changing your display name", () => {
+  const rename = (user: ReturnType<typeof browser>, name: unknown) =>
+    user.post("/api/auth/update-user", { name });
+
+  it("shows the new name to you and to the people in your leagues", async () => {
+    const ana = await signedUp("Ana");
+    const league = await leagueOf(ana);
+    const ben = await joined("Ben", league);
+
+    expect((await rename(ana, "Ana Lima")).status).toBe(200);
+
+    expect((await meOf(ana)).name).toBe("Ana Lima");
+    const seen = (await (await ben.get(`/api/v1/leagues/${league.id}`)).json()) as League;
+    expect(seen.teams[0]?.owner.name).toBe("Ana Lima");
+    const invite = await browser().get(`/api/v1/invites/${league.inviteCode}`);
+    expect(((await invite.json()) as { commissionerName: string }).commissionerName).toBe(
+      "Ana Lima",
+    );
+  });
+
+  it("tidies spaces, and refuses a name that is blank or too long", async () => {
+    const ana = await signedUp("Ana");
+
+    expect((await rename(ana, "  Ana   Lima ")).status).toBe(200);
+    expect((await meOf(ana)).name).toBe("Ana Lima");
+
+    expect((await rename(ana, "   ")).status).toBe(400);
+    expect((await rename(ana, "x".repeat(61))).status).toBe(400);
+    expect((await rename(ana, "x".repeat(60))).status).toBe(200);
+    expect((await rename(browser(), "Nobody")).status).toBe(401);
+  });
+
+  it("holds sign-up to the same rule", async () => {
+    const signUp = (name: string) =>
+      browser().post("/api/auth/sign-up/email", {
+        name,
+        email: "ana@example.com",
+        password: PASSWORD,
+      });
+    expect((await signUp("   ")).status).toBe(400);
+    expect((await signUp("x".repeat(61))).status).toBe(400);
+
+    const ana = browser();
+    await ana.post("/api/auth/sign-up/email", {
+      name: " Ana ",
+      email: "ana@example.com",
+      password: PASSWORD,
+    });
+    expect((await meOf(ana)).name).toBe("Ana");
+  });
+
+  it("is refused from another site's page", async () => {
+    const ana = await signedUp("Ana");
+    const res = await ana.postFrom("https://evil.example", "/api/auth/update-user", {
+      name: "Hacked",
+    });
+    expect(res.status).toBe(403);
+    expect((await meOf(ana)).name).toBe("Ana");
+  });
+});
+
+describe("changing your password while signed in", () => {
+  const NEW_PASSWORD = "a brand new password";
+  const change = (user: ReturnType<typeof browser>, currentPassword: string, newPassword: string) =>
+    user.post("/api/auth/change-password", {
+      currentPassword,
+      newPassword,
+      revokeOtherSessions: true,
+    });
+  const signIn = async (password: string) => {
+    const user = browser();
+    const res = await user.post("/api/auth/sign-in/email", {
+      email: "ana@example.com",
+      password,
+    });
+    return { user, status: res.status };
+  };
+
+  it("needs the current password, and replaces it", async () => {
+    const ana = await signedUp("Ana");
+
+    expect((await change(ana, "not my password", NEW_PASSWORD)).status).toBe(400);
+    expect((await change(ana, PASSWORD, "short")).status).toBe(400);
+    expect((await signIn(PASSWORD)).status).toBe(200);
+
+    expect((await change(ana, PASSWORD, NEW_PASSWORD)).status).toBe(200);
+    expect((await signIn(PASSWORD)).status).toBe(401);
+    expect((await signIn(NEW_PASSWORD)).status).toBe(200);
+  });
+
+  it("keeps this browser signed in and signs out the others", async () => {
+    const ana = await signedUp("Ana");
+    const { user: phone } = await signIn(PASSWORD);
+    expect((await phone.get("/api/v1/me")).status).toBe(200);
+
+    expect((await change(ana, PASSWORD, NEW_PASSWORD)).status).toBe(200);
+
+    expect((await ana.get("/api/v1/me")).status).toBe(200);
+    expect((await phone.get("/api/v1/me")).status).toBe(401);
+  });
+
+  it("is only for someone signed in, on this site", async () => {
+    expect((await change(browser(), PASSWORD, NEW_PASSWORD)).status).toBe(401);
+
+    const ana = await signedUp("Ana");
+    const res = await ana.postFrom("https://evil.example", "/api/auth/change-password", {
+      currentPassword: PASSWORD,
+      newPassword: NEW_PASSWORD,
+    });
+    expect(res.status).toBe(403);
+    expect((await signIn(PASSWORD)).status).toBe(200);
+  });
+});
+
 describe("an installation with no mail server", () => {
   it("says so, sends nothing, and cannot reset passwords", async () => {
     const instance = async (target: typeof app) =>

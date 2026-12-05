@@ -16,10 +16,11 @@ database migrations, generated OpenAPI document.
 - Done: plain, mobile-friendly screens for all of it.
 - Done: email over SMTP, to confirm an address and to reset a forgotten
   password.
+- Done: an account page to change your display name and your password.
 
 Left for when they are needed:
 
-- An account page: change your name, password or email address.
+- Changing the email address of an account.
 - Roster slots in the league settings (milestone 4).
 - Handing a league to another commissioner.
 - A visual design.

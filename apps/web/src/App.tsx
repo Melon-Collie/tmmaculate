@@ -1,6 +1,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { Link, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from "react-router";
 import { api } from "./api.ts";
+import { Account } from "./pages/Account.tsx";
 import { ForgotPassword } from "./pages/ForgotPassword.tsx";
 import { Home } from "./pages/Home.tsx";
 import { Join } from "./pages/Join.tsx";
@@ -37,7 +38,9 @@ function Layout() {
         </Link>
         {me ? (
           <nav>
-            <span className="muted">{me.name}</span>
+            <Link to="/account" aria-label={`${me.name}, your account`}>
+              {me.name}
+            </Link>
             <button
               className="button"
               type="button"
@@ -94,6 +97,7 @@ export function App() {
         <Route path="verify-email" element={<VerifyEmail />} />
         <Route path="join/:inviteCode" element={<Join />} />
         <Route element={<SignedIn />}>
+          <Route path="account" element={<Account />} />
           <Route path="leagues/new" element={<NewLeague />} />
           <Route path="leagues/:leagueId" element={<LeaguePage />} />
           <Route path="leagues/:leagueId/settings" element={<LeagueSettings />} />

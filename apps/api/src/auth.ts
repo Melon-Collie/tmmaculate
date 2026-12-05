@@ -4,6 +4,7 @@
 import { randomBytes } from "node:crypto";
 import { drizzleAdapter } from "@better-auth/drizzle-adapter";
 import { betterAuth } from "better-auth";
+import { APIError } from "better-auth/api";
 import { openAPI } from "better-auth/plugins";
 import { and, eq } from "drizzle-orm";
 import type { Db } from "./db/client.ts";
@@ -31,6 +32,23 @@ export interface AuthOptions {
    * be reset.
    */
   sendEmail?: ((message: EmailMessage) => void) | undefined;
+}
+
+export const MAX_NAME_LENGTH = 60;
+
+/**
+ * A display name as it is stored: no space at either end, single spaces
+ * inside. Refuses one that is then empty or too long.
+ */
+function cleanName(name: string): string {
+  const cleaned = name.trim().replace(/\s+/g, " ");
+  if (cleaned.length < 1 || cleaned.length > MAX_NAME_LENGTH) {
+    throw new APIError("BAD_REQUEST", {
+      code: "INVALID_NAME",
+      message: `Your name must be 1 to ${MAX_NAME_LENGTH} characters long.`,
+    });
+  }
+  return cleaned;
 }
 
 /** How long the link in an email works. */
@@ -114,6 +132,17 @@ export function createAuth({
           },
         }
       : {}),
+    // Display names are shown to other people, so the same rule holds however
+    // one is set: at sign-up or changed later.
+    databaseHooks: {
+      user: {
+        create: { before: async (user) => ({ data: { name: cleanName(user.name) } }) },
+        update: {
+          before: async (user) =>
+            typeof user.name === "string" ? { data: { name: cleanName(user.name) } } : undefined,
+        },
+      },
+    },
     advanced: {
       cookiePrefix: "tmmaculate",
       // Browsers drop Secure cookies on plain http, which is how a self-hosted
