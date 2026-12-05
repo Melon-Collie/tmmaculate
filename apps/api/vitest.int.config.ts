@@ -9,5 +9,7 @@ if (existsSync(envFile)) process.loadEnvFile(envFile);
 export default defineConfig({
   test: {
     include: ["src/**/*.int.test.ts"],
+    // Every file uses the same database, so files must not run side by side.
+    fileParallelism: false,
   },
 });

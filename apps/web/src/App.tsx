@@ -1,63 +1,109 @@
-import { DEFAULT_NBA_RULES } from "@tmmaculate/scoring";
-import { useEffect, useState } from "react";
+import { useMutation } from "@tanstack/react-query";
+import { Link, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from "react-router";
+import { api } from "./api.ts";
+import { Account } from "./pages/Account.tsx";
+import { ForgotPassword } from "./pages/ForgotPassword.tsx";
+import { Home } from "./pages/Home.tsx";
+import { Join } from "./pages/Join.tsx";
+import { LeaguePage } from "./pages/LeaguePage.tsx";
+import { LeagueSettings } from "./pages/LeagueSettings.tsx";
+import { NewLeague } from "./pages/NewLeague.tsx";
+import { ResetPassword } from "./pages/ResetPassword.tsx";
+import { SignIn } from "./pages/SignIn.tsx";
+import { VerifyEmail } from "./pages/VerifyEmail.tsx";
+import { useEmailEnabled, useMe, useSessionChanged } from "./session.ts";
+import { ErrorNote, Loading } from "./ui.tsx";
+import { VerifyBanner } from "./verification.tsx";
 
-type ApiStatus = "checking" | "ok" | "degraded" | "unreachable";
-
-const STATUS_TEXT: Record<ApiStatus, string> = {
-  checking: "Checking the API…",
-  ok: "API and database are up.",
-  degraded: "API is up, but its database is not reachable.",
-  unreachable: "Can't reach the API.",
-};
-
-function useApiStatus(): ApiStatus {
-  const [status, setStatus] = useState<ApiStatus>("checking");
-
-  useEffect(() => {
-    const controller = new AbortController();
-    fetch("/api/v1/health", { signal: controller.signal })
-      .then((res) => res.json())
-      .then((body: { status?: unknown }) => {
-        setStatus(body.status === "ok" ? "ok" : "degraded");
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setStatus("unreachable");
-      });
-    return () => controller.abort();
-  }, []);
-
-  return status;
-}
-
-export function App() {
-  const status = useApiStatus();
+function Layout() {
+  const me = useMe().data;
+  const navigate = useNavigate();
+  const sessionChanged = useSessionChanged();
+  const emailEnabled = useEmailEnabled();
+  // The page a confirmation link opens says what happened by itself.
+  const confirming = useLocation().pathname === "/verify-email";
+  const signOut = useMutation({
+    mutationFn: api.signOut,
+    onSuccess: async () => {
+      await sessionChanged();
+      navigate("/");
+    },
+  });
 
   return (
-    <main>
-      <h1>tmmaculate</h1>
-      <p>Open source fantasy sports. No ads, no gambling, a real public API.</p>
+    <>
+      <header>
+        <Link to="/" className="brand">
+          tmmaculate
+        </Link>
+        {me ? (
+          <nav>
+            <Link to="/account" aria-label={`${me.name}, your account`}>
+              {me.name}
+            </Link>
+            <button
+              className="button"
+              type="button"
+              disabled={signOut.isPending}
+              onClick={() => signOut.mutate()}
+            >
+              Sign out
+            </button>
+          </nav>
+        ) : null}
+      </header>
+      <main>
+        {me && !me.emailVerified && emailEnabled && !confirming ? <VerifyBanner me={me} /> : null}
+        <Outlet />
+      </main>
+    </>
+  );
+}
 
-      <p role="status" data-status={status}>
-        {STATUS_TEXT[status]}
+/** Pages under this need someone signed in; others are sent to sign in and brought back. */
+function SignedIn() {
+  const me = useMe();
+  const location = useLocation();
+  if (me.isPending) return <Loading />;
+  if (me.error) return <ErrorNote error={me.error} />;
+  if (!me.data) {
+    const next = encodeURIComponent(location.pathname + location.search);
+    return <Navigate to={`/sign-in?next=${next}`} replace />;
+  }
+  return <Outlet />;
+}
+
+function NotFound() {
+  return (
+    <>
+      <h1>Not found</h1>
+      <p>
+        There is no page here. <Link to="/">Go to the start</Link>
       </p>
+    </>
+  );
+}
 
-      <h2>Default NBA scoring</h2>
-      <table>
-        <thead>
-          <tr>
-            <th scope="col">Category</th>
-            <th scope="col">Points each</th>
-          </tr>
-        </thead>
-        <tbody>
-          {Object.entries(DEFAULT_NBA_RULES).map(([category, weight]) => (
-            <tr key={category}>
-              <th scope="row">{category}</th>
-              <td>{weight}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </main>
+/** Needs a router and a query client around it; see main.tsx. */
+export function App() {
+  return (
+    <Routes>
+      <Route element={<Layout />}>
+        <Route index element={<Home />} />
+        <Route path="sign-in" element={<SignIn />} />
+        <Route path="sign-up" element={<SignIn signUp />} />
+        <Route path="forgot-password" element={<ForgotPassword />} />
+        <Route path="reset-password" element={<ResetPassword />} />
+        <Route path="verify-email" element={<VerifyEmail />} />
+        <Route path="join/:inviteCode" element={<Join />} />
+        <Route element={<SignedIn />}>
+          <Route path="account" element={<Account />} />
+          <Route path="leagues/new" element={<NewLeague />} />
+          <Route path="leagues/:leagueId" element={<LeaguePage />} />
+          <Route path="leagues/:leagueId/settings" element={<LeagueSettings />} />
+        </Route>
+        <Route path="*" element={<NotFound />} />
+      </Route>
+    </Routes>
   );
 }

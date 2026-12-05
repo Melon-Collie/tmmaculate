@@ -3,9 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "./app.ts";
+import { signedOutDeps, TEST_ORIGIN } from "./testing.ts";
 
-const up = createApp({ pingDb: async () => {} });
+const up = createApp({ ...signedOutDeps(), pingDb: async () => {} });
 const down = createApp({
+  ...signedOutDeps(),
   pingDb: async () => {
     throw new Error("connection refused");
   },
@@ -57,18 +59,101 @@ describe("POST /api/v1/scoring/preview", () => {
   });
 });
 
+describe("GET /api/v1/instance", () => {
+  it("says whether the installation can send email, to anyone", async () => {
+    expect(await (await up.request("/api/v1/instance")).json()).toEqual({ emailEnabled: false });
+    const withEmail = createApp({ ...signedOutDeps(), pingDb: async () => {}, emailEnabled: true });
+    expect(await (await withEmail.request("/api/v1/instance")).json()).toEqual({
+      emailEnabled: true,
+    });
+  });
+});
+
 describe("routing", () => {
   it("serves an OpenAPI document that lists every route", async () => {
     const res = await up.request("/api/openapi.json");
     expect(res.status).toBe(200);
     const doc = (await res.json()) as { paths: Record<string, unknown> };
-    expect(Object.keys(doc.paths).sort()).toEqual(["/api/v1/health", "/api/v1/scoring/preview"]);
+    expect(Object.keys(doc.paths).sort()).toEqual([
+      "/api/v1/health",
+      "/api/v1/instance",
+      "/api/v1/invites/{inviteCode}",
+      "/api/v1/invites/{inviteCode}/join",
+      "/api/v1/leagues",
+      "/api/v1/leagues/{leagueId}",
+      "/api/v1/leagues/{leagueId}/invite-code",
+      "/api/v1/leagues/{leagueId}/teams/{teamId}",
+      "/api/v1/me",
+      "/api/v1/scoring/preview",
+    ]);
+  });
+
+  it("hands everything under /api/auth to the auth handler", async () => {
+    const app = createApp({
+      ...signedOutDeps(),
+      pingDb: async () => {},
+      authHandler: (request) => Response.json({ handled: new URL(request.url).pathname }),
+    });
+    const res = await app.request("/api/auth/sign-in/email", { method: "POST" });
+    expect(await res.json()).toEqual({ handled: "/api/auth/sign-in/email" });
   });
 
   it("answers unknown API paths with a JSON 404", async () => {
     const res = await up.request("/api/v1/nope");
     expect(res.status).toBe(404);
     expect(await res.json()).toMatchObject({ error: { code: "not_found" } });
+  });
+});
+
+describe("signed out", () => {
+  const json = { "content-type": "application/json" };
+  const requests: [method: string, path: string, body?: unknown][] = [
+    ["GET", "/api/v1/me"],
+    ["GET", "/api/v1/leagues"],
+    ["POST", "/api/v1/leagues", { name: "League", teamName: "Team" }],
+    ["GET", "/api/v1/leagues/1"],
+    ["PATCH", "/api/v1/leagues/1", { name: "League" }],
+    ["DELETE", "/api/v1/leagues/1"],
+    ["POST", "/api/v1/leagues/1/invite-code"],
+    ["PATCH", "/api/v1/leagues/1/teams/1", { name: "Team" }],
+    ["DELETE", "/api/v1/leagues/1/teams/1"],
+    ["POST", "/api/v1/invites/abc/join", { teamName: "Team" }],
+  ];
+
+  it.each(requests)("%s %s answers 401", async (method, path, body) => {
+    const res = await up.request(path, {
+      method,
+      ...(body ? { headers: json, body: JSON.stringify(body) } : {}),
+    });
+    expect(res.status).toBe(401);
+    expect(await res.json()).toMatchObject({ error: { code: "unauthenticated" } });
+  });
+});
+
+describe("changes from another site's pages", () => {
+  const post = (origin: string | undefined) =>
+    up.request("/api/v1/scoring/preview", {
+      method: "POST",
+      headers: { "content-type": "application/json", ...(origin ? { origin } : {}) },
+      body: JSON.stringify({ stats: { points: 1 } }),
+    });
+
+  it("are refused, with a hint for the operator", async () => {
+    const res = await post("https://evil.example");
+    expect(res.status).toBe(403);
+    const body = (await res.json()) as { error: { code: string; message: string } };
+    expect(body.error.code).toBe("forbidden");
+    expect(body.error.message).toContain("APP_URL");
+  });
+
+  it("are accepted from the app's own address and from non-browser clients", async () => {
+    expect((await post(TEST_ORIGIN)).status).toBe(200);
+    expect((await post(undefined)).status).toBe(200);
+  });
+
+  it("does not apply to reads", async () => {
+    const res = await up.request("/api/v1/health", { headers: { origin: "https://evil.example" } });
+    expect(res.status).toBe(200);
   });
 });
 
@@ -80,7 +165,7 @@ describe("serving the web app", () => {
     dir = await mkdtemp(join(tmpdir(), "tmmaculate-static-"));
     await writeFile(join(dir, "index.html"), "<title>shell</title>");
     await writeFile(join(dir, "app.js"), "console.log(1)");
-    app = createApp({ pingDb: async () => {}, staticDir: dir });
+    app = createApp({ ...signedOutDeps(), pingDb: async () => {}, staticDir: dir });
   });
 
   afterAll(() => rm(dir, { recursive: true }));

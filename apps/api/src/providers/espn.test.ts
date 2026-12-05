@@ -47,6 +47,16 @@ describe("getTeams", () => {
     ]);
     expect(urls).toEqual(["https://site.api.espn.com/apis/site/v2/sports/basketball/nba/teams"]);
   });
+
+  it("converts ESPN's own abbreviations to the standard tricodes", async () => {
+    const body = await broken("teams", (b) => {
+      const [first, second] = b.sports[0].leagues[0].teams;
+      first.team.abbreviation = "GS";
+      second.team.abbreviation = "UTAH";
+    });
+    const teams = await providerReturning(body).provider.getTeams();
+    expect(teams.map((team) => team.abbreviation)).toEqual(["GSW", "UTA"]);
+  });
 });
 
 describe("getRoster", () => {
@@ -82,6 +92,18 @@ describe("getRoster", () => {
   });
 });
 
+describe("getSeason", () => {
+  it("returns the season's year and its first and last day, in US Eastern time", async () => {
+    const { provider, urls } = providerReturning(await fixture("scoreboard"));
+    expect(await provider.getSeason("2026-12-04")).toEqual({
+      year: 2027,
+      startDay: "2026-09-30",
+      endDay: "2027-06-26",
+    });
+    expect(urls[0]).toMatch(/\/scoreboard\?dates=20261204$/);
+  });
+});
+
 describe("getGames", () => {
   it("asks for the day in ESPN's format", async () => {
     const { provider, urls } = providerReturning(await fixture("scoreboard"));
@@ -99,6 +121,8 @@ describe("getGames", () => {
     const { provider } = providerReturning(await fixture("scoreboard"));
     expect(await provider.getGames("2026-12-04")).toEqual([
       {
+        season: 2027,
+        stage: "regular",
         ref: "401000001",
         startsAt: "2026-12-05T00:00:00.000Z",
         status: "final",
@@ -110,6 +134,8 @@ describe("getGames", () => {
         clock: null,
       },
       {
+        season: 2027,
+        stage: "regular",
         ref: "401000002",
         startsAt: "2026-12-05T01:30:00.000Z",
         status: "live",
@@ -121,6 +147,8 @@ describe("getGames", () => {
         clock: "7:42",
       },
       {
+        season: 2027,
+        stage: "regular",
         ref: "401000003",
         startsAt: "2026-12-05T03:00:00.000Z",
         status: "scheduled",
@@ -132,6 +160,8 @@ describe("getGames", () => {
         clock: null,
       },
       {
+        season: 2027,
+        stage: "regular",
         ref: "401000004",
         startsAt: "2026-12-05T00:30:00.000Z",
         status: "postponed",
@@ -143,6 +173,54 @@ describe("getGames", () => {
         clock: null,
       },
     ]);
+  });
+
+  it("leaves out a game whose teams are not decided yet", async () => {
+    const body = await broken("scoreboard", (b) => {
+      // How ESPN lists a cup semifinal before the quarterfinals are played.
+      const [home, away] = b.events[2].competitions[0].competitors;
+      home.team = { id: "-1", abbreviation: "TBD" };
+      away.team = { id: "-2", abbreviation: "TBD" };
+    });
+    const games = await providerReturning(body).provider.getGames("2026-12-04");
+    expect(games.map((game) => game.ref)).toEqual(["401000001", "401000002", "401000004"]);
+  });
+
+  it("tells the parts of the season apart", async () => {
+    const body = await broken("scoreboard", (b) => {
+      b.events[0].season.type = 1;
+      b.events[1].season.type = 5;
+      b.events[2].season.type = 3;
+      // The cup final is filed under the regular season; only its type marks it.
+      b.events[3].competitions[0].type.abbreviation = "CC";
+    });
+    const games = await providerReturning(body).provider.getGames("2026-12-04");
+    expect(games.map((game) => game.stage)).toEqual([
+      "preseason",
+      "play_in",
+      "playoffs",
+      "cup_final",
+    ]);
+  });
+
+  it("leaves out All-Star games", async () => {
+    const body = await broken("scoreboard", (b) => {
+      const competition = b.events[1].competitions[0];
+      competition.type.abbreviation = "ALLSTAR";
+      competition.competitors[0].team.id = "132374";
+      competition.competitors[1].team.id = "111386";
+    });
+    const games = await providerReturning(body).provider.getGames("2026-12-04");
+    expect(games.map((game) => game.ref)).toEqual(["401000001", "401000003", "401000004"]);
+  });
+
+  it("fails loudly on a part of the season it does not know", async () => {
+    const body = await broken("scoreboard", (b) => {
+      b.events[0].season.type = 9;
+    });
+    const error = await rejection(providerReturning(body).provider.getGames("2026-12-04"));
+    expect(error.kind).toBe("invalid_response");
+    expect(error.message).toContain("season type: 9");
   });
 
   it("fails loudly on a game state it does not know", async () => {

@@ -1,22 +1,77 @@
 import { serve } from "@hono/node-server";
 import { createApp } from "./app.ts";
+import { createAuth, resolveAuthSecret } from "./auth.ts";
 import { createDb } from "./db/client.ts";
+import { chooseMailer, createOutbox } from "./email/index.ts";
 import { loadEnv } from "./env.ts";
+import { startIngestion } from "./ingest/index.ts";
+import { createLeagueService } from "./leagues/service.ts";
 import { MIGRATIONS_DIR } from "./paths.ts";
+import { createProvider } from "./providers/index.ts";
 
 const env = loadEnv();
 const database = createDb(env.DATABASE_URL);
 
 await database.migrate(MIGRATIONS_DIR);
 
-const app = createApp({ pingDb: database.ping, staticDir: env.STATIC_DIR });
+const mailer = chooseMailer(env);
+const outbox = mailer ? createOutbox(mailer) : null;
+
+const auth = createAuth({
+  db: database.db,
+  secret: await resolveAuthSecret(database.db, env.AUTH_SECRET),
+  appUrl: env.APP_URL,
+  trustedOrigins: env.TRUSTED_ORIGINS,
+  trustedProxies: env.TRUSTED_PROXIES,
+  sendEmail: outbox?.queue,
+});
+
+const app = createApp({
+  pingDb: database.ping,
+  staticDir: env.STATIC_DIR,
+  authHandler: auth.handler,
+  getUser: auth.getUser,
+  trustedOrigins: [env.APP_URL, ...env.TRUSTED_ORIGINS],
+  emailEnabled: mailer !== null,
+  leagues: createLeagueService(database.db),
+});
 
 const server = serve({ fetch: app.fetch, port: env.PORT }, ({ port }) => {
   console.log(`tmmaculate API listening on http://localhost:${port}`);
+  console.log(`Sign-in works from ${[env.APP_URL, ...env.TRUSTED_ORIGINS].join(" and ")}`);
 });
+
+const ingestion =
+  env.STATS_PROVIDER === "none"
+    ? null
+    : startIngestion({
+        db: database.db,
+        provider: createProvider(env.STATS_PROVIDER),
+        livePollMs: env.LIVE_POLL_SECONDS * 1000,
+      });
+console.log(
+  ingestion
+    ? `NBA data: syncing from ${env.STATS_PROVIDER}`
+    : "NBA data: off (set STATS_PROVIDER to turn it on)",
+);
+
+if (mailer) {
+  console.log(`Email: ${mailer.description}`);
+  // A wrong host or password should show now, not when someone needs a reset.
+  mailer.check?.().catch((error: unknown) => {
+    const reason = error instanceof Error ? error.message : String(error);
+    console.error(`Email: the mail server is not usable: ${reason}`);
+  });
+} else {
+  console.log(
+    "Email: off (set SMTP_HOST to turn it on). Addresses are not verified and passwords cannot be reset.",
+  );
+}
 
 async function shutdown() {
   server.close();
+  await outbox?.idle();
+  await ingestion?.stop();
   await database.close();
   process.exit(0);
 }

@@ -7,7 +7,7 @@ export function createDb(url: string) {
   // Postgres NOTICE messages (e.g. "relation already exists, skipping" from the
   // migrator) are not worth logging.
   const sql = postgres(url, { onnotice: () => {} });
-  const db = drizzle(sql, { schema });
+  const db = drizzle(sql, { schema, casing: "snake_case" });
   return {
     db,
     /** Throws if the database cannot be reached. */
@@ -20,3 +20,6 @@ export function createDb(url: string) {
 }
 
 export type Db = ReturnType<typeof createDb>["db"];
+
+/** A transaction handle, as passed to the callback of `db.transaction`. */
+export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];

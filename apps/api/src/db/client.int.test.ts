@@ -2,6 +2,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { createApp } from "../app.ts";
 import { loadEnv } from "../env.ts";
 import { MIGRATIONS_DIR } from "../paths.ts";
+import { signedOutDeps } from "../testing.ts";
 import { createDb } from "./client.ts";
 
 const database = createDb(loadEnv().DATABASE_URL);
@@ -19,7 +20,8 @@ describe("database", () => {
   });
 
   it("makes the health endpoint report ok", async () => {
-    const res = await createApp({ pingDb: database.ping }).request("/api/v1/health");
+    const app = createApp({ ...signedOutDeps(), pingDb: database.ping });
+    const res = await app.request("/api/v1/health");
     expect(await res.json()).toEqual({ status: "ok", database: "up" });
   });
 });

@@ -1,0 +1,113 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { type FormEvent, useState } from "react";
+import { Link, Navigate, useNavigate, useParams } from "react-router";
+import { api, type League } from "../api.ts";
+import { draftOf, rulesOf, ScoringEditor } from "../scoring.tsx";
+import { useMe } from "../session.ts";
+import { ErrorNote, Field, LoadFailed, Loading } from "../ui.tsx";
+import { useLeague } from "./LeaguePage.tsx";
+
+function SettingsForm({ league }: { league: League }) {
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const [name, setName] = useState(league.name);
+  const [maxTeams, setMaxTeams] = useState(String(league.maxTeams));
+  const [scoring, setScoring] = useState(() => draftOf(league.scoringRules));
+
+  const save = useMutation({
+    mutationFn: () =>
+      api.updateLeague(league.id, {
+        name,
+        maxTeams: Number(maxTeams),
+        scoringRules: rulesOf(scoring),
+      }),
+    onSuccess: async (updated) => {
+      queryClient.setQueryData(["league", league.id], updated);
+      await queryClient.invalidateQueries({ queryKey: ["leagues"] });
+      navigate(`/leagues/${league.id}`);
+    },
+  });
+
+  const remove = useMutation({
+    mutationFn: () => api.deleteLeague(league.id),
+    onSuccess: async () => {
+      queryClient.removeQueries({ queryKey: ["league", league.id] });
+      await queryClient.invalidateQueries({ queryKey: ["leagues"] });
+      navigate("/");
+    },
+  });
+
+  function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    save.mutate();
+  }
+
+  return (
+    <>
+      <form onSubmit={onSubmit}>
+        <Field
+          label="League name"
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          maxLength={60}
+          required
+        />
+        <Field
+          label="Number of teams"
+          type="number"
+          min={Math.max(2, league.teams.length)}
+          max={30}
+          value={maxTeams}
+          onChange={(event) => setMaxTeams(event.target.value)}
+          required
+        />
+        <ScoringEditor draft={scoring} onChange={setScoring} />
+        <ErrorNote error={save.error} />
+        <p className="actions">
+          <button className="button primary" type="submit" disabled={save.isPending}>
+            Save settings
+          </button>
+          <Link className="button" to={`/leagues/${league.id}`}>
+            Cancel
+          </Link>
+        </p>
+      </form>
+
+      <section>
+        <h2>Delete this league</h2>
+        <p>This removes the league and every team in it for good.</p>
+        <ErrorNote error={remove.error} />
+        <button
+          className="button danger"
+          type="button"
+          disabled={remove.isPending}
+          onClick={() => {
+            if (window.confirm(`Delete ${league.name} for everyone? This can't be undone.`)) {
+              remove.mutate();
+            }
+          }}
+        >
+          Delete league
+        </button>
+      </section>
+    </>
+  );
+}
+
+export function LeagueSettings() {
+  const leagueId = Number(useParams().leagueId);
+  const me = useMe().data;
+  const league = useLeague(leagueId);
+
+  if (league.error) return <LoadFailed error={league.error} />;
+  if (!league.data || !me) return <Loading />;
+  // Only the commissioner has settings to change; the API refuses anyone else.
+  if (league.data.commissionerId !== me.id) return <Navigate to={`/leagues/${leagueId}`} replace />;
+
+  return (
+    <>
+      <h1>{league.data.name} settings</h1>
+      <SettingsForm league={league.data} />
+    </>
+  );
+}

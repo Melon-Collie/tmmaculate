@@ -6,6 +6,8 @@ export type GetJson = (url: string) => Promise<unknown>;
 export interface HttpOptions {
   fetch?: typeof globalThis.fetch;
   timeoutMs?: number;
+  /** Start requests at least this far apart, queueing any that come sooner. */
+  minIntervalMs?: number;
 }
 
 /**
@@ -16,8 +18,17 @@ export interface HttpOptions {
 export function createGetJson({
   fetch = globalThis.fetch,
   timeoutMs = 10_000,
+  minIntervalMs = 0,
 }: HttpOptions = {}): GetJson {
+  let nextStart = 0;
+
   return async (url) => {
+    const start = Math.max(Date.now(), nextStart);
+    nextStart = start + minIntervalMs;
+    if (start > Date.now()) {
+      await new Promise((resolve) => setTimeout(resolve, start - Date.now()));
+    }
+
     let res: Response;
     try {
       res = await fetch(url, {

@@ -4,6 +4,9 @@
   "private": true,
   "license": "AGPL-3.0-only",
   "type": "module",
+  "exports": {
+    "./contract": "./src/contract.ts"
+  },
   "scripts": {
     "dev": "tsx watch --env-file-if-exists=../../.env src/index.ts",
     "build": "tsdown",
@@ -13,14 +16,18 @@
     "test:int": "vitest run --config vitest.int.config.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx --env-file-if-exists=../../.env src/migrate.ts",
-    "probe": "tsx scripts/probe-provider.ts"
+    "probe": "tsx scripts/probe-provider.ts",
+    "sync": "tsx --env-file-if-exists=../../.env scripts/sync.ts"
   },
   "dependencies": {
+    "@better-auth/drizzle-adapter": "^1.7.29",
     "@hono/node-server": "^2.1.11",
     "@hono/zod-openapi": "^1.6.0",
     "@tmmaculate/scoring": "workspace:*",
+    "better-auth": "^1.7.29",
     "drizzle-orm": "^0.45.4",
     "hono": "^4.13.23",
+    "nodemailer": "^10.6.3",
     "postgres": "^4.2.0",
     "zod": "^4.6.7"
   },

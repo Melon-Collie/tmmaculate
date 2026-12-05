@@ -2,6 +2,7 @@ import type { NbaStatKey, StatLine } from "@tmmaculate/scoring";
 import { z } from "zod";
 import { createGetJson, type GetJson } from "./http.ts";
 import {
+  type GameStage,
   type GameStatus,
   type InjuryStatus,
   type ProviderBoxScore,
@@ -10,6 +11,7 @@ import {
   type ProviderInjury,
   type ProviderPlayer,
   type ProviderPlayerLine,
+  type ProviderSeason,
   type ProviderTeam,
   type StatsProvider,
 } from "./types.ts";
@@ -73,12 +75,27 @@ const CompetitorSchema = z.object({
 });
 
 const ScoreboardSchema = z.object({
+  leagues: z
+    .array(
+      z.object({
+        season: z.object({ year: z.number().int(), startDate: z.string(), endDate: z.string() }),
+      }),
+    )
+    .min(1),
   events: z.array(
     z.object({
       id: z.string(),
       date: z.string(),
+      season: z.object({ year: z.number().int(), type: z.number() }),
       status: StatusSchema,
-      competitions: z.array(z.object({ competitors: z.array(CompetitorSchema) })).min(1),
+      competitions: z
+        .array(
+          z.object({
+            type: z.object({ abbreviation: z.string().optional() }).optional(),
+            competitors: z.array(CompetitorSchema),
+          }),
+        )
+        .min(1),
     }),
   ),
 });
@@ -163,6 +180,38 @@ function toGameStatus(status: z.infer<typeof StatusSchema>): GameStatus {
   throw new ProviderError("invalid_response", `ESPN game status is unknown: ${name} (${state})`);
 }
 
+/** ESPN's season type numbers. 4 is the off-season, which has no games. */
+const STAGES: Record<number, GameStage> = {
+  1: "preseason",
+  2: "regular",
+  3: "playoffs",
+  5: "play_in",
+};
+
+/** ESPN files the cup final under the regular season; only this marks it. */
+const CUP_FINAL = "CC";
+const ALL_STAR = "ALLSTAR";
+
+function toGameStage(seasonType: number, competitionType: string | undefined, gameRef: string) {
+  const stage = STAGES[seasonType];
+  if (!stage) {
+    throw new ProviderError(
+      "invalid_response",
+      `ESPN game ${gameRef} has an unknown season type: ${seasonType}`,
+    );
+  }
+  return stage === "regular" && competitionType === CUP_FINAL ? "cup_final" : stage;
+}
+
+const easternDay = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" });
+
+function scoreboardUrl(day: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+    throw new TypeError(`Expected a day as YYYY-MM-DD, got "${day}"`);
+  }
+  return `${BASE_URL}/scoreboard?dates=${day.replaceAll("-", "")}`;
+}
+
 function toIsoUtc(text: string, what: string): string {
   const date = new Date(text);
   if (Number.isNaN(date.getTime())) {
@@ -170,6 +219,16 @@ function toIsoUtc(text: string, what: string): string {
   }
   return date.toISOString();
 }
+
+/** ESPN's abbreviations that differ from the standard NBA tricodes. */
+const STANDARD_ABBREVIATIONS: Record<string, string> = {
+  GS: "GSW",
+  NO: "NOP",
+  NY: "NYK",
+  SA: "SAS",
+  UTAH: "UTA",
+  WSH: "WAS",
+};
 
 /** ESPN stat keys that hold a single count. */
 const SINGLE_STATS: Record<string, NbaStatKey> = {
@@ -261,7 +320,7 @@ export function createEspnProvider({
         sport.leagues.flatMap((league) =>
           league.teams.map(({ team }) => ({
             ref: team.id,
-            abbreviation: team.abbreviation,
+            abbreviation: STANDARD_ABBREVIATIONS[team.abbreviation] ?? team.abbreviation,
             location: team.location,
             name: team.name,
           })),
@@ -282,15 +341,33 @@ export function createEspnProvider({
       }));
     },
 
-    async getGames(day): Promise<ProviderGame[]> {
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) {
-        throw new TypeError(`Expected a day as YYYY-MM-DD, got "${day}"`);
-      }
-      const url = `${BASE_URL}/scoreboard?dates=${day.replaceAll("-", "")}`;
-      const body = parse(ScoreboardSchema, await getJson(url), "scoreboard");
+    async getSeason(day): Promise<ProviderSeason> {
+      // Every scoreboard response describes the season its day falls in.
+      const body = parse(ScoreboardSchema, await getJson(scoreboardUrl(day)), "scoreboard");
+      const season = body.leagues[0]?.season;
+      if (!season) throw new ProviderError("invalid_response", "ESPN scoreboard has no season");
+      const toDay = (text: string, what: string) =>
+        easternDay.format(new Date(toIsoUtc(text, `season ${what}`)));
+      return {
+        year: season.year,
+        startDay: toDay(season.startDate, "start"),
+        endDay: toDay(season.endDate, "end"),
+      };
+    },
 
-      return body.events.map((event) => {
-        const competitors = event.competitions[0]?.competitors ?? [];
+    async getGames(day): Promise<ProviderGame[]> {
+      const body = parse(ScoreboardSchema, await getJson(scoreboardUrl(day)), "scoreboard");
+
+      return body.events.flatMap((event) => {
+        const competition = event.competitions[0];
+        const competitors = competition?.competitors ?? [];
+        // All-Star games are between made-up teams and count for nothing.
+        if (competition?.type?.abbreviation === ALL_STAR) return [];
+        // Playoff and cup games are listed before their teams are decided,
+        // with placeholder teams whose ids are negative. Leave those out; the
+        // game appears once ESPN fills the teams in.
+        if (competitors.some((c) => !/^\d+$/.test(c.team.id))) return [];
+
         const home = competitors.find((c) => c.homeAway === "home");
         const away = competitors.find((c) => c.homeAway === "away");
         if (!home || !away) {
@@ -303,6 +380,8 @@ export function createEspnProvider({
         const started = status === "live" || status === "final";
         return {
           ref: event.id,
+          season: event.season.year,
+          stage: toGameStage(event.season.type, competition?.type?.abbreviation, event.id),
           startsAt: toIsoUtc(event.date, `start time of game ${event.id}`),
           status,
           homeTeamRef: home.team.id,
@@ -311,7 +390,7 @@ export function createEspnProvider({
           awayScore: started ? count(away.score, `away score of game ${event.id}`) : null,
           period: status === "live" ? (event.status.period ?? null) : null,
           clock: status === "live" ? (event.status.displayClock ?? null) : null,
-        };
+        } satisfies ProviderGame;
       });
     },
 

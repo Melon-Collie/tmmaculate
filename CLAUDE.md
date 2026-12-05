@@ -19,12 +19,29 @@ and `CONTRIBUTING.md` for conventions.
 
 - `apps/api`: Hono API. `src/app.ts` builds the app from injected dependencies
   (so tests need no database); `src/index.ts` wires the real ones.
+- `apps/api/src/auth.ts`: accounts and sessions (Better Auth, under
+  `/api/auth`). `src/leagues/service.ts` holds the league rules (who may see
+  and change what) and throws `LeagueError`; `src/routes/` only translates
+  HTTP. `src/contract.ts` has the response types the web app imports as
+  `@tmmaculate/api/contract`; keep it free of runtime imports.
+- `apps/api/src/email`: SMTP sending (`mailer.ts`) and the texts of the emails
+  (`messages.ts`). Code sends through the `Outbox`, which never waits or
+  throws. With no `SMTP_HOST`, development prints emails to the API's log and
+  production has no email at all.
 - `apps/api/src/providers`: NBA data sources behind the `StatsProvider`
   interface. Tests use the synthetic fixtures in `fixtures/`; never commit
   real provider responses. `pnpm --filter @tmmaculate/api probe` runs the
   ESPN adapter against the real API (in a cloud session, prefix it with
   `NODE_USE_ENV_PROXY=1`).
-- `apps/web`: React and Vite single-page app.
+- `apps/api/src/ingest`: copies provider data into our tables. `sync.ts` has
+  the single syncs, `tasks.ts` decides what is due (live poll, corrections,
+  backfill), `scheduler.ts` runs jobs on timers, and `index.ts` wires them up when `STATS_PROVIDER` is not `none`
+  (the default, so `pnpm dev` contacts no provider unless `.env` says so).
+  `pnpm --filter @tmmaculate/api sync [day [day]]` runs it against ESPN and
+  the database in `.env` (same proxy prefix in a cloud session).
+- `apps/web`: React and Vite single-page app. React Router (declarative) and
+  TanStack Query; `src/api.ts` is the only place that calls `fetch`, and
+  `src/pages/` has one file per screen.
 - `packages/scoring`: pure scoring rules and math, used by both apps.
 
 ## Things that will bite
@@ -37,6 +54,15 @@ and `CONTRIBUTING.md` for conventions.
 - pnpm rejects packages published in the last day and blocks install scripts
   not listed under `allowBuilds` in `pnpm-workspace.yaml`. Pick an older
   version instead of excluding a package from the policy.
+- Integration test files share one database. They run one file at a time and
+  each must truncate what it uses in `beforeEach`.
+- Better Auth skips its origin and CSRF checks when `NODE_ENV` is `test`
+  unless `disableOriginCheck: false` is set, which `auth.ts` does. Keep it.
+- A request that changes something and carries an `Origin` header not in
+  `APP_URL` or `TRUSTED_ORIGINS` gets 403. Tests send `TEST_ORIGIN` from
+  `apps/api/src/testing.ts`.
+- `openapi-typescript` does not run on TypeScript 7; that is why the web app
+  uses the hand-kept types in `contract.ts`.
 - Every API route goes through `createRoute` so it lands in the OpenAPI
   document; errors use the `ErrorSchema` shape in `apps/api/src/app.ts`.
 

@@ -8,22 +8,43 @@ something real.
 Monorepo, strict TypeScript, lint, tests, CI, Docker image, compose file,
 database migrations, generated OpenAPI document.
 
-## 1. Accounts and leagues
+## 1. Accounts and leagues (done, basic)
 
-- Choose and add authentication.
-- Create a league, invite people, join a league, name a team.
-- League settings model (sport, team count, roster slots, scoring rules).
+- Done: accounts with email and password (Better Auth).
+- Done: create a league, invite people by link, join and name a team, rename
+  or leave, and commissioner settings (name, size, scoring rules).
+- Done: plain, mobile-friendly screens for all of it.
+- Done: email over SMTP, to confirm an address and to reset a forgotten
+  password.
+- Done: an account page to change your display name and your password.
 
-## 2. NBA data
+Left for when they are needed:
 
-- Done: provider research, the `StatsProvider` interface and an ESPN adapter
-  (teams, rosters, games, box scores, injuries).
-- Tables for teams, players and games with our own ids, and a mapping from
-  each provider's ids to them.
-- Ingest teams, players and the schedule.
-- Ingest box scores, first after games finish, then live by polling.
-- Detect and record stat corrections after games end.
-- balldontlie adapter.
+- Changing the email address of an account.
+- Roster slots in the league settings (milestone 4).
+- Handing a league to another commissioner.
+- A visual design.
+
+## 2. NBA data (done, on ESPN)
+
+- Done: provider research, the `StatsProvider` interface and an ESPN adapter.
+- Done: tables with our own ids and provider-id mappings, and a log of stat
+  corrections.
+- Done: the server keeps the data current by itself (`STATS_PROVIDER`):
+  rosters, schedule and injuries on timers, games in progress every 30
+  seconds, and finished games again for a week to pick up corrections.
+- Done: a new install backfills the season so far, and gaps left by downtime
+  are repaired.
+- Done: games are tagged by season and stage (preseason, regular, cup final,
+  play-in, playoffs).
+
+Left for when they are needed:
+
+- A balldontlie adapter, and matching its players to the ones we have. Needs
+  a paid key to build against, and the decision of which provider the public
+  instance runs on (see [architecture.md](architecture.md)).
+- Normalized positions. ESPN's labels are stored as they come; roster slots
+  (milestone 4) will say what is needed.
 
 ## 3. Scoring
 

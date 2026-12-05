@@ -14,22 +14,27 @@
 
 ## What is decided
 
-| Area            | Choice                                 | Why                                                                              |
-| --------------- | -------------------------------------- | -------------------------------------------------------------------------------- |
-| Language        | TypeScript, strict, everywhere         | One language for API, web, scoring and the later React Native apps.              |
-| Repo            | pnpm workspace monorepo                | Shared packages without publishing; one lockfile.                                |
-| API             | [Hono](https://hono.dev) on Node       | Small, fast, standard `Request`/`Response`, runs anywhere.                       |
-| API contract    | zod schemas via `@hono/zod-openapi`    | One schema validates requests, types handlers and produces the OpenAPI document. |
-| Database        | Postgres                               | Concurrent writes (drafts, waivers), strong constraints, every host offers it.   |
-| DB access       | Drizzle ORM and drizzle-kit migrations | Typed SQL, plain SQL migration files checked into the repo.                      |
-| NBA data        | Provider adapters behind one interface | Every source is unofficial, paid or restricted, so the source must be swappable. |
-| Web             | React and Vite, single-page app        | Largest contributor pool; skills and code carry to React Native.                 |
-| Lint and format | Biome                                  | One fast tool, one config.                                                       |
-| Tests           | Vitest                                 | Same runner for every package.                                                   |
-| Packaging       | One Docker image                       | The API serves the built web app, so there is one thing to run.                  |
-| CI              | GitHub Actions                         | Free for public repos.                                                           |
-| License         | AGPL-3.0                               | Hosted forks must stay open.                                                     |
-| First sport     | NBA                                    | Scoring and data model stay sport-agnostic where that is cheap.                  |
+| Area            | Choice                                   | Why                                                                              |
+| --------------- | ---------------------------------------- | -------------------------------------------------------------------------------- |
+| Language        | TypeScript, strict, everywhere           | One language for API, web, scoring and the later React Native apps.              |
+| Repo            | pnpm workspace monorepo                  | Shared packages without publishing; one lockfile.                                |
+| API             | [Hono](https://hono.dev) on Node         | Small, fast, standard `Request`/`Response`, runs anywhere.                       |
+| API contract    | zod schemas via `@hono/zod-openapi`      | One schema validates requests, types handlers and produces the OpenAPI document. |
+| Database        | Postgres                                 | Concurrent writes (drafts, waivers), strong constraints, every host offers it.   |
+| DB access       | Drizzle ORM and drizzle-kit migrations   | Typed SQL, plain SQL migration files checked into the repo.                      |
+| NBA data        | Provider adapters behind one interface   | Every source is unofficial, paid or restricted, so the source must be swappable. |
+| Data refresh    | Scheduler inside the API process         | Nothing extra to run. Revisit when there is more than one instance.              |
+| Accounts        | [Better Auth](https://better-auth.com)   | Maintained sign-in code that keeps users and sessions in our own Postgres.       |
+| Email           | SMTP through Nodemailer                  | Every mail provider speaks it, so no self-hoster is tied to one company.         |
+| Web             | React and Vite, single-page app          | Largest contributor pool; skills and code carry to React Native.                 |
+| Web routing     | React Router, declarative mode           | Plain client-side routes; nothing to configure on the server.                    |
+| Web data        | TanStack Query over a small fetch client | Caching and refetching without a state library; types shared with the API.       |
+| Lint and format | Biome                                    | One fast tool, one config.                                                       |
+| Tests           | Vitest                                   | Same runner for every package.                                                   |
+| Packaging       | One Docker image                         | The API serves the built web app, so there is one thing to run.                  |
+| CI              | GitHub Actions                           | Free for public repos.                                                           |
+| License         | AGPL-3.0                                 | Hosted forks must stay open.                                                     |
+| First sport     | NBA                                      | Scoring and data model stay sport-agnostic where that is cheap.                  |
 
 ## How the pieces fit
 
@@ -46,6 +51,64 @@ browser ──▶ app container ──▶ Postgres
   need no build step of their own.
 - The API applies pending migrations on startup, then starts listening.
   Self-hosters upgrade by pulling a new image.
+
+## Accounts and leagues
+
+- **Sign-in is email and password, with a session cookie.** Better Auth
+  serves everything under `/api/auth` and owns the `users`, `sessions`,
+  `accounts` and `verifications` tables (`apps/api/src/auth.ts`). Passwords
+  are stored hashed. Its own endpoint reference is at `/api/auth/reference`.
+- **A display name is 1 to 60 characters**, with spaces tidied, whether set
+  at sign-up or changed later; `auth.ts` enforces it for both. It is what
+  other people in a league see.
+- **Changing a password needs the current one** and signs the account out
+  everywhere except the browser that made the change.
+- **Email goes out over SMTP** (Nodemailer, `apps/api/src/email/`), so any
+  mail provider or a self-hoster's own server works. It is used for two
+  things: confirming an address and resetting a forgotten password.
+- **Confirming an address is asked for, not required.** A new account is
+  signed in at once and can create or join leagues; a banner reminds it to
+  open the emailed link (good for 24 hours) and can send another. Friends
+  following an invite link should not have to detour through their inbox.
+- **A reset link works for one hour and once.** Using it signs the account out
+  everywhere and counts as confirming the address, since the link went to its
+  inbox. Asking for one answers the same whether or not the address has an
+  account, and does not wait for the mail server, so neither the answer nor
+  its timing tells who is registered.
+- **Emails hold nothing a user typed**, so an account cannot be used to send
+  someone else its own words under our name. One address gets at most five
+  emails an hour, counted in memory.
+- **Without a mail server there is no email.** A production server with no
+  `SMTP_HOST` verifies nothing and cannot reset passwords, and the web app
+  hides both (`GET /api/v1/instance` says which). In development, emails are
+  printed to the API's log instead, so the links can be followed.
+- **Nothing to configure for a fresh install.** The secret that signs sessions
+  is generated on first start and kept in the database (`instance_secrets`),
+  unless `AUTH_SECRET` is set.
+- **Requests that change something must come from the app's own address.**
+  A browser sends an `Origin` header with them; if it is not `APP_URL` or one
+  of `TRUSTED_ORIGINS`, the API answers 403. That is what stops another site
+  from acting as a signed-in visitor. A self-hosted copy opened at any address
+  other than `http://localhost:PORT` must set `APP_URL`. Requests without an
+  `Origin` header (scripts, curl) are let through; they carry no browser's
+  cookies.
+- **Sign-in attempts are rate limited per client address** in production. The
+  address is the connection's, or the `X-Forwarded-For` one when
+  `TRUSTED_PROXIES` names the reverse proxy in front.
+- **A league is private to its members.** To everyone else its id answers
+  404, the same as one that does not exist. The rules of who may do what live
+  in `apps/api/src/leagues/service.ts`; the routes only translate HTTP.
+- **Joining is by invite link.** The link holds a random code. Anyone with it
+  can see the league's name and size and, while there is room, join. The
+  commissioner can replace the code, which turns old links off.
+- **One team per person per league**, and team names are unique within a
+  league regardless of case. Changes to a league's teams take a row lock on
+  the league, so two people cannot take the last spot.
+- **A league's scoring rules are stored with it** as the JSON object
+  `packages/scoring` consumes.
+- **The web app and the API share response types**
+  (`apps/api/src/contract.ts`), so a changed response fails the web app's
+  typecheck. The OpenAPI document stays the contract for everyone else.
 
 ## NBA data
 
@@ -74,6 +137,86 @@ follows from it:
   matchups and fantasy points are ours to publish. Bulk box scores are not,
   under every licensed provider's terms.
 
+### How NBA data is stored
+
+- **Our own ids everywhere.** `teams`, `players` and `games` have ids we
+  assign. Each provider's id for the same thing lives in a mapping table
+  (`team_external_ids` and so on), so adding or switching a provider adds
+  rows and never rewrites ids.
+- **One stat line per player per game** in `player_game_stats`, holding the
+  current truth. The counting stats are a JSON object in the shape
+  `packages/scoring` consumes, so a new category needs no migration.
+- **Corrections are logged, live updates are not.** A line changes freely
+  while its game is live. Once it has been stored from a final box score, any
+  later change is also written to `stat_corrections` with the values before
+  and after.
+- **Syncs are repeatable and all-or-nothing** (`apps/api/src/ingest/sync.ts`).
+  Each fetches first and applies the result in one transaction; a rerun with
+  nothing new writes nothing.
+- **Fantasy points are never stored with the stats.** They are computed from
+  a stat line and a league's rules, so changing rules or receiving a
+  correction cannot leave stale points behind.
+- **Every game is tagged with its season and stage**: preseason, regular,
+  cup final, play-in or playoffs. All of them are stored with their box
+  scores, and what counts for fantasy is decided when scoring, not when
+  loading. The cup final is its own stage because it is the one cup game the
+  league does not count as a regular season game. All-Star games and
+  preseason games against clubs from outside the league are not stored.
+- **Injuries are the current report only** (`player_injuries`): one row per
+  listed player, removed when the provider stops listing them. No history.
+
+Not built yet: a second provider's players are not matched to existing ones
+(teams are, by name), and a stat line that a provider later removes stays
+stored.
+
+### How NBA data is kept current
+
+Set `STATS_PROVIDER=espn` and the API process does the syncing itself
+(`apps/api/src/ingest/index.ts`). The default is `none`, so a fresh install
+contacts no provider until its operator chooses one.
+
+| Job         | Runs                    | What it does                                                  |
+| ----------- | ----------------------- | ------------------------------------------------------------- |
+| reference   | daily                   | Teams and every roster.                                       |
+| schedule    | every 6 hours           | Games from yesterday to two weeks ahead.                      |
+| live        | every 30 seconds        | Scores and box scores of games in progress or about to start. |
+| corrections | hourly, per game as due | Finished games again for 8 days, to pick up stat corrections. |
+| injuries    | every 15 minutes        | The league-wide injury report.                                |
+| catch-up    | every 15 seconds        | Whatever the jobs above do not reach. Usually nothing.        |
+
+- **A new install backfills itself.** The catch-up job loads the season's
+  whole schedule from the first day of preseason, then the box score of every
+  finished game that has none, newest first. It makes at most 20 requests per
+  run so the live job still gets its turn, and it records how far the schedule
+  has got in `season_schedules`, so a restart carries on. From an empty
+  database in December that is about 700 requests and ten minutes.
+- **It also repairs gaps.** If the server was off while games were played,
+  catch-up notices the games still marked as scheduled, refreshes those days
+  and fetches the box scores. Once nothing is missing it makes one request a
+  day, to learn which season it is.
+- **The live job is silent when nothing is on.** It asks the database which
+  games are live, about to tip off, or finished without a final box score. If
+  there are none it makes no requests. During games it costs one scoreboard
+  request per game day and one box score request per game, each poll.
+- **Jobs run one at a time**, in the order they come due, so two never write
+  the same rows at once. On a first start that is the order of the table
+  above.
+- **A restart does not repeat the slow jobs.** The reference and schedule jobs
+  record their last success in `job_runs` and wait out the rest of their
+  interval after a restart.
+- **Failures back off.** A failed job retries after a minute, doubling up to
+  half an hour. A provider that is blocking us (403, 429) is left alone for
+  half an hour at once. One game's box score failing does not hold up the
+  other games; in catch-up, a game or day that keeps failing is retried less
+  and less often, down to once a day.
+- **One instance only.** Nothing coordinates schedulers across processes.
+  Running two would double the requests, though the syncs themselves stay
+  correct because each is one transaction. Moving the jobs to a Postgres-backed
+  queue is the fix when it is needed.
+
+`pnpm --filter @tmmaculate/api sync` still runs the same syncs by hand, for a
+one-off repair or to load a few days without starting the server.
+
 ## What is not decided yet
 
 Each of these is deliberately left open until a feature needs it.
@@ -82,11 +225,14 @@ Each of these is deliberately left open until a feature needs it.
 - **Which provider the public instance runs on**: ESPN or balldontlie. Decide
   before opening it up, once balldontlie has answered whether its cheaper tier
   updates during games and ESPN's stability has been watched for a while.
-- **Authentication.** Library, session model, and how API tokens work.
+- **API tokens.** How scripts and other apps sign in. Today only the browser
+  session cookie does.
 - **Realtime transport** for live drafts and scoring (WebSockets or
   server-sent events).
-- **Background jobs** (stat ingestion, waivers, lineup locks): in-process
-  scheduler or a Postgres-backed queue.
-- **Web app libraries**: router, data fetching, styling and component system.
+- **Background jobs beyond data refresh** (waivers, lineup locks): these must
+  run exactly once, so they likely need a Postgres-backed queue instead of the
+  in-process scheduler.
+- **Web app styling**: the screens use one plain stylesheet. A design and a
+  component system come later.
 - **API docs UI.** The OpenAPI document is served today; a browsable reference
   is not.

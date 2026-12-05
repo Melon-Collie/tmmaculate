@@ -16,12 +16,16 @@ export interface StatsProvider {
 
   getTeams(): Promise<ProviderTeam[]>;
 
+  /** The season that `day` (`YYYY-MM-DD`) falls in, or the latest one if between seasons. */
+  getSeason(day: string): Promise<ProviderSeason>;
+
   /** Players currently on a team. */
   getRoster(teamRef: string): Promise<ProviderPlayer[]>;
 
   /**
    * Games on one league game day, as `YYYY-MM-DD` in US Eastern time (a 10pm
-   * Pacific tip-off belongs to that same day, not the next one).
+   * Pacific tip-off belongs to that same day, not the next one). Games whose
+   * teams are not decided yet are left out, and so are All-Star games.
    */
   getGames(day: string): Promise<ProviderGame[]>;
 
@@ -56,10 +60,27 @@ export interface ProviderPlayer {
   birthDate: string | null;
 }
 
+export interface ProviderSeason {
+  /** The year the season ends in: 2027 for 2026-27. */
+  year: number;
+  /** First and last day that can have a game, preseason and playoffs included. */
+  startDay: string;
+  endDay: string;
+}
+
+/**
+ * Which part of the season a game belongs to. The cup final is separate
+ * because it is the one cup game that does not count as a regular season game.
+ */
+export type GameStage = "preseason" | "regular" | "cup_final" | "play_in" | "playoffs";
+
 export type GameStatus = "scheduled" | "live" | "final" | "postponed" | "cancelled";
 
 export interface ProviderGame {
   ref: string;
+  /** The year the season ends in: 2027 for 2026-27. */
+  season: number;
+  stage: GameStage;
   /** Scheduled tip-off, ISO 8601 in UTC. */
   startsAt: string;
   status: GameStatus;
