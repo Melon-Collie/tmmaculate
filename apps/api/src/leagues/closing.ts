@@ -1,0 +1,190 @@
+// Closing a league's weeks. When a week closes, every lineup slot still empty
+// is filled with the best last games of players nobody locked, and the week
+// is marked closed.
+//
+// Nothing runs at the moment a week closes. The next request that reads or
+// changes the league's lineups or rosters closes whatever is due first, under
+// the league's row lock, so the result is the same as if it had happened on
+// time: a roster cannot change between the close and the fill.
+import { type ScoringRules, scoreStatLine } from "@tmmaculate/scoring";
+import { and, between, eq, inArray, max } from "drizzle-orm";
+import type { Tx } from "../db/client.ts";
+import {
+  fantasyTeams,
+  games,
+  type leagues,
+  leagueWeeks,
+  lineupLocks,
+  playerGameStats,
+  players,
+  rosterPlayers,
+} from "../db/schema.ts";
+import { fillOpenSlots, SLOT_ORDER, toPosition } from "./positions.ts";
+import { addDays, lastClosedWeek, lastDayOf, weekOf } from "./weeks.ts";
+
+const EASTERN_DAY = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" });
+
+type LeagueRow = typeof leagues.$inferSelect;
+
+/** The first week a league can have lineups for: the one it was created in. */
+export const firstWeekOf = (league: Pick<LeagueRow, "createdAt">) =>
+  weekOf(EASTERN_DAY.format(league.createdAt));
+
+/** At most this many weeks are closed in one go, for a league nobody opened in a year. */
+const MAX_WEEKS_AT_ONCE = 60;
+
+/** Whether the league has a week that should be closed and is not yet. */
+export async function hasWeeksToClose(
+  tx: Pick<Tx, "select">,
+  league: LeagueRow,
+  now: Date,
+): Promise<boolean> {
+  const due = lastClosedWeek(now);
+  if (firstWeekOf(league) > due) return false;
+  const [latest] = await tx
+    .select({ week: max(leagueWeeks.week) })
+    .from(leagueWeeks)
+    .where(eq(leagueWeeks.leagueId, league.id));
+  return !latest?.week || latest.week < due;
+}
+
+/**
+ * Closes every week of the league that is due. The caller must hold the
+ * league's row lock.
+ */
+export async function closeDueWeeks(tx: Tx, league: LeagueRow, now: Date): Promise<void> {
+  const due = lastClosedWeek(now);
+  const [latest] = await tx
+    .select({ week: max(leagueWeeks.week) })
+    .from(leagueWeeks)
+    .where(eq(leagueWeeks.leagueId, league.id));
+  let week = latest?.week ? addDays(latest.week, 7) : firstWeekOf(league);
+  const earliest = addDays(due, -7 * (MAX_WEEKS_AT_ONCE - 1));
+  if (week < earliest) week = earliest;
+  for (; week <= due; week = addDays(week, 7)) {
+    await closeWeek(tx, league, week);
+  }
+}
+
+async function closeWeek(tx: Tx, league: LeagueRow, week: string): Promise<void> {
+  const roster = await tx
+    .select({
+      teamId: rosterPlayers.teamId,
+      playerId: rosterPlayers.playerId,
+      acquiredAt: rosterPlayers.acquiredAt,
+      position: players.position,
+      nbaTeamId: players.teamId,
+    })
+    .from(rosterPlayers)
+    .innerJoin(players, eq(players.id, rosterPlayers.playerId))
+    .where(eq(rosterPlayers.leagueId, league.id));
+
+  const fills = roster.length === 0 ? [] : await fillsFor(tx, league, week, roster);
+  if (fills.length > 0) await tx.insert(lineupLocks).values(fills);
+  await tx.insert(leagueWeeks).values({ leagueId: league.id, week });
+}
+
+async function fillsFor(
+  tx: Tx,
+  league: LeagueRow,
+  week: string,
+  roster: {
+    teamId: number;
+    playerId: number;
+    acquiredAt: Date;
+    position: string | null;
+    nbaTeamId: number | null;
+  }[],
+) {
+  // Each NBA team's last finished game of the week.
+  const finished = await tx
+    .select({
+      id: games.id,
+      startsAt: games.startsAt,
+      homeTeamId: games.homeTeamId,
+      awayTeamId: games.awayTeamId,
+    })
+    .from(games)
+    .where(
+      and(
+        eq(games.stage, "regular"),
+        eq(games.status, "final"),
+        between(games.gameDay, week, lastDayOf(week)),
+      ),
+    )
+    .orderBy(games.startsAt);
+  const lastGame = new Map<number, { id: number; startsAt: Date }>();
+  for (const game of finished) {
+    lastGame.set(game.homeTeamId, game);
+    lastGame.set(game.awayTeamId, game);
+  }
+  if (lastGame.size === 0) return [];
+
+  const lines = await tx
+    .select({
+      gameId: playerGameStats.gameId,
+      playerId: playerGameStats.playerId,
+      didNotPlay: playerGameStats.didNotPlay,
+      stats: playerGameStats.stats,
+    })
+    .from(playerGameStats)
+    .where(
+      and(
+        inArray(playerGameStats.gameId, [...new Set([...lastGame.values()].map((g) => g.id))]),
+        inArray(
+          playerGameStats.playerId,
+          roster.map((row) => row.playerId),
+        ),
+      ),
+    );
+  const lineOf = new Map(lines.map((line) => [`${line.gameId}:${line.playerId}`, line]));
+
+  const locked = await tx
+    .select({
+      teamId: lineupLocks.teamId,
+      playerId: lineupLocks.playerId,
+      slot: lineupLocks.slot,
+    })
+    .from(lineupLocks)
+    .where(and(eq(lineupLocks.leagueId, league.id), eq(lineupLocks.week, week)));
+
+  const teams = await tx
+    .select({ id: fantasyTeams.id })
+    .from(fantasyTeams)
+    .where(eq(fantasyTeams.leagueId, league.id));
+
+  return teams.flatMap((team) => {
+    const mine = locked.filter((lock) => lock.teamId === team.id);
+    const open = { ...league.lineupSlots };
+    for (const slot of SLOT_ORDER) {
+      open[slot] = Math.max(0, open[slot] - mine.filter((lock) => lock.slot === slot).length);
+    }
+    const candidates = roster
+      .filter((row) => row.teamId === team.id)
+      .filter((row) => !mine.some((lock) => lock.playerId === row.playerId))
+      .flatMap((row) => {
+        const game = row.nbaTeamId === null ? undefined : lastGame.get(row.nbaTeamId);
+        // Only a game he was on this team for counts.
+        if (!game || row.acquiredAt > game.startsAt) return [];
+        const line = lineOf.get(`${game.id}:${row.playerId}`);
+        if (!line || line.didNotPlay) return [];
+        return [
+          {
+            id: row.playerId,
+            gameId: game.id,
+            position: toPosition(row.position),
+            points: scoreStatLine(line.stats, league.scoringRules as ScoringRules),
+          },
+        ];
+      });
+    return fillOpenSlots(open, candidates).map(({ slot, candidate }) => ({
+      leagueId: league.id,
+      teamId: team.id,
+      week,
+      slot,
+      playerId: candidate.id,
+      gameId: candidate.gameId,
+      auto: true,
+    }));
+  });
+}

@@ -98,7 +98,10 @@ describe("routing", () => {
       "/api/v1/leagues/{leagueId}/invite-code",
       "/api/v1/leagues/{leagueId}/moves",
       "/api/v1/leagues/{leagueId}/players",
+      "/api/v1/leagues/{leagueId}/scores",
       "/api/v1/leagues/{leagueId}/teams/{teamId}",
+      "/api/v1/leagues/{leagueId}/teams/{teamId}/lineup",
+      "/api/v1/leagues/{leagueId}/teams/{teamId}/lineup/locks",
       "/api/v1/leagues/{leagueId}/teams/{teamId}/players",
       "/api/v1/leagues/{leagueId}/teams/{teamId}/players/{playerId}",
       "/api/v1/me",
@@ -141,6 +144,9 @@ describe("signed out", () => {
     ["POST", "/api/v1/leagues/1/teams/1/players", { playerId: 1 }],
     ["DELETE", "/api/v1/leagues/1/teams/1/players/1"],
     ["GET", "/api/v1/leagues/1/moves"],
+    ["GET", "/api/v1/leagues/1/teams/1/lineup"],
+    ["POST", "/api/v1/leagues/1/teams/1/lineup/locks", { playerId: 1, gameId: 1, slot: "G" }],
+    ["GET", "/api/v1/leagues/1/scores"],
   ];
 
   it.each(requests)("%s %s answers 401", async (method, path, body) => {

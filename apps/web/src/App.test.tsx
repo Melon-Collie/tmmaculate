@@ -9,9 +9,12 @@ import type {
   Invite,
   League,
   LeaguePlayer,
+  LeagueScores,
   LeagueSummary,
+  LineupWeek,
   Me,
   RosterMove,
+  TeamLineup,
   TeamRoster,
 } from "./api.ts";
 import { describeTrigger } from "./scoring.tsx";
@@ -27,6 +30,7 @@ const LEAGUE: League = {
   sport: "nba",
   maxTeams: 10,
   rosterSize: 2,
+  lineupSlots: { G: 1, F: 0, C: 1, UTIL: 0 },
   scoringRules: {
     weights: { points: 1, rebounds: 1.2, turnovers: -1 },
     bonuses: [
@@ -44,6 +48,30 @@ const LEAGUE: League = {
   teams: [
     { id: 1, name: "Bricklayers", owner: { id: ANA.id, name: "Ana" }, playerCount: 1 },
     { id: 2, name: "Airballs", owner: { id: BEN.id, name: "Ben" }, playerCount: 0 },
+  ],
+};
+
+const THIS_WEEK: LineupWeek = {
+  start: "2026-11-30",
+  end: "2026-12-06",
+  closesAt: "2026-12-07T17:00:00.000Z",
+  closed: false,
+  previous: "2026-11-23",
+  next: null,
+};
+
+const SCORES: LeagueScores = {
+  week: THIS_WEEK,
+  teams: [
+    { id: 2, name: "Airballs", owner: { id: BEN.id, name: "Ben" }, total: 25, locked: 1, slots: 2 },
+    {
+      id: 1,
+      name: "Bricklayers",
+      owner: { id: ANA.id, name: "Ana" },
+      total: 0,
+      locked: 0,
+      slots: 2,
+    },
   ],
 };
 
@@ -95,6 +123,7 @@ function open(path: string, given: Record<string, Answer>) {
   const answers: Record<string, Answer> = {
     "GET /api/v1/instance": () => Response.json({ emailEnabled: true }),
     "GET /api/v1/leagues/7/moves": () => Response.json({ moves: [] }),
+    "GET /api/v1/leagues/7/scores": () => Response.json(SCORES),
     ...given,
   };
   const sent: { request: string; body: unknown }[] = [];
@@ -363,6 +392,7 @@ describe("league settings", () => {
           name: "Friday Night Hoops",
           maxTeams: 10,
           rosterSize: 2,
+          lineupSlots: { G: 1, F: 0, C: 1, UTIL: 0 },
           scoringRules: {
             weights: { points: 1, rebounds: 1.2, blocks: 3.5 },
             bonuses: LEAGUE.scoringRules.bonuses,
@@ -1001,6 +1031,224 @@ describe("rosters on the league page", () => {
     expect(latest?.textContent).toContain("by the commissioner");
     expect(earlier?.textContent).toContain("Bricklayers added Sam Fixture");
     expect(earlier?.textContent).not.toContain("commissioner");
+  });
+});
+
+describe("this week on the league page", () => {
+  it("lists each team's score so far, leading to its lineup", async () => {
+    const { user } = open("/leagues/7", {
+      "GET /api/v1/me": () => Response.json(ANA),
+      "GET /api/v1/leagues/7": () => Response.json(LEAGUE),
+      "GET /api/v1/leagues/7/teams/2/lineup": () => Response.json(lineupOf()),
+    });
+
+    const scores = within(await screen.findByRole("list", { name: "This week's scores" }));
+    expect(screen.getByRole("heading", { name: /This week.*Nov 30 – Dec 6/ })).toBeDefined();
+    const rows = scores.getAllByRole("listitem").map((row) => row.textContent);
+    expect(rows).toEqual(["Airballs 1 of 2 locked25.0", "Bricklayers 0 of 2 locked0.0"]);
+
+    await user.click(scores.getByRole("link", { name: /Airballs/ }));
+    expect(address()).toBe("/leagues/7/teams/2/lineup");
+  });
+});
+
+const GAME = {
+  id: 31,
+  day: "2026-11-30",
+  startsAt: "2026-12-01T00:00:00.000Z",
+  opponent: "BOS",
+  home: false,
+};
+const RORY_C = { id: 3, name: "Rory Mock", position: "C" as const, nbaTeam: "DET" };
+const KIT_G = { id: 4, name: "Kit Unreal", position: "G" as const, nbaTeam: "DET" };
+
+/** Ana's lineup on the Tuesday: nothing locked, Rory's Monday game ready, Kit yet to play. */
+const lineupOf = (changes: Partial<TeamLineup> = {}): TeamLineup => ({
+  team: { id: 1, leagueId: 7, name: "Bricklayers", owner: { id: ANA.id, name: "Ana" } },
+  canEdit: true,
+  week: THIS_WEEK,
+  slots: [
+    { slot: "G", lock: null },
+    { slot: "C", lock: null },
+  ],
+  total: 0,
+  candidates: [
+    {
+      player: { ...RORY_C, injury: null },
+      state: "lockable",
+      game: { ...GAME, fantasyPoints: 32 },
+      lockUntil: "2026-12-06T00:00:00.000Z",
+      openSlots: ["C"],
+      nextGame: { ...GAME, id: 33, day: "2026-12-05", startsAt: "2026-12-06T00:00:00.000Z" },
+    },
+    {
+      player: { ...KIT_G, injury: "questionable" },
+      state: "waiting",
+      game: null,
+      lockUntil: null,
+      openSlots: [],
+      nextGame: {
+        id: 33,
+        day: "2026-12-05",
+        startsAt: "2026-12-06T00:00:00.000Z",
+        opponent: "BOS",
+        home: true,
+      },
+    },
+  ],
+  ...changes,
+});
+
+const LOCKED: TeamLineup = lineupOf({
+  slots: [
+    { slot: "G", lock: null },
+    { slot: "C", lock: { player: RORY_C, game: GAME, fantasyPoints: 32, auto: false } },
+  ],
+  total: 32,
+  candidates: lineupOf().candidates.slice(1),
+});
+
+describe("a team's lineup", () => {
+  const answers = (me: Me, lineup: TeamLineup) => ({
+    "GET /api/v1/me": () => Response.json(me),
+    "GET /api/v1/leagues/7": () => Response.json(LEAGUE),
+    "GET /api/v1/leagues/7/teams/1/lineup": () => Response.json(lineup),
+  });
+
+  it("shows the slots, the games that can be locked and who is still to play", async () => {
+    open("/leagues/7/teams/1/lineup", answers(ANA, lineupOf()));
+
+    expect(await screen.findByRole("heading", { name: "Bricklayers lineup" })).toBeDefined();
+    expect(screen.getByText(/Your team · Week of Nov 30 – Dec 6/)).toBeDefined();
+    expect(screen.getByText("0.0 points")).toBeDefined();
+    expect(screen.getByText(/0 of 2 slots filled · closes/)).toBeDefined();
+
+    const slots = within(screen.getByRole("list", { name: "Lineup" })).getAllByRole("listitem");
+    expect(slots.map((slot) => slot.textContent)).toEqual(["GEmpty", "CEmpty"]);
+
+    const rory = within(screen.getByText("Rory Mock").closest("li") as HTMLElement);
+    expect(rory.getByText("32.0 points")).toBeDefined();
+    expect(rory.getByText(/Mon @ BOS/)).toBeDefined();
+    expect(rory.getByText(/^Lock by /)).toBeDefined();
+    expect(rory.getByRole("button", { name: "Lock Rory Mock at C" })).toBeDefined();
+
+    const kit = within(screen.getByText("Kit Unreal").closest("li") as HTMLElement);
+    expect(kit.getByText("Questionable")).toBeDefined();
+    expect(kit.getByText(/^Next: Sat vs BOS, /)).toBeDefined();
+    expect(kit.queryByRole("button")).toBeNull();
+    expect(screen.getByRole("link", { name: "← Week before" }).getAttribute("href")).toBe(
+      "/leagues/7/teams/1/lineup?week=2026-11-23",
+    );
+  });
+
+  it("locks a game into the slot you pick, after asking", async () => {
+    const confirm = vi.fn(() => true);
+    vi.stubGlobal("confirm", confirm);
+    let lineup = lineupOf();
+    const { sent, user } = open("/leagues/7/teams/1/lineup", {
+      ...answers(ANA, lineup),
+      "GET /api/v1/leagues/7/teams/1/lineup": () => Response.json(lineup),
+      "POST /api/v1/leagues/7/teams/1/lineup/locks": () => {
+        lineup = LOCKED;
+        return Response.json(LOCKED, { status: 201 });
+      },
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Lock Rory Mock at C" }));
+
+    expect(confirm).toHaveBeenCalledWith(
+      "Lock Rory Mock's 32.0 points at C? This can't be undone, and he can't be used again this week.",
+    );
+    expect(await screen.findByText(/1 of 2 slots filled/)).toBeDefined();
+    expect(screen.getByText("32.0 points")).toBeDefined();
+    const slots = within(screen.getByRole("list", { name: "Lineup" })).getAllByRole("listitem");
+    expect(slots.map((slot) => slot.textContent)).toEqual(["GEmpty", "CRory MockMon @ BOS32.0"]);
+    expect(screen.getByText("No game can be locked right now.")).toBeDefined();
+    expect(sent).toEqual([
+      {
+        request: "POST /api/v1/leagues/7/teams/1/lineup/locks",
+        body: { playerId: 3, gameId: 31, slot: "C" },
+      },
+    ]);
+  });
+
+  it("does nothing when you decide against it, and says why a lock was refused", async () => {
+    let agree = false;
+    vi.stubGlobal("confirm", () => agree);
+    const { sent, user } = open("/leagues/7/teams/1/lineup", {
+      ...answers(ANA, lineupOf()),
+      "POST /api/v1/leagues/7/teams/1/lineup/locks": () =>
+        Response.json(
+          {
+            error: {
+              code: "conflict",
+              message:
+                "Rory Mock has played again since. Look at his latest game before locking it.",
+            },
+          },
+          { status: 409 },
+        ),
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Lock Rory Mock at C" }));
+    expect(sent).toEqual([]);
+
+    agree = true;
+    await user.click(screen.getByRole("button", { name: "Lock Rory Mock at C" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Rory Mock has played again since. Look at his latest game before locking it.",
+    );
+  });
+
+  it("can be read but not changed by the rest of the league", async () => {
+    open("/leagues/7/teams/1/lineup", answers(BEN, lineupOf({ canEdit: false })));
+
+    expect(await screen.findByText(/Ana · Week of/)).toBeDefined();
+    expect(screen.getByText("32.0 points")).toBeDefined();
+    expect(screen.queryByRole("button", { name: /^Lock / })).toBeNull();
+  });
+
+  it("says when a player has no slot left to go in", async () => {
+    const [rory, kit] = lineupOf().candidates;
+    if (!rory || !kit) throw new Error("fixture changed");
+    open(
+      "/leagues/7/teams/1/lineup",
+      answers(ANA, lineupOf({ candidates: [{ ...rory, openSlots: [] }, kit] })),
+    );
+    expect(await screen.findByText("No empty slot fits him.")).toBeDefined();
+  });
+
+  it("shows a closed week as final, with what the close filled in", async () => {
+    const closed = lineupOf({
+      week: {
+        ...THIS_WEEK,
+        start: "2026-11-23",
+        end: "2026-11-29",
+        closed: true,
+        previous: null,
+        next: "2026-11-30",
+      },
+      slots: [
+        { slot: "G", lock: null },
+        { slot: "C", lock: { player: RORY_C, game: GAME, fantasyPoints: 9, auto: true } },
+      ],
+      total: 9,
+      candidates: [],
+    });
+    open("/leagues/7/teams/1/lineup?week=2026-11-23", {
+      "GET /api/v1/me": () => Response.json(ANA),
+      "GET /api/v1/leagues/7": () => Response.json(LEAGUE),
+      "GET /api/v1/leagues/7/teams/1/lineup?week=2026-11-23": () => Response.json(closed),
+    });
+
+    expect(await screen.findByText("9.0 points")).toBeDefined();
+    expect(screen.getByText("· final")).toBeDefined();
+    expect(screen.getByText(/filled at the close/)).toBeDefined();
+    expect(screen.queryByRole("heading", { name: "Games to lock" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Week after →" }).getAttribute("href")).toBe(
+      "/leagues/7/teams/1/lineup?week=2026-11-30",
+    );
+    expect(screen.queryByRole("link", { name: "← Week before" })).toBeNull();
   });
 });
 

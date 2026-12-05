@@ -9,6 +9,7 @@ import type { League, LeaguePlayer, LeaguePlayerList, RosterMove, TeamRoster } f
 import { createDb } from "./db/client.ts";
 import { games, playerGameStats, playerInjuries, players, teams } from "./db/schema.ts";
 import { loadEnv } from "./env.ts";
+import { createLineupService } from "./leagues/lineups.ts";
 import { createRosterService, toPosition } from "./leagues/rosters.ts";
 import { createLeagueService } from "./leagues/service.ts";
 import { MIGRATIONS_DIR } from "./paths.ts";
@@ -31,6 +32,7 @@ const app = createApp({
   emailEnabled: false,
   leagues: createLeagueService(db),
   rosters: createRosterService(db),
+  lineups: createLineupService(db),
 });
 
 /** Ids of the made-up players, by first name. */
@@ -149,6 +151,7 @@ async function leagueOfTwo(extra: object = {}) {
     name: "Friday Night Hoops",
     teamName: "Bricklayers",
     rosterSize: 3,
+    lineupSlots: { G: 1, F: 1, C: 1, UTIL: 0 },
     ...extra,
   });
   expect(created.status).toBe(201);
@@ -582,6 +585,9 @@ describe("the roster size setting", () => {
     expect((await errorOf(res)).message).toBe(
       "Airballs has 2 players. Drop some before making rosters smaller.",
     );
-    expect((await ana.patch(base, { rosterSize: 2 })).status).toBe(200);
+    // A smaller roster needs a lineup that still fits in it.
+    expect((await ana.patch(base, { rosterSize: 2 })).status).toBe(409);
+    const smaller = { rosterSize: 2, lineupSlots: { G: 1, F: 1, C: 0, UTIL: 0 } };
+    expect((await ana.patch(base, smaller)).status).toBe(200);
   });
 });

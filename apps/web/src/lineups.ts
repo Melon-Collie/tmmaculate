@@ -1,0 +1,38 @@
+// Words for lineups: slots, games, days and times.
+import type { LineupGame, LineupSlot, LineupWeek } from "./api.ts";
+
+export const SLOT_ORDER: LineupSlot[] = ["G", "F", "C", "UTIL"];
+
+export const SLOT_LABELS: Record<LineupSlot, string> = { G: "G", F: "F", C: "C", UTIL: "Util" };
+
+/** Game days are calendar days, so they are read as UTC and never shift with the reader's zone. */
+const dayOf = (day: string) => new Date(`${day}T12:00:00Z`);
+const WEEKDAY = new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone: "UTC" });
+const MONTH_DAY = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  timeZone: "UTC",
+});
+/** Moments are shown in the reader's own time zone. */
+const MOMENT = new Intl.DateTimeFormat("en-US", {
+  weekday: "short",
+  hour: "numeric",
+  minute: "2-digit",
+});
+
+const points = new Intl.NumberFormat("en-US", {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+});
+export const formatPoints = (value: number) => points.format(value);
+
+/** "Mon vs DET" or "Sat @ BOS" */
+export const describeGame = (game: LineupGame) =>
+  `${WEEKDAY.format(dayOf(game.day))} ${game.home ? "vs" : "@"} ${game.opponent}`;
+
+/** "Nov 30 – Dec 6" */
+export const describeWeek = (week: Pick<LineupWeek, "start" | "end">) =>
+  `${MONTH_DAY.format(dayOf(week.start))} – ${MONTH_DAY.format(dayOf(week.end))}`;
+
+/** "Sat 7:00 PM", in the reader's time zone. */
+export const describeMoment = (iso: string) => MOMENT.format(new Date(iso));

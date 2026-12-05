@@ -1,11 +1,19 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router";
-import { api, type League } from "../api.ts";
+import { api, type League, type LineupSlot } from "../api.ts";
+import { SLOT_ORDER } from "../lineups.ts";
 import { draftOf, problemIn, rulesOf, ScoringEditor } from "../scoring.tsx";
 import { useMe } from "../session.ts";
 import { ErrorNote, Field, LoadFailed, Loading } from "../ui.tsx";
 import { useLeague } from "./LeaguePage.tsx";
+
+const SLOT_FIELDS: Record<LineupSlot, string> = {
+  G: "Guards",
+  F: "Forwards",
+  C: "Centers",
+  UTIL: "Utility (any position)",
+};
 
 function SettingsForm({ league }: { league: League }) {
   const navigate = useNavigate();
@@ -13,7 +21,14 @@ function SettingsForm({ league }: { league: League }) {
   const [name, setName] = useState(league.name);
   const [maxTeams, setMaxTeams] = useState(String(league.maxTeams));
   const [rosterSize, setRosterSize] = useState(String(league.rosterSize));
+  const [slots, setSlots] = useState(
+    () =>
+      Object.fromEntries(
+        SLOT_ORDER.map((slot) => [slot, String(league.lineupSlots[slot])]),
+      ) as Record<LineupSlot, string>,
+  );
   const [scoring, setScoring] = useState(() => draftOf(league.scoringRules));
+  const lineupSize = SLOT_ORDER.reduce((sum, slot) => sum + (Number(slots[slot]) || 0), 0);
 
   const save = useMutation({
     mutationFn: () =>
@@ -21,6 +36,12 @@ function SettingsForm({ league }: { league: League }) {
         name,
         maxTeams: Number(maxTeams),
         rosterSize: Number(rosterSize),
+        lineupSlots: {
+          G: Number(slots.G),
+          F: Number(slots.F),
+          C: Number(slots.C),
+          UTIL: Number(slots.UTIL),
+        },
         scoringRules: rulesOf(scoring),
       }),
     onSuccess: async (updated) => {
@@ -77,6 +98,28 @@ function SettingsForm({ league }: { league: League }) {
           onChange={(event) => setRosterSize(event.target.value)}
           required
         />
+        <fieldset className="scoring weights">
+          <legend>Lineup</legend>
+          <p className="muted">
+            One game per slot counts toward a team's score each week, so this lineup counts{" "}
+            {lineupSize} {lineupSize === 1 ? "game" : "games"}. It cannot be larger than the roster.
+          </p>
+          {SLOT_ORDER.map((slot) => (
+            <label key={slot}>
+              <span>{SLOT_FIELDS[slot]}</span>
+              <input
+                type="number"
+                min={0}
+                max={10}
+                step={1}
+                inputMode="numeric"
+                value={slots[slot]}
+                onChange={(event) => setSlots({ ...slots, [slot]: event.target.value })}
+                required
+              />
+            </label>
+          ))}
+        </fieldset>
         <ScoringEditor draft={scoring} onChange={setScoring} />
         {problem ? (
           <p role="alert" className="error">

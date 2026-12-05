@@ -391,3 +391,45 @@ td {
   padding: 0;
   list-style: none;
 }
+
+.slots {
+  margin-top: 1rem;
+}
+
+.slots .row {
+  justify-content: flex-start;
+}
+
+.slot-name {
+  flex: none;
+  width: 2.25rem;
+  font-weight: 700;
+}
+
+.slots .row > div {
+  flex: 1;
+}
+
+.slot-points {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.week-total {
+  font-size: 1.15rem;
+}
+
+.lockable {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.lockable > div:first-child {
+  display: grid;
+  overflow-wrap: anywhere;
+}
+
+.lockable .actions {
+  margin: 0;
+}

@@ -7,6 +7,7 @@ import { Home } from "./pages/Home.tsx";
 import { Join } from "./pages/Join.tsx";
 import { LeaguePage } from "./pages/LeaguePage.tsx";
 import { LeagueSettings } from "./pages/LeagueSettings.tsx";
+import { LineupPage } from "./pages/LineupPage.tsx";
 import { NewLeague } from "./pages/NewLeague.tsx";
 import { Players } from "./pages/Players.tsx";
 import { ResetPassword } from "./pages/ResetPassword.tsx";
@@ -105,6 +106,7 @@ export function App() {
           <Route path="leagues/:leagueId/settings" element={<LeagueSettings />} />
           <Route path="leagues/:leagueId/players" element={<Players />} />
           <Route path="leagues/:leagueId/teams/:teamId" element={<TeamPage />} />
+          <Route path="leagues/:leagueId/teams/:teamId/lineup" element={<LineupPage />} />
         </Route>
         <Route path="*" element={<NotFound />} />
       </Route>

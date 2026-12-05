@@ -20,6 +20,7 @@ import {
   unique,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
+import type { LineupSlots } from "../contract.ts";
 
 const createdAt = () => timestamp({ withTimezone: true }).notNull().defaultNow();
 const updatedAt = () => timestamp({ withTimezone: true }).notNull().defaultNow();
@@ -342,6 +343,8 @@ export const leagues = pgTable("leagues", {
   maxTeams: integer().notNull(),
   /** The most players one team can hold. */
   rosterSize: integer().notNull().default(13),
+  /** How many players of each kind count toward a team's score each week. */
+  lineupSlots: jsonb().$type<LineupSlots>().notNull().default({ G: 2, F: 2, C: 1, UTIL: 2 }),
   scoringRules: jsonb().$type<ScoringRules>().notNull(),
   commissionerId: text()
     .notNull()
@@ -432,4 +435,59 @@ export const rosterMoves = pgTable(
     createdAt: createdAt(),
   },
   (t) => [index().on(t.leagueId, t.id)],
+);
+
+export const lineupSlot = pgEnum("lineup_slot", ["G", "F", "C", "UTIL"]);
+
+/**
+ * One game that counts toward a team's score for a week: a player, the game
+ * and the lineup slot it fills. A manager locks it in after the game, or the
+ * week's close fills an empty slot (`auto`). Rows are never changed.
+ */
+export const lineupLocks = pgTable(
+  "lineup_locks",
+  {
+    id: integer().primaryKey().generatedAlwaysAsIdentity(),
+    leagueId: integer()
+      .notNull()
+      .references(() => leagues.id, { onDelete: "cascade" }),
+    teamId: integer().notNull(),
+    /** The Monday the fantasy week starts on. */
+    week: date().notNull(),
+    slot: lineupSlot().notNull(),
+    playerId: integer()
+      .notNull()
+      .references(() => players.id),
+    gameId: integer()
+      .notNull()
+      .references(() => games.id),
+    /** Filled in when the week closed, not chosen by anyone. */
+    auto: boolean().notNull().default(false),
+    actorId: text().references(() => users.id),
+    byCommissioner: boolean().notNull().default(false),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    // A player counts once a week for a team.
+    unique("lineup_locks_team_week_player_unique").on(t.teamId, t.week, t.playerId),
+    foreignKey({
+      name: "lineup_locks_team_fk",
+      columns: [t.teamId, t.leagueId],
+      foreignColumns: [fantasyTeams.id, fantasyTeams.leagueId],
+    }).onDelete("cascade"),
+    index().on(t.leagueId, t.week),
+  ],
+);
+
+/** The weeks a league has closed: empty slots were filled and nothing more can be locked. */
+export const leagueWeeks = pgTable(
+  "league_weeks",
+  {
+    leagueId: integer()
+      .notNull()
+      .references(() => leagues.id, { onDelete: "cascade" }),
+    week: date().notNull(),
+    closedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.leagueId, t.week] })],
 );

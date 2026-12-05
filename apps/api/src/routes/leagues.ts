@@ -28,6 +28,14 @@ const LeagueName = z.string().trim().min(1).max(60).openapi({ example: "Friday N
 const TeamName = z.string().trim().min(1).max(40).openapi({ example: "Bricklayers" });
 const MaxTeams = z.number().int().min(2).max(30).openapi({ example: 10 });
 const RosterSize = z.number().int().min(1).max(30).openapi({ example: 13 });
+const SlotCount = z.number().int().min(0).max(10);
+const LineupSlots = z
+  .object({ G: SlotCount, F: SlotCount, C: SlotCount, UTIL: SlotCount })
+  .openapi("LineupSlots", {
+    description:
+      "How many games count toward a team's week, by slot: guards, forwards, centers, and utility slots that take any position.",
+    example: { G: 2, F: 2, C: 1, UTIL: 2 },
+  });
 
 const inviteCode = z
   .string()
@@ -53,6 +61,7 @@ const LeagueSchema = z
     sport: z.enum(["nba"]),
     maxTeams: z.number().int(),
     rosterSize: z.number().int().openapi({ description: "The most players one team can hold." }),
+    lineupSlots: LineupSlots,
     scoringRules: ScoringRulesSchema,
     commissionerId: z.string(),
     inviteCode: z.string().openapi({
@@ -169,6 +178,9 @@ export function registerLeagueRoutes(
               teamName: TeamName,
               maxTeams: MaxTeams.optional().openapi({ description: "Defaults to 10." }),
               rosterSize: RosterSize.optional().openapi({ description: "Defaults to 13." }),
+              lineupSlots: LineupSlots.optional().openapi({
+                description: "Defaults to 2 guards, 2 forwards, 1 center and 2 utility.",
+              }),
               scoringRules: ScoringRulesSchema.optional().openapi({
                 description: "Defaults to the standard NBA points rules.",
               }),
@@ -180,6 +192,7 @@ export function registerLeagueRoutes(
         201: { description: "The new league.", content: json(LeagueSchema) },
         400: invalid,
         401: unauthenticated,
+        409: errorResponse("The lineup does not fit in the roster."),
       },
     }),
     async (c) => c.json(await leagues.create(c.get("user"), c.req.valid("json")), 201),
@@ -220,6 +233,7 @@ export function registerLeagueRoutes(
               name: LeagueName.optional(),
               maxTeams: MaxTeams.optional(),
               rosterSize: RosterSize.optional(),
+              lineupSlots: LineupSlots.optional(),
               scoringRules: ScoringRulesSchema.optional(),
             })
             .openapi("LeagueChanges"),
@@ -231,7 +245,9 @@ export function registerLeagueRoutes(
         401: unauthenticated,
         403: notCommissioner,
         404: noLeague,
-        409: errorResponse("The league has more teams than the new size allows."),
+        409: errorResponse(
+          "The league has more teams, players or locked games than the new settings allow.",
+        ),
       },
     }),
     async (c) =>

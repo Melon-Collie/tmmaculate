@@ -61,6 +61,7 @@ export interface League {
   maxTeams: number;
   /** The most players one team can hold. */
   rosterSize: number;
+  lineupSlots: LineupSlots;
   scoringRules: ScoringRules;
   commissionerId: string;
   /** Anyone who has this can join while there is room. */
@@ -96,6 +97,7 @@ export interface NewLeague {
   teamName: string;
   maxTeams?: number | undefined;
   rosterSize?: number | undefined;
+  lineupSlots?: LineupSlots | undefined;
   scoringRules?: ScoringRules | undefined;
 }
 
@@ -103,10 +105,17 @@ export interface LeagueChanges {
   name?: string | undefined;
   maxTeams?: number | undefined;
   rosterSize?: number | undefined;
+  lineupSlots?: LineupSlots | undefined;
   scoringRules?: ScoringRules | undefined;
 }
 
 export type Position = "G" | "F" | "C";
+
+/** A place in a lineup. "UTIL" takes a player of any position. */
+export type LineupSlot = Position | "UTIL";
+
+/** How many of each slot a team's lineup has. */
+export type LineupSlots = Record<LineupSlot, number>;
 
 export type InjuryStatus =
   | "out"
@@ -165,4 +174,96 @@ export interface RosterMove {
   /** True when the commissioner made the move for someone else's team. */
   byCommissioner: boolean;
   at: string;
+}
+
+/** A fantasy week: the game days from a Monday to the Sunday after it, US Eastern. */
+export interface LineupWeek {
+  /** The Monday, `YYYY-MM-DD`. A week is named by it. */
+  start: string;
+  /** The Sunday. */
+  end: string;
+  /** When nothing more can be locked: noon Eastern on the Monday after. */
+  closesAt: string;
+  closed: boolean;
+  /** The week before, or null before the league existed. */
+  previous: string | null;
+  /** The week after, or null when this is the current week. */
+  next: string | null;
+}
+
+export interface LineupPlayer {
+  id: number;
+  name: string;
+  position: Position | null;
+  nbaTeam: string | null;
+}
+
+/** An NBA game from one player's side. */
+export interface LineupGame {
+  id: number;
+  /** The game day, `YYYY-MM-DD`, US Eastern. */
+  day: string;
+  startsAt: string;
+  /** The other team's abbreviation. */
+  opponent: string;
+  /** Whether the player's team is at home. */
+  home: boolean;
+}
+
+/** A game that counts toward the team's week. */
+export interface LineupLock {
+  player: LineupPlayer;
+  game: LineupGame;
+  fantasyPoints: number;
+  /** True when the week's close put it here, not a person. */
+  auto: boolean;
+}
+
+/**
+ * A player on the team whose game has not been locked this week.
+ *
+ * - "lockable": his latest game is over and can be locked until `lockUntil`.
+ * - "live": his team is playing now.
+ * - "sat": his latest game is over and he did not play in it.
+ * - "waiting": nothing to lock yet, or he joined the team after his latest game began.
+ */
+export interface LineupCandidate {
+  player: LineupPlayer & { injury: InjuryStatus | null };
+  state: "lockable" | "live" | "sat" | "waiting";
+  /** The game that can be locked, and what it is worth. Only when "lockable". */
+  game: (LineupGame & { fantasyPoints: number }) | null;
+  /** When the chance to lock `game` ends: his next tip-off, or the week's close. */
+  lockUntil: string | null;
+  /** The empty slots he fits. */
+  openSlots: LineupSlot[];
+  /** His team's next game, this week or later. */
+  nextGame: LineupGame | null;
+}
+
+/** One team's lineup for one week. */
+export interface TeamLineup {
+  team: { id: number; leagueId: number; name: string; owner: { id: string; name: string } };
+  /** Whether the person asking may lock games for this team. */
+  canEdit: boolean;
+  week: LineupWeek;
+  /** Every slot in order, filled or not. */
+  slots: { slot: LineupSlot; lock: LineupLock | null }[];
+  /** The fantasy points of the locked games. */
+  total: number;
+  /** The rest of the roster. Empty once the week has closed. */
+  candidates: LineupCandidate[];
+}
+
+/** Every team's week so far, best first. */
+export interface LeagueScores {
+  week: LineupWeek;
+  teams: {
+    id: number;
+    name: string;
+    owner: { id: string; name: string };
+    total: number;
+    /** Slots filled, of `slots`. */
+    locked: number;
+    slots: number;
+  }[];
 }

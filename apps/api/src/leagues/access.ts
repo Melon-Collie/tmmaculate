@@ -55,3 +55,23 @@ export async function lockAsCommissioner(tx: Tx, leagueId: number, viewer: Viewe
   }
   return locked;
 }
+
+export const noSuchTeam = () => new LeagueError("not_found", "No such team in this league.");
+
+/**
+ * Locks the league and checks that the viewer may change this team's players
+ * or lineup: it is their own team, or they are the commissioner.
+ */
+export async function lockTeamForChange(tx: Tx, leagueId: number, teamId: number, viewer: Viewer) {
+  const { league, teams, isCommissioner } = await lockAsMember(tx, leagueId, viewer);
+  const team = teams.find((candidate) => candidate.id === teamId);
+  if (!team) throw noSuchTeam();
+  const own = team.ownerId === viewer.id;
+  if (!own && !isCommissioner) {
+    throw new LeagueError(
+      "forbidden",
+      "Only its owner or the commissioner can change a team's players.",
+    );
+  }
+  return { league, team, byCommissioner: !own };
+}

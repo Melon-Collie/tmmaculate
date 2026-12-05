@@ -4,9 +4,10 @@ Open source fantasy sports: no ads, no gambling, a documented public API, and
 scoring rules you can actually customize. NBA first, other sports later.
 
 **Status: early.** You can create an account, start a league, invite people
-by link, set its scoring rules and bonuses, and add and drop NBA players on your team. The
+by link, set its scoring rules and bonuses, add and drop NBA players, and lock
+their games into your lineup each week. The
 server can load and keep current NBA teams, players, injuries, games and box
-scores. There are no lineups, matchups or drafts yet. See the [roadmap](docs/roadmap.md).
+scores. There are no matchups or drafts yet. See the [roadmap](docs/roadmap.md).
 
 ## Run it locally
 

@@ -135,8 +135,46 @@ browser ──▶ app container ──▶ Postgres
   stats and counts the games that earned each bonus, and `scoreTotals` turns
   that into points. It takes tens of milliseconds for a full season, so
   nothing is cached.
-- **Not built yet:** lineup slots and starters, lineup locks at tip-off,
-  waivers and trades. A roster is only the list of who a team has.
+- **Not built yet:** waivers and trades.
+
+## Lineups and weeks
+
+- **A week is Monday to Sunday** by game day in US Eastern time, and is named
+  by its Monday. It closes at noon Eastern on the Monday after, so Sunday
+  night's games can still be dealt with the next morning
+  (`apps/api/src/leagues/weeks.ts`).
+- **One game per lineup slot counts each week.** A league sets how many guard,
+  forward, center and utility slots a lineup has (2, 2, 1 and 2 unless
+  changed); utility takes any position. The lineup cannot be larger than the
+  roster.
+- **Nobody sets starters beforehand.** After a player's game is over, his
+  manager may lock that game into an empty slot the player fits, and chooses
+  which. The chance lasts until the player's next game tips off or the week
+  closes. This is the "lockout" style; the rules are in
+  `apps/api/src/leagues/lineups.ts`.
+- **A lock is final**, a player can be locked once a week, and only a game he
+  was on the team for counts: he must have been added before it tipped off.
+  Dropping him afterwards does not take the game back.
+- **The commissioner can lock for any team**, as with rosters.
+- **When a week closes, empty slots are filled** with the last game of the
+  week of players nobody locked, choosing the combination worth the most
+  (`fillOpenSlots`). A game the player sat out, or one worth nothing, fills
+  no slot.
+- **Nothing runs at the moment a week closes.** The next request that reads
+  or changes the league's lineups or rosters closes what is due first, under
+  the league's row lock (`leagues/closing.ts`). Because roster changes go
+  through the same step, the fill always sees the rosters as they were at the
+  close.
+- **"Has his next game started" goes by the scheduled tip-off**, not by the
+  game's status, so it does not depend on the data refresh being on time.
+  Whether a game is over does go by its status.
+- **A week's score is worked out when asked for**, from the locked games'
+  stat lines and the league's current scoring rules. A stat correction
+  changes it, and so does changing the rules mid-season. Freezing results
+  comes with matchups.
+- **Not built yet:** head-to-head matchups and standings, and the "free"
+  style in which a team keeps a starting lineup and only starters' games can
+  be locked.
 
 ## Scoring
 

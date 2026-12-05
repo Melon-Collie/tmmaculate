@@ -11,6 +11,7 @@ import { instanceSecrets } from "./db/schema.ts";
 import type { EmailMessage } from "./email/mailer.ts";
 import { loadEnv } from "./env.ts";
 import type { ApiError } from "./http.ts";
+import { createLineupService } from "./leagues/lineups.ts";
 import { createRosterService } from "./leagues/rosters.ts";
 import { createLeagueService } from "./leagues/service.ts";
 import { MIGRATIONS_DIR } from "./paths.ts";
@@ -39,6 +40,7 @@ const app = createApp({
   emailEnabled: true,
   leagues: createLeagueService(db),
   rosters: createRosterService(db),
+  lineups: createLineupService(db),
 });
 
 /** The same app as an installation with no mail server would run it. */
@@ -56,6 +58,7 @@ const appWithoutEmail = createApp({
   emailEnabled: false,
   leagues: createLeagueService(db),
   rosters: createRosterService(db),
+  lineups: createLineupService(db),
 });
 
 beforeAll(() => database.migrate(MIGRATIONS_DIR));

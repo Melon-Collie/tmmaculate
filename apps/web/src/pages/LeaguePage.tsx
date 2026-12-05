@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { api, type League } from "../api.ts";
+import { describeWeek, formatPoints } from "../lineups.ts";
 import { ScoringTable } from "../scoring.tsx";
 import { useMe } from "../session.ts";
 import { ErrorNote, Field, LoadFailed, Loading } from "../ui.tsx";
@@ -137,6 +138,40 @@ function RecentMoves({ leagueId }: { leagueId: number }) {
   );
 }
 
+/** Every team's score for the week so far, each leading to its lineup. */
+function ThisWeek({ leagueId }: { leagueId: number }) {
+  const scores = useQuery({
+    queryKey: ["league", leagueId, "scores"],
+    queryFn: () => api.scores(leagueId),
+  });
+  if (!scores.data) return null;
+  const { week, teams } = scores.data;
+  return (
+    <section>
+      <h2>
+        This week <span className="muted">({describeWeek(week)})</span>
+      </h2>
+      <ol className="cards" aria-label="This week's scores">
+        {teams.map((team) => (
+          <li key={team.id}>
+            <Link to={`/leagues/${leagueId}/teams/${team.id}/lineup`}>
+              <span className="row">
+                <span>
+                  <strong>{team.name}</strong>{" "}
+                  <span className="muted">
+                    {team.locked} of {team.slots} locked
+                  </span>
+                </span>
+                <span className="slot-points">{formatPoints(team.total)}</span>
+              </span>
+            </Link>
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
 export function LeaguePage() {
   const leagueId = Number(useParams().leagueId);
   const navigate = useNavigate();
@@ -231,6 +266,8 @@ export function LeaguePage() {
           Players
         </Link>
       </p>
+
+      <ThisWeek leagueId={leagueId} />
 
       <RecentMoves leagueId={leagueId} />
 
