@@ -27,7 +27,7 @@ services:
       retries: 10
 
   app:
-    image: ghcr.io/melon-collie/tmmaculate:latest
+    image: tmmaculate
     build: .
     restart: unless-stopped
     depends_on:

@@ -8,13 +8,13 @@ reversible step.
 - A `Dockerfile` that builds one image containing the API and the web app.
 - `compose.yaml`, which runs that image with Postgres. This is also the
   self-hosting path.
-- CI builds the image on every pull request, starts it with a database and
-  checks that it answers. On pushes to `main` it publishes the image to
-  `ghcr.io/melon-collie/tmmaculate` (tags `latest` and the commit SHA).
+- CI builds the image on every pull request and every push to `main`, starts
+  it with a database and checks that it answers.
 
-Adding a host means adding one job after `image` in
-`.github/workflows/ci.yml` that tells the host to run the new image, plus that
-host's credentials as repository secrets.
+The image is not published anywhere yet. When a host is chosen, the `image`
+job in `.github/workflows/ci.yml` gains two steps on pushes to `main`: push the
+image to a registry (GitHub Container Registry is free for public repos), then
+tell the host to run it. The host's credentials go in repository secrets.
 
 ## What the app needs from a host
 
