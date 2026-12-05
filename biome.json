@@ -6,7 +6,7 @@
     "useIgnoreFile": true
   },
   "files": {
-    "includes": ["**", "!**/drizzle/meta", "!pnpm-lock.yaml"]
+    "includes": ["**", "!**/drizzle/meta", "!pnpm-lock.yaml", "!research_notes", "!reports"]
   },
   "formatter": {
     "indentStyle": "space",
