@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ScoringRules } from "@tmmaculate/scoring";
 import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App.tsx";
@@ -13,6 +14,7 @@ import type {
   RosterMove,
   TeamRoster,
 } from "./api.ts";
+import { describeTrigger } from "./scoring.tsx";
 import { safeNext } from "./session.ts";
 
 const ANA: Me = { id: "u-ana", name: "Ana", email: "ana@example.com", emailVerified: true };
@@ -25,7 +27,17 @@ const LEAGUE: League = {
   sport: "nba",
   maxTeams: 10,
   rosterSize: 2,
-  scoringRules: { points: 1, rebounds: 1.2, turnovers: -1 },
+  scoringRules: {
+    weights: { points: 1, rebounds: 1.2, turnovers: -1 },
+    bonuses: [
+      {
+        name: "40-point game",
+        points: 2,
+        required: 1,
+        conditions: [{ stat: "points", atLeast: 40 }],
+      },
+    ],
+  },
   commissionerId: ANA.id,
   inviteCode: "pZ3kq0Vt8sXw",
   createdAt: "2026-12-05T12:00:00.000Z",
@@ -286,6 +298,9 @@ describe("a league's page", () => {
     const scoring = within(screen.getByRole("table"));
     expect(scoring.getByRole("rowheader", { name: "Rebounds" })).toBeDefined();
     expect(scoring.getByText("1.2")).toBeDefined();
+    const bonus = within(screen.getByText("40-point game").closest("li") as HTMLElement);
+    expect(bonus.getByText("40+ points")).toBeDefined();
+    expect(bonus.getByText("+2")).toBeDefined();
   });
 
   it("gives the commissioner settings and the power to remove teams", async () => {
@@ -348,10 +363,160 @@ describe("league settings", () => {
           name: "Friday Night Hoops",
           maxTeams: 10,
           rosterSize: 2,
-          scoringRules: { points: 1, rebounds: 1.2, blocks: 3.5 },
+          scoringRules: {
+            weights: { points: 1, rebounds: 1.2, blocks: 3.5 },
+            bonuses: LEAGUE.scoringRules.bonuses,
+          },
         },
       },
     ]);
+  });
+
+  const settings = () =>
+    open("/leagues/7/settings", {
+      "GET /api/v1/me": () => Response.json(ANA),
+      "GET /api/v1/leagues/7": () => Response.json(LEAGUE),
+      "PATCH /api/v1/leagues/7": () => Response.json(LEAGUE),
+    });
+  const card = async (name: string) => within(await screen.findByRole("group", { name }));
+  const savedBonuses = (sent: { body?: unknown }[]) =>
+    (sent[0] as { body: { scoringRules: ScoringRules } }).body.scoringRules.bonuses;
+
+  it("adds ready-made bonuses, which can then be changed", async () => {
+    const { sent, user } = settings();
+
+    await user.click(await screen.findByRole("button", { name: "Double-double" }));
+    // Once added, a ready-made bonus is no longer offered.
+    expect(screen.queryByRole("button", { name: "Double-double" })).toBeNull();
+    const double = await card("Double-double");
+    expect(double.getByText(/Earned with 10\+ in any 2 of points, rebounds/)).toBeDefined();
+    const worth = double.getByLabelText("Fantasy points");
+    await user.clear(worth);
+    await user.type(worth, "2.5");
+
+    await user.click(screen.getByRole("button", { name: "5x5" }));
+    expect((await card("5x5")).getByLabelText(/How many of these/)).toHaveProperty("value", "5");
+
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await screen.findByRole("heading", { name: "Friday Night Hoops" });
+
+    const five = ["points", "rebounds", "assists", "steals", "blocks"];
+    expect(savedBonuses(sent)).toEqual([
+      ...LEAGUE.scoringRules.bonuses,
+      {
+        name: "Double-double",
+        points: 2.5,
+        required: 2,
+        conditions: five.map((stat) => ({ stat, atLeast: 10 })),
+      },
+      {
+        name: "5x5",
+        points: 10,
+        required: 5,
+        conditions: five.map((stat) => ({ stat, atLeast: 5 })),
+      },
+    ]);
+  });
+
+  it("builds a bonus from scratch: stats, how many of each, and how many must be reached", async () => {
+    const { sent, user } = settings();
+
+    await user.click(await screen.findByRole("button", { name: "Your own" }));
+    const fresh = await card("New bonus");
+    await user.type(fresh.getByLabelText("Name"), "Stat stuffer");
+    const mine = await card("Stat stuffer");
+    await user.type(mine.getByLabelText("Fantasy points"), "4");
+    await user.type(mine.getByLabelText("At least how many points"), "20");
+
+    // A second and a third stat. Until told otherwise a game needs all of them.
+    await user.click(mine.getByRole("button", { name: "Add a stat" }));
+    const rebounds = mine.getByLabelText("At least how many rebounds");
+    await user.clear(rebounds);
+    await user.type(rebounds, "10");
+    await user.click(mine.getByRole("button", { name: "Add a stat" }));
+    await user.selectOptions(mine.getByLabelText("Stat 3"), "blocks");
+    const blocks = mine.getByLabelText("At least how many blocks");
+    await user.clear(blocks);
+    await user.type(blocks, "3");
+    const required = mine.getByLabelText(/How many of these/);
+    expect(required).toHaveProperty("value", "3");
+    expect(mine.getByText("Earned with 20+ points, 10+ rebounds and 3+ blocks.")).toBeDefined();
+
+    await user.selectOptions(required, "2");
+    expect(
+      mine.getByText("Earned with any 2 of 20+ points, 10+ rebounds, 3+ blocks."),
+    ).toBeDefined();
+
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await screen.findByRole("heading", { name: "Friday Night Hoops" });
+    expect(savedBonuses(sent)[1]).toEqual({
+      name: "Stat stuffer",
+      points: 4,
+      required: 2,
+      conditions: [
+        { stat: "points", atLeast: 20 },
+        { stat: "rebounds", atLeast: 10 },
+        { stat: "blocks", atLeast: 3 },
+      ],
+    });
+  });
+
+  it("removes stats and whole bonuses", async () => {
+    const { sent, user } = settings();
+
+    await user.click(await screen.findByRole("button", { name: "Triple-double" }));
+    const triple = await card("Triple-double");
+    await user.click(triple.getByRole("button", { name: "Remove steals from Triple-double" }));
+    await user.click(triple.getByRole("button", { name: "Remove blocks from Triple-double" }));
+    // Three of the three that are left: it has become "all".
+    expect(
+      triple.getByText("Earned with 10+ in each of points, rebounds and assists."),
+    ).toBeDefined();
+    await user.click(screen.getByRole("button", { name: "Remove 40-point game" }));
+
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await screen.findByRole("heading", { name: "Friday Night Hoops" });
+    expect(savedBonuses(sent)).toEqual([
+      {
+        name: "Triple-double",
+        points: 3,
+        required: 3,
+        conditions: ["points", "rebounds", "assists"].map((stat) => ({ stat, atLeast: 10 })),
+      },
+    ]);
+  });
+
+  it("says what is missing instead of saving a half-made bonus", async () => {
+    const { sent, user } = settings();
+    const save = () => user.click(screen.getByRole("button", { name: "Save settings" }));
+    const alert = async () => (await screen.findByRole("alert")).textContent;
+
+    await user.click(await screen.findByRole("button", { name: "Your own" }));
+    await save();
+    expect(await alert()).toBe("Give every bonus a name.");
+
+    const fresh = await card("New bonus");
+    await user.type(fresh.getByLabelText("Name"), "40-POINT GAME");
+    await save();
+    expect(await alert()).toContain("Two bonuses are called");
+
+    const mine = await card("40-POINT GAME");
+    await user.type(mine.getByLabelText("Name"), " again");
+    await save();
+    expect(await alert()).toContain("Say how many fantasy points “40-POINT GAME again” is worth");
+
+    const again = await card("40-POINT GAME again");
+    await user.type(again.getByLabelText("Fantasy points"), "1.5");
+    await save();
+    expect(await alert()).toBe(
+      "In “40-POINT GAME again”, say how many points it takes: a whole number of 1 or more.",
+    );
+    expect(sent).toEqual([]);
+
+    await user.type(again.getByLabelText("At least how many points"), "50");
+    await save();
+    await screen.findByRole("heading", { name: "Friday Night Hoops" });
+    expect(savedBonuses(sent)).toHaveLength(2);
   });
 
   it("is not shown to someone who is not the commissioner", async () => {
@@ -836,5 +1001,28 @@ describe("rosters on the league page", () => {
     expect(latest?.textContent).toContain("by the commissioner");
     expect(earlier?.textContent).toContain("Bricklayers added Sam Fixture");
     expect(earlier?.textContent).not.toContain("commissioner");
+  });
+});
+
+describe("describing a bonus", () => {
+  const of = (
+    required: number,
+    ...conditions: [ScoringRules["bonuses"][number]["conditions"][number]["stat"], number][]
+  ) =>
+    describeTrigger({
+      required,
+      conditions: conditions.map(([stat, atLeast]) => ({ stat, atLeast })),
+    });
+
+  it("puts each kind of trigger in words", () => {
+    expect(of(1, ["points", 40])).toBe("40+ points");
+    expect(of(2, ["points", 20], ["rebounds", 10])).toBe("20+ points and 10+ rebounds");
+    expect(of(2, ["points", 10], ["rebounds", 10], ["assists", 10])).toBe(
+      "10+ in any 2 of points, rebounds and assists",
+    );
+    expect(of(2, ["steals", 5], ["blocks", 5])).toBe("5+ in each of steals and blocks");
+    expect(of(1, ["points", 30], ["threePointersMade", 6])).toBe(
+      "Any 1 of 30+ points, 6+ three-pointers made",
+    );
   });
 });

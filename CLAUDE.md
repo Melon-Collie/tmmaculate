@@ -44,7 +44,9 @@ and `CONTRIBUTING.md` for conventions.
 - `apps/web`: React and Vite single-page app. React Router (declarative) and
   TanStack Query; `src/api.ts` is the only place that calls `fetch`, and
   `src/pages/` has one file per screen.
-- `packages/scoring`: pure scoring rules and math, used by both apps.
+- `packages/scoring`: pure scoring rules and math, used by both apps. The
+  season query in `apps/api/src/leagues/rosters.ts` repeats the bonus test in
+  SQL; change the two together (an integration test compares them).
 
 ## Things that will bite
 

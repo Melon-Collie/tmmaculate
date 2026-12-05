@@ -1,6 +1,6 @@
 // Players and rosters end to end: the real app and Postgres, with a small
 // made-up NBA in the tables.
-import type { StatLine } from "@tmmaculate/scoring";
+import { type ScoringRules, type StatLine, scoreStatLine } from "@tmmaculate/scoring";
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "./app.ts";
@@ -233,11 +233,128 @@ describe("the player list", () => {
   });
 
   it("scores with the league's own rules", async () => {
-    const { ana, base } = await leagueOfTwo({ scoringRules: { points: 0.5, rebounds: 2 } });
+    const { ana, base } = await leagueOfTwo({
+      scoringRules: { weights: { points: 0.5, rebounds: 2 }, bonuses: [] },
+    });
     const list = await listed(ana, `${base}/players`);
     const devon = list.players.find((player) => player.id === nba.devon);
     expect(devon?.fantasyPoints).toBe(15);
     expect(list.players.find((player) => player.id === nba.sam)?.fantasyPoints).toBe(25);
+  });
+
+  it("adds each bonus once for every game that earned it", async () => {
+    const { ana, base, anaTeam } = await leagueOfTwo({
+      scoringRules: {
+        weights: { points: 1, rebounds: 1.2 },
+        bonuses: [
+          {
+            name: "40-point game",
+            points: 4,
+            required: 1,
+            conditions: [{ stat: "points", atLeast: 40 }],
+          },
+          {
+            name: "Ten and five",
+            points: 3,
+            required: 2,
+            conditions: [
+              { stat: "points", atLeast: 10 },
+              { stat: "rebounds", atLeast: 5 },
+            ],
+          },
+          {
+            name: "Twenty of something",
+            points: 1.5,
+            required: 1,
+            conditions: [
+              { stat: "points", atLeast: 20 },
+              { stat: "rebounds", atLeast: 20 },
+            ],
+          },
+        ],
+      },
+    });
+    const list = await listed(ana, `${base}/players`);
+    const points = (id: number) => list.players.find((player) => player.id === id)?.fantasyPoints;
+
+    // Sam scored 20 and 30: "twenty of something" twice. His 99-point games
+    // outside this regular season earn nothing.
+    expect(points(nba.sam)).toBe(53);
+    // Kit's 40: the 40-point game and "twenty of something".
+    expect(points(nba.kit)).toBe(45.5);
+    // Devon's 10 and 5: 16 for the stats and "ten and five".
+    expect(points(nba.devon)).toBe(19);
+    // Rory's 12 points earn no bonus, and neither does the game he sat out.
+    expect(points(nba.rory)).toBe(12);
+    expect(points(nba.max)).toBe(0);
+    expect(names(list).slice(0, 2)).toEqual(["Sam Fixture", "Kit Ünreal"]);
+
+    await add(ana, anaTeam, nba.kit);
+    const roster = (await (await ana.get(anaTeam)).json()) as TeamRoster;
+    expect(roster.players[0]).toMatchObject({ name: "Kit Ünreal", fantasyPoints: 45.5 });
+  });
+
+  it("agrees with scoring every game on its own", async () => {
+    const rules: ScoringRules = {
+      weights: { points: 1, rebounds: 1.2, assists: 1.5 },
+      bonuses: [2, 3].map((required) => ({
+        name: `${required} of three`,
+        points: required,
+        required,
+        conditions: [
+          { stat: "points" as const, atLeast: 10 },
+          { stat: "rebounds" as const, atLeast: 10 },
+          { stat: "assists" as const, atLeast: 10 },
+        ],
+      })),
+    };
+    // Twelve more games for Lee, around the thresholds.
+    const [team] = await db.select({ id: teams.id }).from(teams).limit(1);
+    if (!team) throw new Error("no team");
+    const lines: StatLine[] = [];
+    for (let i = 0; i < 12; i++) {
+      lines.push({ points: 8 + (i % 5), rebounds: 7 + ((i * 3) % 6), assists: 6 + ((i * 5) % 7) });
+    }
+    const added = await db
+      .insert(games)
+      .values(
+        lines.map((_, i) => ({
+          season: 2027,
+          stage: "regular" as const,
+          gameDay: `2026-12-${String(i + 1).padStart(2, "0")}`,
+          startsAt: new Date(`2026-12-${String(i + 1).padStart(2, "0")}T00:00:00Z`),
+          status: "final" as const,
+          homeTeamId: team.id,
+          awayTeamId: team.id,
+        })),
+      )
+      .returning({ id: games.id });
+    await db.insert(playerGameStats).values(
+      added.map((game, i) => ({
+        gameId: game.id,
+        playerId: nba.lee,
+        teamId: team.id,
+        starter: true,
+        didNotPlay: false,
+        minutes: 30,
+        stats: lines[i] ?? {},
+        isFinal: true,
+        sourceProvider: "test",
+      })),
+    );
+
+    const { ana, base } = await leagueOfTwo({ scoringRules: rules });
+    const list = await listed(ana, `${base}/players`);
+    const lee = list.players.find((player) => player.id === nba.lee);
+    const hundredths = lines.reduce((sum, l) => sum + Math.round(scoreStatLine(l, rules) * 100), 0);
+    expect(lee?.gamesPlayed).toBe(12);
+    expect(lee?.fantasyPoints).toBe(hundredths / 100);
+    // The made-up games do earn bonuses, or this would prove little.
+    const plain = lines.reduce(
+      (sum, l) => sum + Math.round(scoreStatLine(l, { ...rules, bonuses: [] }) * 100),
+      0,
+    );
+    expect(hundredths).toBeGreaterThan(plain + 500);
   });
 
   it("searches by name without minding accents, and filters by position", async () => {

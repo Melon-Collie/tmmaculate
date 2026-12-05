@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router";
 import { api, type League } from "../api.ts";
-import { draftOf, rulesOf, ScoringEditor } from "../scoring.tsx";
+import { draftOf, problemIn, rulesOf, ScoringEditor } from "../scoring.tsx";
 import { useMe } from "../session.ts";
 import { ErrorNote, Field, LoadFailed, Loading } from "../ui.tsx";
 import { useLeague } from "./LeaguePage.tsx";
@@ -39,9 +39,13 @@ function SettingsForm({ league }: { league: League }) {
     },
   });
 
+  const [problem, setProblem] = useState<string | null>(null);
+
   function onSubmit(event: FormEvent) {
     event.preventDefault();
-    save.mutate();
+    const found = problemIn(scoring);
+    setProblem(found);
+    if (!found) save.mutate();
   }
 
   return (
@@ -74,7 +78,13 @@ function SettingsForm({ league }: { league: League }) {
           required
         />
         <ScoringEditor draft={scoring} onChange={setScoring} />
-        <ErrorNote error={save.error} />
+        {problem ? (
+          <p role="alert" className="error">
+            {problem}
+          </p>
+        ) : (
+          <ErrorNote error={save.error} />
+        )}
         <p className="actions">
           <button className="button primary" type="submit" disabled={save.isPending}>
             Save settings

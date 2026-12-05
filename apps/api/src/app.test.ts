@@ -42,8 +42,22 @@ describe("POST /api/v1/scoring/preview", () => {
   });
 
   it("scores with custom rules", async () => {
-    const res = await post({ stats: { points: 20, rebounds: 5 }, rules: { rebounds: 2 } });
-    expect(await res.json()).toEqual({ points: 10, rules: { rebounds: 2 } });
+    const rules = { weights: { rebounds: 2 }, bonuses: [] };
+    const res = await post({ stats: { points: 20, rebounds: 5 }, rules });
+    expect(await res.json()).toEqual({ points: 10, bonuses: [], rules });
+  });
+
+  it("adds the bonuses a stat line earns and names them", async () => {
+    const big = ["points", "rebounds", "assists"].map((stat) => ({ stat, atLeast: 10 }));
+    const rules = {
+      weights: { points: 1 },
+      bonuses: [
+        { name: "Double-double", points: 2, required: 2, conditions: big },
+        { name: "Triple-double", points: 3, required: 3, conditions: big },
+      ],
+    };
+    const res = await post({ stats: { points: 20, rebounds: 12, assists: 9 }, rules });
+    expect(await res.json()).toEqual({ points: 22, bonuses: ["Double-double"], rules });
   });
 
   it("rejects an invalid stat line", async () => {

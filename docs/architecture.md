@@ -105,7 +105,7 @@ browser ──▶ app container ──▶ Postgres
   league regardless of case. Changes to a league's teams take a row lock on
   the league, so two people cannot take the last spot.
 - **A league's scoring rules are stored with it** as the JSON object
-  `packages/scoring` consumes.
+  `packages/scoring` consumes. See [Scoring](#scoring).
 - **The web app and the API share response types**
   (`apps/api/src/contract.ts`), so a changed response fails the web app's
   typecheck. The OpenAPI document stays the contract for everyone else.
@@ -130,13 +130,35 @@ browser ──▶ app container ──▶ Postgres
 - **Positions are guard, forward and center.** Whatever a provider calls a
   position is folded into G, F or C when read (`toPosition`), so a provider
   with finer labels needs no change to stored data.
-- **A player's fantasy points are worked out when asked for**: the league's
-  rules applied to the player's summed stat lines from regular-season games
-  of the current season. That holds only while rules are linear (points per
-  stat); bonuses per game will need per-game scoring. It takes tens of
-  milliseconds for a full season, so nothing is cached.
+- **A player's fantasy points are worked out when asked for**, from his stat
+  lines in regular-season games of the current season. One query sums his
+  stats and counts the games that earned each bonus, and `scoreTotals` turns
+  that into points. It takes tens of milliseconds for a full season, so
+  nothing is cached.
 - **Not built yet:** lineup slots and starters, lineup locks at tip-off,
   waivers and trades. A roster is only the list of who a team has.
+
+## Scoring
+
+- **Rules are two things**: `weights`, the fantasy points for one of each
+  stat, and `bonuses`, extra points for a game that reaches a mark.
+  `packages/scoring` holds the schema and the math, and both apps use it.
+- **A bonus is a name, a point value, a list of tests and how many of them a
+  game must pass.** A test is "at least N of a stat". That one shape covers a
+  40-point game (one test), a double-double (10 or more in any 2 of five
+  stats), a 5x5 (5 or more in all five) and a 20-and-10 game. Points can be
+  negative, to take points away.
+- **A game collects every bonus it earns.** A triple-double also gets the
+  double-double bonus, as on the larger fantasy sites; a commissioner sets the
+  values knowing they add up.
+- **A bonus is judged on one game**, never on a week or a season.
+- **Not possible yet:** tests for "at most" (a game with no turnovers) and for
+  shooting percentages. Adding a kind of test means a new field next to
+  `atLeast` and the same test in the season query in `leagues/rosters.ts`.
+- **Totals are exact.** Weights and bonus values have at most two decimal
+  places and are summed as whole hundredths.
+- **A league can have 20 bonuses**, each with up to 10 tests and a name of its
+  own.
 
 ## NBA data
 

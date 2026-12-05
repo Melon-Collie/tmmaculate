@@ -10,6 +10,7 @@ import { createDb } from "./db/client.ts";
 import { instanceSecrets } from "./db/schema.ts";
 import type { EmailMessage } from "./email/mailer.ts";
 import { loadEnv } from "./env.ts";
+import type { ApiError } from "./http.ts";
 import { createRosterService } from "./leagues/rosters.ts";
 import { createLeagueService } from "./leagues/service.ts";
 import { MIGRATIONS_DIR } from "./paths.ts";
@@ -539,8 +540,22 @@ describe("creating a league", () => {
 
   it("accepts a size and custom scoring rules", async () => {
     const ana = await signedUp("Ana");
-    const league = await leagueOf(ana, { maxTeams: 4, scoringRules: { points: 1, blocks: 4.5 } });
-    expect(league).toMatchObject({ maxTeams: 4, scoringRules: { points: 1, blocks: 4.5 } });
+    const scoringRules = {
+      weights: { points: 1, blocks: 4.5 },
+      bonuses: [
+        {
+          name: "5x5",
+          points: 10,
+          required: 5,
+          conditions: ["points", "rebounds", "assists", "steals", "blocks"].map((stat) => ({
+            stat,
+            atLeast: 5,
+          })),
+        },
+      ],
+    };
+    const league = await leagueOf(ana, { maxTeams: 4, scoringRules });
+    expect(league).toMatchObject({ maxTeams: 4, scoringRules });
   });
 
   it("refuses names that are blank and rules it does not understand", async () => {
@@ -551,9 +566,33 @@ describe("creating a league", () => {
     const badRules = await ana.post("/api/v1/leagues", {
       name: "League",
       teamName: "Team",
-      scoringRules: { dunks: 2 },
+      scoringRules: { weights: { dunks: 2 }, bonuses: [] },
     });
     expect(badRules.status).toBe(400);
+
+    // A bonus that asks for more conditions than it has could never be earned.
+    const badBonus = await ana.post("/api/v1/leagues", {
+      name: "League",
+      teamName: "Team",
+      scoringRules: {
+        weights: { points: 1 },
+        bonuses: [
+          {
+            name: "Impossible",
+            points: 5,
+            required: 2,
+            conditions: [{ stat: "points", atLeast: 40 }],
+          },
+        ],
+      },
+    });
+    expect(badBonus.status).toBe(400);
+    expect(((await badBonus.json()) as ApiError).error.issues).toEqual([
+      {
+        path: "scoringRules.bonuses.0.required",
+        message: "A bonus cannot require more conditions than it has.",
+      },
+    ]);
     expect(await (await ana.get("/api/v1/leagues")).json()).toEqual({ leagues: [] });
   });
 
@@ -653,13 +692,33 @@ describe("running a league", () => {
     const changed = await ana.patch(path, {
       name: "Saturday Morning Hoops",
       maxTeams: 12,
-      scoringRules: { points: 1, turnovers: -2 },
+      scoringRules: {
+        weights: { points: 1, turnovers: -2 },
+        bonuses: [
+          {
+            name: "40-point game",
+            points: 2.5,
+            required: 1,
+            conditions: [{ stat: "points", atLeast: 40 }],
+          },
+        ],
+      },
     });
     expect(changed.status).toBe(200);
     expect(await changed.json()).toMatchObject({
       name: "Saturday Morning Hoops",
       maxTeams: 12,
-      scoringRules: { points: 1, turnovers: -2 },
+      scoringRules: {
+        weights: { points: 1, turnovers: -2 },
+        bonuses: [
+          {
+            name: "40-point game",
+            points: 2.5,
+            required: 1,
+            conditions: [{ stat: "points", atLeast: 40 }],
+          },
+        ],
+      },
     });
 
     // Only what is sent changes.

@@ -1,11 +1,6 @@
 // Players and rosters inside a league: who is on which team, and what every
 // NBA player is worth under the league's scoring rules.
-import {
-  NBA_STAT_KEYS,
-  type ScoringRules,
-  type StatLine,
-  scoreStatLine,
-} from "@tmmaculate/scoring";
+import { NBA_STAT_KEYS, type ScoringRules, type StatLine, scoreTotals } from "@tmmaculate/scoring";
 import { and, desc, eq, sql } from "drizzle-orm";
 import type {
   LeaguePlayer,
@@ -74,26 +69,50 @@ export type RosterService = ReturnType<typeof createRosterService>;
 
 export function createRosterService(db: Db) {
   /**
-   * Each player's games played and summed stats for the regular season in
-   * progress. Scoring rules are a weight per stat, so a season's points are
-   * the rules applied to its summed stats.
+   * Each player's regular season in progress: games played, summed stats, and
+   * in how many games he earned each of the league's bonuses. A bonus depends
+   * on single games, so those are counted here, where the games are, with the
+   * same test as `earnsBonus` in the scoring package.
    */
-  async function seasonTotals(tx: Db | Tx) {
+  async function seasonTotals(tx: Db | Tx, rules: ScoringRules) {
+    const stat = (key: string) => sql`(${playerGameStats.stats}->>${key})::int`;
     const sums = NBA_STAT_KEYS.map(
-      (key) =>
-        sql`coalesce(sum((${playerGameStats.stats}->>${key})::int), 0)::int as ${sql.identifier(key)}`,
+      (key) => sql`coalesce(sum(${stat(key)}), 0)::int as ${sql.identifier(key)}`,
     );
-    const rows = await tx.execute<{ player_id: number; games_played: number } & StatLine>(sql`
+    const earned = rules.bonuses.map((bonus, index) => {
+      const passed = sql.join(
+        bonus.conditions.map(
+          (condition) =>
+            sql`(case when ${stat(condition.stat)} >= ${condition.atLeast}::int then 1 else 0 end)`,
+        ),
+        sql` + `,
+      );
+      return sql`(count(*) filter (where ${passed} >= ${bonus.required}::int))::int as ${sql.identifier(`bonus_${index}`)}`;
+    });
+    type Row = { player_id: number; games_played: number } & StatLine & Record<string, number>;
+    const rows = await tx.execute<Row>(sql`
       select ${playerGameStats.playerId} as player_id,
              (count(*) filter (where not ${playerGameStats.didNotPlay}))::int as games_played,
-             ${sql.join(sums, sql`, `)}
+             ${sql.join([...sums, ...earned], sql`, `)}
       from ${playerGameStats}
       join ${games} on ${games.id} = ${playerGameStats.gameId}
       where ${games.stage} = 'regular'
         and ${games.season} = (select max(${games.season}) from ${games})
       group by ${playerGameStats.playerId}
     `);
-    return new Map(rows.map((row) => [row.player_id, row]));
+    return new Map(
+      rows.map((row) => [
+        row.player_id,
+        {
+          gamesPlayed: row.games_played,
+          fantasyPoints: scoreTotals(
+            row,
+            rules.bonuses.map((_, index) => row[`bonus_${index}`] ?? 0),
+            rules,
+          ),
+        },
+      ]),
+    );
   }
 
   /** Every player as this league sees them, unsorted. */
@@ -121,13 +140,13 @@ export function createRosterService(db: Db) {
           and(eq(rosterPlayers.playerId, players.id), eq(rosterPlayers.leagueId, leagueId)),
         )
         .leftJoin(fantasyTeams, eq(fantasyTeams.id, rosterPlayers.teamId)),
-      seasonTotals(tx),
+      seasonTotals(tx, rules),
     ]);
 
     return rows.map((row) => {
       const season = totals.get(row.id);
-      const gamesPlayed = season?.games_played ?? 0;
-      const fantasyPoints = season ? scoreStatLine(season, rules) : 0;
+      const gamesPlayed = season?.gamesPlayed ?? 0;
+      const fantasyPoints = season?.fantasyPoints ?? 0;
       return {
         id: row.id,
         name: row.name,

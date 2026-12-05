@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import {
+  bonusesEarned,
   DEFAULT_NBA_RULES,
   ScoringRulesSchema,
   StatLineSchema,
@@ -63,6 +64,10 @@ const ScoringPreviewRequestSchema = z
 const ScoringPreviewResponseSchema = z
   .object({
     points: z.number(),
+    bonuses: z.array(z.string()).openapi({
+      description: "Names of the bonuses the stat line earned.",
+      example: ["Double-double"],
+    }),
     rules: ScoringRulesSchema,
   })
   .openapi("ScoringPreviewResponse");
@@ -73,7 +78,7 @@ const scoringPreviewRoute = createRoute({
   tags: ["scoring"],
   summary: "Score one stat line",
   description:
-    "Returns the fantasy points a single-game stat line is worth. Uses the default NBA rules unless `rules` is given.",
+    "Returns the fantasy points a single-game stat line is worth and the bonuses it earns. Uses the default NBA rules unless `rules` is given.",
   request: {
     body: {
       required: true,
@@ -186,7 +191,14 @@ export function createApp({
 
   app.openapi(scoringPreviewRoute, (c) => {
     const { stats, rules = DEFAULT_NBA_RULES } = c.req.valid("json");
-    return c.json({ points: scoreStatLine(stats, rules), rules }, 200);
+    return c.json(
+      {
+        points: scoreStatLine(stats, rules),
+        bonuses: bonusesEarned(stats, rules).map((bonus) => bonus.name),
+        rules,
+      },
+      200,
+    );
   });
 
   registerLeagueRoutes(app, { getUser, leagues });

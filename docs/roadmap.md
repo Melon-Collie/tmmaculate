@@ -47,8 +47,11 @@ Left for when they are needed:
 
 ## 3. Scoring
 
-- Per-league custom rules for points leagues, built on `packages/scoring`.
-- Bonuses and thresholds (double-doubles, 40-point games).
+- Done: per-league custom rules for points leagues, built on
+  `packages/scoring`.
+- Done: bonuses a commissioner builds (double-doubles, 40-point games, 5x5 or
+  anything made of "at least N of a stat").
+- Bonus tests for "at most" and for shooting percentages.
 - Weekly head-to-head matchups and standings.
 - Category and rotisserie formats.
 
