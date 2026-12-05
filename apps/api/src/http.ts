@@ -2,6 +2,7 @@
 import type { HttpBindings } from "@hono/node-server";
 import { z } from "@hono/zod-openapi";
 import type { SessionUser } from "./auth.ts";
+import type { ErrorBody, ErrorCode } from "./contract.ts";
 
 export type AppEnv = {
   /** Filled in when served by Node's HTTP server. In tests there is no `env` at all. */
@@ -32,8 +33,7 @@ export const ErrorSchema = z
   })
   .openapi("Error");
 
-export type ApiError = z.infer<typeof ErrorSchema>;
-export type ErrorCode = ApiError["error"]["code"];
+export type ApiError = ErrorBody;
 
 export const STATUS_OF = {
   invalid_request: 400,

@@ -14,23 +14,26 @@
 
 ## What is decided
 
-| Area            | Choice                                 | Why                                                                              |
-| --------------- | -------------------------------------- | -------------------------------------------------------------------------------- |
-| Language        | TypeScript, strict, everywhere         | One language for API, web, scoring and the later React Native apps.              |
-| Repo            | pnpm workspace monorepo                | Shared packages without publishing; one lockfile.                                |
-| API             | [Hono](https://hono.dev) on Node       | Small, fast, standard `Request`/`Response`, runs anywhere.                       |
-| API contract    | zod schemas via `@hono/zod-openapi`    | One schema validates requests, types handlers and produces the OpenAPI document. |
-| Database        | Postgres                               | Concurrent writes (drafts, waivers), strong constraints, every host offers it.   |
-| DB access       | Drizzle ORM and drizzle-kit migrations | Typed SQL, plain SQL migration files checked into the repo.                      |
-| NBA data        | Provider adapters behind one interface | Every source is unofficial, paid or restricted, so the source must be swappable. |
-| Data refresh    | Scheduler inside the API process       | Nothing extra to run. Revisit when there is more than one instance.              |
-| Web             | React and Vite, single-page app        | Largest contributor pool; skills and code carry to React Native.                 |
-| Lint and format | Biome                                  | One fast tool, one config.                                                       |
-| Tests           | Vitest                                 | Same runner for every package.                                                   |
-| Packaging       | One Docker image                       | The API serves the built web app, so there is one thing to run.                  |
-| CI              | GitHub Actions                         | Free for public repos.                                                           |
-| License         | AGPL-3.0                               | Hosted forks must stay open.                                                     |
-| First sport     | NBA                                    | Scoring and data model stay sport-agnostic where that is cheap.                  |
+| Area            | Choice                                   | Why                                                                              |
+| --------------- | ---------------------------------------- | -------------------------------------------------------------------------------- |
+| Language        | TypeScript, strict, everywhere           | One language for API, web, scoring and the later React Native apps.              |
+| Repo            | pnpm workspace monorepo                  | Shared packages without publishing; one lockfile.                                |
+| API             | [Hono](https://hono.dev) on Node         | Small, fast, standard `Request`/`Response`, runs anywhere.                       |
+| API contract    | zod schemas via `@hono/zod-openapi`      | One schema validates requests, types handlers and produces the OpenAPI document. |
+| Database        | Postgres                                 | Concurrent writes (drafts, waivers), strong constraints, every host offers it.   |
+| DB access       | Drizzle ORM and drizzle-kit migrations   | Typed SQL, plain SQL migration files checked into the repo.                      |
+| NBA data        | Provider adapters behind one interface   | Every source is unofficial, paid or restricted, so the source must be swappable. |
+| Data refresh    | Scheduler inside the API process         | Nothing extra to run. Revisit when there is more than one instance.              |
+| Accounts        | [Better Auth](https://better-auth.com)   | Maintained sign-in code that keeps users and sessions in our own Postgres.       |
+| Web             | React and Vite, single-page app          | Largest contributor pool; skills and code carry to React Native.                 |
+| Web routing     | React Router, declarative mode           | Plain client-side routes; nothing to configure on the server.                    |
+| Web data        | TanStack Query over a small fetch client | Caching and refetching without a state library; types shared with the API.       |
+| Lint and format | Biome                                    | One fast tool, one config.                                                       |
+| Tests           | Vitest                                   | Same runner for every package.                                                   |
+| Packaging       | One Docker image                         | The API serves the built web app, so there is one thing to run.                  |
+| CI              | GitHub Actions                           | Free for public repos.                                                           |
+| License         | AGPL-3.0                                 | Hosted forks must stay open.                                                     |
+| First sport     | NBA                                      | Scoring and data model stay sport-agnostic where that is cheap.                  |
 
 ## How the pieces fit
 
@@ -47,6 +50,42 @@ browser ──▶ app container ──▶ Postgres
   need no build step of their own.
 - The API applies pending migrations on startup, then starts listening.
   Self-hosters upgrade by pulling a new image.
+
+## Accounts and leagues
+
+- **Sign-in is email and password, with a session cookie.** Better Auth
+  serves everything under `/api/auth` and owns the `users`, `sessions`,
+  `accounts` and `verifications` tables (`apps/api/src/auth.ts`). Passwords
+  are stored hashed. Its own endpoint reference is at `/api/auth/reference`.
+- **No email is sent yet**, so addresses are not verified and a forgotten
+  password cannot be reset. Both wait for an email sender.
+- **Nothing to configure for a fresh install.** The secret that signs sessions
+  is generated on first start and kept in the database (`instance_secrets`),
+  unless `AUTH_SECRET` is set.
+- **Requests that change something must come from the app's own address.**
+  A browser sends an `Origin` header with them; if it is not `APP_URL` or one
+  of `TRUSTED_ORIGINS`, the API answers 403. That is what stops another site
+  from acting as a signed-in visitor. A self-hosted copy opened at any address
+  other than `http://localhost:PORT` must set `APP_URL`. Requests without an
+  `Origin` header (scripts, curl) are let through; they carry no browser's
+  cookies.
+- **Sign-in attempts are rate limited per client address** in production. The
+  address is the connection's, or the `X-Forwarded-For` one when
+  `TRUSTED_PROXIES` names the reverse proxy in front.
+- **A league is private to its members.** To everyone else its id answers
+  404, the same as one that does not exist. The rules of who may do what live
+  in `apps/api/src/leagues/service.ts`; the routes only translate HTTP.
+- **Joining is by invite link.** The link holds a random code. Anyone with it
+  can see the league's name and size and, while there is room, join. The
+  commissioner can replace the code, which turns old links off.
+- **One team per person per league**, and team names are unique within a
+  league regardless of case. Changes to a league's teams take a row lock on
+  the league, so two people cannot take the last spot.
+- **A league's scoring rules are stored with it** as the JSON object
+  `packages/scoring` consumes.
+- **The web app and the API share response types**
+  (`apps/api/src/contract.ts`), so a changed response fails the web app's
+  typecheck. The OpenAPI document stays the contract for everyone else.
 
 ## NBA data
 
@@ -163,12 +202,16 @@ Each of these is deliberately left open until a feature needs it.
 - **Which provider the public instance runs on**: ESPN or balldontlie. Decide
   before opening it up, once balldontlie has answered whether its cheaper tier
   updates during games and ESPN's stability has been watched for a while.
-- **Authentication.** Library, session model, and how API tokens work.
+- **Email.** Which sender to use, for address verification and password
+  resets.
+- **API tokens.** How scripts and other apps sign in. Today only the browser
+  session cookie does.
 - **Realtime transport** for live drafts and scoring (WebSockets or
   server-sent events).
 - **Background jobs beyond data refresh** (waivers, lineup locks): these must
   run exactly once, so they likely need a Postgres-backed queue instead of the
   in-process scheduler.
-- **Web app libraries**: router, data fetching, styling and component system.
+- **Web app styling**: the screens use one plain stylesheet. A design and a
+  component system come later.
 - **API docs UI.** The OpenAPI document is served today; a browsable reference
   is not.

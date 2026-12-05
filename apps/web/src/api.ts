@@ -1,0 +1,100 @@
+// Every call the web app makes to the API. Body types come from the API's own
+// contract, so a change there that this file does not follow fails typecheck.
+import type {
+  ErrorBody,
+  ErrorCode,
+  Invite,
+  League,
+  LeagueChanges,
+  LeagueSummary,
+  Me,
+  NewLeague,
+} from "@tmmaculate/api/contract";
+
+export type { Invite, League, LeagueChanges, LeagueSummary, Me, NewLeague };
+
+/** A request that did not succeed. `message` is fit to show to the person. */
+export class ApiError extends Error {
+  override readonly name = "ApiError";
+
+  constructor(
+    /** HTTP status, or 0 when the server could not be reached at all. */
+    readonly status: number,
+    readonly code: ErrorCode | "unreachable",
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+async function send(method: string, url: string, body?: unknown): Promise<Response> {
+  try {
+    return await fetch(url, {
+      method,
+      ...(body === undefined
+        ? {}
+        : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+    });
+  } catch {
+    throw new ApiError(0, "unreachable", "Can't reach the server. Check your connection.");
+  }
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await send(method, `/api/v1${path}`, body);
+  if (res.status === 204) return undefined as T;
+  const data: unknown = await res.json().catch(() => null);
+  if (!res.ok) {
+    const error = (data as ErrorBody | null)?.error;
+    throw new ApiError(
+      res.status,
+      error?.code ?? "internal_error",
+      error?.message ?? "Something went wrong. Try again.",
+    );
+  }
+  return data as T;
+}
+
+/**
+ * Sign-up, sign-in and sign-out are served by the auth library under
+ * /api/auth, with its own error shape: `{ code, message }`.
+ */
+async function authRequest(path: string, body: unknown): Promise<void> {
+  const res = await send("POST", `/api/auth${path}`, body);
+  if (res.ok) return;
+  const data = (await res.json().catch(() => null)) as { message?: string } | null;
+  const message =
+    res.status === 429
+      ? "Too many tries. Wait a few seconds, then try again."
+      : (data?.message ?? "Something went wrong. Try again.");
+  throw new ApiError(
+    res.status,
+    res.status === 401 ? "unauthenticated" : "invalid_request",
+    message,
+  );
+}
+
+export const api = {
+  signUp: (input: { name: string; email: string; password: string }) =>
+    authRequest("/sign-up/email", input),
+  signIn: (input: { email: string; password: string }) => authRequest("/sign-in/email", input),
+  signOut: () => authRequest("/sign-out", {}),
+
+  me: () => request<Me>("GET", "/me"),
+
+  leagues: async () => (await request<{ leagues: LeagueSummary[] }>("GET", "/leagues")).leagues,
+  league: (id: number) => request<League>("GET", `/leagues/${id}`),
+  createLeague: (input: NewLeague) => request<League>("POST", "/leagues", input),
+  updateLeague: (id: number, changes: LeagueChanges) =>
+    request<League>("PATCH", `/leagues/${id}`, changes),
+  deleteLeague: (id: number) => request<void>("DELETE", `/leagues/${id}`),
+  resetInviteCode: (id: number) => request<League>("POST", `/leagues/${id}/invite-code`),
+  renameTeam: (leagueId: number, teamId: number, name: string) =>
+    request<League>("PATCH", `/leagues/${leagueId}/teams/${teamId}`, { name }),
+  removeTeam: (leagueId: number, teamId: number) =>
+    request<void>("DELETE", `/leagues/${leagueId}/teams/${teamId}`),
+
+  invite: (code: string) => request<Invite>("GET", `/invites/${encodeURIComponent(code)}`),
+  join: (code: string, teamName: string) =>
+    request<League>("POST", `/invites/${encodeURIComponent(code)}/join`, { teamName }),
+};

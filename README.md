@@ -3,10 +3,10 @@
 Open source fantasy sports: no ads, no gambling, a documented public API, and
 scoring rules you can actually customize. NBA first, other sports later.
 
-**Status: early.** The toolchain, CI and a deployable image work, and the
-server can load and keep current NBA teams, players, injuries, games and box
-scores. There are no accounts, leagues or drafts yet. See the
-[roadmap](docs/roadmap.md).
+**Status: early.** You can create an account, start a league, invite people
+by link and set its scoring rules, and the server can load and keep current
+NBA teams, players, injuries, games and box scores. There are no rosters,
+matchups or drafts yet. See the [roadmap](docs/roadmap.md).
 
 ## Run it locally
 
@@ -20,7 +20,9 @@ pnpm dev
 ```
 
 The web app is at http://localhost:5173 and the API at http://localhost:3000.
-The API's OpenAPI document is at http://localhost:3000/api/openapi.json.
+The API's OpenAPI document is at http://localhost:3000/api/openapi.json, and
+the reference for the sign-in endpoints at
+http://localhost:3000/api/auth/reference.
 
 | Command                              | What it does                                                    |
 | ------------------------------------ | --------------------------------------------------------------- |
@@ -48,6 +50,11 @@ POSTGRES_PASSWORD=change-me docker compose up -d --build
 
 Then open http://localhost:3000. Database migrations are applied on startup.
 Add `STATS_PROVIDER=espn` to load NBA data.
+
+If people reach it at any other address, set `APP_URL` to that address
+(`APP_URL=https://fantasy.example.com`), or signing in will be refused. Behind
+a reverse proxy, also set `TRUSTED_PROXIES` to the proxy's address so sign-in
+rate limits count each visitor separately. `.env.example` lists every setting.
 
 ## Layout
 

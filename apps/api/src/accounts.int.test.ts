@@ -5,10 +5,11 @@ import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "./app.ts";
 import { createAuth, resolveAuthSecret } from "./auth.ts";
+import type { League } from "./contract.ts";
 import { createDb } from "./db/client.ts";
 import { instanceSecrets } from "./db/schema.ts";
 import { loadEnv } from "./env.ts";
-import { createLeagueService, type LeagueDetail } from "./leagues/service.ts";
+import { createLeagueService } from "./leagues/service.ts";
 import { MIGRATIONS_DIR } from "./paths.ts";
 import { TEST_ORIGIN } from "./testing.ts";
 
@@ -98,14 +99,14 @@ async function leagueOf(ana: Awaited<ReturnType<typeof signedUp>>, extra: object
     ...extra,
   });
   expect(res.status).toBe(201);
-  return (await res.json()) as LeagueDetail;
+  return (await res.json()) as League;
 }
 
-async function joined(name: string, league: LeagueDetail, teamName = `${name}'s team`) {
+async function joined(name: string, league: League, teamName = `${name}'s team`) {
   const user = await signedUp(name);
   const res = await user.post(`/api/v1/invites/${league.inviteCode}/join`, { teamName });
   expect(res.status).toBe(201);
-  const after = (await res.json()) as LeagueDetail;
+  const after = (await res.json()) as League;
   const team = after.teams.find((candidate) => candidate.owner.id === user.id);
   if (!team) throw new Error("joined, but has no team");
   return { ...user, teamId: team.id };
@@ -285,7 +286,7 @@ describe("joining a league", () => {
     const league = await leagueOf(ana);
     const ben = await joined("Ben", league, "Airballs");
 
-    const after = (await (await ben.get(`/api/v1/leagues/${league.id}`)).json()) as LeagueDetail;
+    const after = (await (await ben.get(`/api/v1/leagues/${league.id}`)).json()) as League;
     expect(after.teams.map((team) => [team.name, team.owner.name])).toEqual([
       ["Bricklayers", "Ana"],
       ["Airballs", "Ben"],
@@ -377,7 +378,7 @@ describe("running a league", () => {
 
     expect((await ben.post(`/api/v1/leagues/${league.id}/invite-code`)).status).toBe(403);
     const res = await ana.post(`/api/v1/leagues/${league.id}/invite-code`);
-    const { inviteCode } = (await res.json()) as LeagueDetail;
+    const { inviteCode } = (await res.json()) as League;
     expect(inviteCode).not.toBe(league.inviteCode);
 
     const cy = await signedUp("Cy");
@@ -398,7 +399,7 @@ describe("running a league", () => {
     expect((await cy.patch(bensTeam, { name: "Losers" })).status).toBe(403);
     expect((await ben.patch(bensTeam, { name: "latecomers" })).status).toBe(409);
 
-    const byOwner = (await (await ben.patch(bensTeam, { name: "Swish" })).json()) as LeagueDetail;
+    const byOwner = (await (await ben.patch(bensTeam, { name: "Swish" })).json()) as League;
     expect(byOwner.teams.map((team) => team.name)).toEqual(["Bricklayers", "Swish", "Latecomers"]);
     // Changing only the capitals of your own name is fine.
     expect((await ben.patch(bensTeam, { name: "SWISH" })).status).toBe(200);
@@ -424,7 +425,7 @@ describe("running a league", () => {
     expect((await ben.get(`/api/v1/leagues/${league.id}`)).status).toBe(404);
 
     expect((await ana.delete(team(cy.teamId))).status).toBe(204);
-    const after = (await (await ana.get(`/api/v1/leagues/${league.id}`)).json()) as LeagueDetail;
+    const after = (await (await ana.get(`/api/v1/leagues/${league.id}`)).json()) as League;
     expect(after.teams.map((t) => t.owner.name)).toEqual(["Ana"]);
   });
 

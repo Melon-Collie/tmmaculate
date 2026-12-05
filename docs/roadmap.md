@@ -8,11 +8,19 @@ something real.
 Monorepo, strict TypeScript, lint, tests, CI, Docker image, compose file,
 database migrations, generated OpenAPI document.
 
-## 1. Accounts and leagues
+## 1. Accounts and leagues (done, basic)
 
-- Choose and add authentication.
-- Create a league, invite people, join a league, name a team.
-- League settings model (sport, team count, roster slots, scoring rules).
+- Done: accounts with email and password (Better Auth).
+- Done: create a league, invite people by link, join and name a team, rename
+  or leave, and commissioner settings (name, size, scoring rules).
+- Done: plain, mobile-friendly screens for all of it.
+
+Left for when they are needed:
+
+- An email sender, then address verification and password reset.
+- Roster slots in the league settings (milestone 4).
+- Handing a league to another commissioner.
+- A visual design.
 
 ## 2. NBA data (done, on ESPN)
 

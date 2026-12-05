@@ -1,8 +1,16 @@
 // The rules of leagues and their teams: who may see and change what. The HTTP
 // routes in ../routes/leagues.ts only translate requests into these calls.
 import { randomBytes } from "node:crypto";
-import { DEFAULT_NBA_RULES, type ScoringRules } from "@tmmaculate/scoring";
+import { DEFAULT_NBA_RULES } from "@tmmaculate/scoring";
 import { and, asc, count, eq, ne, sql } from "drizzle-orm";
+import type {
+  Invite,
+  League,
+  LeagueChanges,
+  LeagueSummary,
+  LeagueTeam,
+  NewLeague,
+} from "../contract.ts";
 import type { Db, Tx } from "../db/client.ts";
 import { fantasyTeams, leagues, users } from "../db/schema.ts";
 
@@ -24,59 +32,6 @@ export class LeagueError extends Error {
 
 export interface Viewer {
   id: string;
-}
-
-export interface LeagueTeam {
-  id: number;
-  name: string;
-  owner: { id: string; name: string };
-}
-
-export interface LeagueDetail {
-  id: number;
-  name: string;
-  sport: "nba";
-  maxTeams: number;
-  scoringRules: ScoringRules;
-  commissionerId: string;
-  inviteCode: string;
-  createdAt: string;
-  teams: LeagueTeam[];
-}
-
-export interface LeagueSummary {
-  id: number;
-  name: string;
-  sport: "nba";
-  maxTeams: number;
-  teamCount: number;
-  commissionerId: string;
-  myTeam: { id: number; name: string };
-}
-
-export interface InvitePreview {
-  leagueId: number;
-  name: string;
-  sport: "nba";
-  maxTeams: number;
-  teamCount: number;
-  commissionerName: string;
-  /** Whether the person asking already has a team in the league. */
-  isMember: boolean;
-}
-
-export interface NewLeague {
-  name: string;
-  /** The creator's own team. */
-  teamName: string;
-  maxTeams?: number | undefined;
-  scoringRules?: ScoringRules | undefined;
-}
-
-export interface LeagueChanges {
-  name?: string | undefined;
-  maxTeams?: number | undefined;
-  scoringRules?: ScoringRules | undefined;
 }
 
 const newInviteCode = () => randomBytes(9).toString("base64url");
@@ -107,7 +62,7 @@ export function createLeagueService(db: Db) {
     }));
   }
 
-  async function detail(tx: Db | Tx, leagueId: number): Promise<LeagueDetail> {
+  async function detail(tx: Db | Tx, leagueId: number): Promise<League> {
     const [league] = await tx.select().from(leagues).where(eq(leagues.id, leagueId));
     if (!league) throw noSuchLeague();
     return {
@@ -158,7 +113,7 @@ export function createLeagueService(db: Db) {
 
   return {
     /** Creates a league with the viewer as its commissioner and first team. */
-    async create(viewer: Viewer, input: NewLeague): Promise<LeagueDetail> {
+    async create(viewer: Viewer, input: NewLeague): Promise<League> {
       return db.transaction(async (tx) => {
         const [league] = await tx
           .insert(leagues)
@@ -208,7 +163,7 @@ export function createLeagueService(db: Db) {
     },
 
     /** One league, for someone who has a team in it. */
-    async get(viewer: Viewer, leagueId: number): Promise<LeagueDetail> {
+    async get(viewer: Viewer, leagueId: number): Promise<League> {
       const [membership] = await db
         .select({ id: fantasyTeams.id })
         .from(fantasyTeams)
@@ -218,7 +173,7 @@ export function createLeagueService(db: Db) {
     },
 
     /** Commissioner only. */
-    async update(viewer: Viewer, leagueId: number, changes: LeagueChanges): Promise<LeagueDetail> {
+    async update(viewer: Viewer, leagueId: number, changes: LeagueChanges): Promise<League> {
       return db.transaction(async (tx) => {
         const { teams } = await lockAsCommissioner(tx, leagueId, viewer);
         if (changes.maxTeams !== undefined && changes.maxTeams < teams.length) {
@@ -243,7 +198,7 @@ export function createLeagueService(db: Db) {
     },
 
     /** Commissioner only. Replaces the invite code, which turns every old invite link off. */
-    async resetInviteCode(viewer: Viewer, leagueId: number): Promise<LeagueDetail> {
+    async resetInviteCode(viewer: Viewer, leagueId: number): Promise<League> {
       return db.transaction(async (tx) => {
         await lockAsCommissioner(tx, leagueId, viewer);
         await tx
@@ -263,7 +218,7 @@ export function createLeagueService(db: Db) {
     },
 
     /** What an invite link leads to. Works signed out, so the join page can show it first. */
-    async previewInvite(viewer: Viewer | null, inviteCode: string): Promise<InvitePreview> {
+    async previewInvite(viewer: Viewer | null, inviteCode: string): Promise<Invite> {
       const [league] = await db
         .select({
           id: leagues.id,
@@ -299,7 +254,7 @@ export function createLeagueService(db: Db) {
     },
 
     /** Adds a team for the viewer to the league the invite code belongs to. */
-    async join(viewer: Viewer, inviteCode: string, teamName: string): Promise<LeagueDetail> {
+    async join(viewer: Viewer, inviteCode: string, teamName: string): Promise<League> {
       return db.transaction(async (tx) => {
         const [league] = await tx
           .select()
@@ -333,7 +288,7 @@ export function createLeagueService(db: Db) {
       leagueId: number,
       teamId: number,
       name: string,
-    ): Promise<LeagueDetail> {
+    ): Promise<League> {
       return db.transaction(async (tx) => {
         const { teams, isCommissioner } = await lockAsMember(tx, leagueId, viewer);
         const team = teams.find((candidate) => candidate.id === teamId);
