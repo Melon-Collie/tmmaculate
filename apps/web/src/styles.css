@@ -1,0 +1,34 @@
+/* Placeholder styles. The real design system is not chosen yet. */
+:root {
+  font-family: system-ui, sans-serif;
+  line-height: 1.5;
+}
+
+body {
+  margin: 0;
+}
+
+main {
+  max-width: 40rem;
+  margin: 0 auto;
+  padding: 1.5rem 1rem;
+}
+
+table {
+  border-collapse: collapse;
+}
+
+th,
+td {
+  padding: 0.25rem 1rem 0.25rem 0;
+  text-align: left;
+}
+
+td {
+  font-variant-numeric: tabular-nums;
+}
+
+[data-status="degraded"],
+[data-status="unreachable"] {
+  font-weight: 600;
+}

@@ -1,0 +1,27 @@
+{
+  "name": "tmmaculate",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "packageManager": "pnpm@12.26.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "pnpm --parallel --filter \"./apps/*\" dev",
+    "build": "pnpm -r build",
+    "lint": "biome check",
+    "format": "biome check --write",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "test:int": "pnpm -r test:int",
+    "check": "pnpm lint && pnpm typecheck && pnpm test",
+    "db:up": "docker compose up -d --wait db",
+    "db:generate": "pnpm --filter @tmmaculate/api db:generate",
+    "db:migrate": "pnpm --filter @tmmaculate/api db:migrate"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.10",
+    "typescript": "^7.0.2"
+  }
+}

@@ -1,0 +1,46 @@
+# tmmaculate
+
+Open source fantasy sports app (NBA first). pnpm monorepo, TypeScript
+everywhere. Read `docs/architecture.md` for what is decided and what is not,
+and `CONTRIBUTING.md` for conventions.
+
+## Commands
+
+- `pnpm check` runs lint, typecheck and unit tests. Run it before committing.
+- `pnpm test:int` runs integration tests; needs Postgres at `DATABASE_URL`.
+- `pnpm format` fixes formatting and lint issues.
+- `pnpm build` builds the API (`apps/api/dist/index.mjs`) and web app.
+- `pnpm dev` runs API (port 3000) and web (port 5173) with reload.
+- `pnpm db:generate` writes a migration after editing `apps/api/src/db/schema.ts`.
+- One package: `pnpm --filter @tmmaculate/api test`. One file:
+  `pnpm --filter @tmmaculate/api exec vitest run src/app.test.ts`.
+
+## Layout
+
+- `apps/api`: Hono API. `src/app.ts` builds the app from injected dependencies
+  (so tests need no database); `src/index.ts` wires the real ones.
+- `apps/web`: React and Vite single-page app.
+- `packages/scoring`: pure scoring rules and math, used by both apps.
+
+## Things that will bite
+
+- Workspace packages export `.ts` source. A new package needs no build step,
+  but the API bundle must inline it (`deps.alwaysBundle` in
+  `apps/api/tsdown.config.ts` already matches `@tmmaculate/*`).
+- `apps/api/src/paths.ts` must stay directly in `src/`; it resolves paths
+  relative to itself and the bundle lands in `dist/`, one level deep as well.
+- pnpm rejects packages published in the last day and blocks install scripts
+  not listed under `allowBuilds` in `pnpm-workspace.yaml`. Pick an older
+  version instead of excluding a package from the policy.
+- Every API route goes through `createRoute` so it lands in the OpenAPI
+  document; errors use the `ErrorSchema` shape in `apps/api/src/app.ts`.
+
+## Cloud sessions (Claude Code on the web)
+
+- Postgres 16 is installed but stopped. Start it with
+  `pg_ctlcluster 16 main start`, then create the role and database once:
+  `su postgres -c "psql -c \"create role tmmaculate login password 'tmmaculate'\" -c 'create database tmmaculate owner tmmaculate'"`.
+  Then `cp .env.example .env`.
+- Docker needs `dockerd` started by hand, Docker Hub rate-limits pulls (use
+  `mirror.gcr.io/library/<image>`), and builds need the proxy CA from
+  `/root/.ccr/README.md`. Prefer the local Postgres over compose here.

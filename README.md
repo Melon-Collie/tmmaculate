@@ -1,0 +1,59 @@
+# tmmaculate
+
+Open source fantasy sports: no ads, no gambling, a documented public API, and
+scoring rules you can actually customize. NBA first, other sports later.
+
+**Status: foundation only.** The repo has a working toolchain, CI and a
+deployable image, but no leagues, drafts or real data yet. See the
+[roadmap](docs/roadmap.md).
+
+## Run it locally
+
+You need Node 22 or newer, [pnpm](https://pnpm.io/installation) and Docker.
+
+```bash
+cp .env.example .env
+pnpm install
+pnpm db:up
+pnpm dev
+```
+
+The web app is at http://localhost:5173 and the API at http://localhost:3000.
+The API's OpenAPI document is at http://localhost:3000/api/openapi.json.
+
+| Command            | What it does                                                |
+| ------------------ | ----------------------------------------------------------- |
+| `pnpm dev`         | API and web app with reload                                 |
+| `pnpm check`       | Lint, typecheck and unit tests                              |
+| `pnpm test:int`    | Integration tests against the Postgres in `.env`            |
+| `pnpm format`      | Fix formatting and lint issues                              |
+| `pnpm build`       | Production builds of the API and web app                    |
+| `pnpm db:generate` | Write a migration after editing `apps/api/src/db/schema.ts` |
+
+## Self-host it
+
+One container serves the web app and the API; it needs a Postgres database.
+From a clone:
+
+```bash
+POSTGRES_PASSWORD=change-me docker compose up -d --build
+```
+
+Then open http://localhost:3000. Database migrations are applied on startup.
+
+## Layout
+
+```
+apps/api          HTTP API (Hono, Postgres via Drizzle). Serves the web build in production.
+apps/web          Web app (React, Vite).
+packages/scoring  Fantasy scoring rules and math, shared by the API and the web app.
+docs/             Architecture, hosting options, roadmap.
+```
+
+More detail: [architecture](docs/architecture.md),
+[hosting](docs/hosting.md), [contributing](CONTRIBUTING.md).
+
+## License
+
+[AGPL-3.0](LICENSE). If you run a modified copy as a service, you must publish
+your changes.

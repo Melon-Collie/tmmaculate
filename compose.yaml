@@ -1,0 +1,42 @@
+# Runs tmmaculate and its database.
+#
+#   Self-hosting:       docker compose up -d
+#   Local development:  docker compose up -d --wait db   (then `pnpm dev`)
+#
+# Set POSTGRES_PASSWORD in the environment or a .env file before exposing this
+# to anyone but yourself.
+name: tmmaculate
+
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: tmmaculate
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tmmaculate}
+      POSTGRES_DB: tmmaculate
+    ports:
+      # Reachable from this machine only, for local development.
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tmmaculate -d tmmaculate"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    image: ghcr.io/melon-collie/tmmaculate:latest
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://tmmaculate:${POSTGRES_PASSWORD:-tmmaculate}@db:5432/tmmaculate
+    ports:
+      - "${PORT:-3000}:3000"
+
+volumes:
+  db-data:

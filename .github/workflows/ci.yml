@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  check:
+    name: Lint, typecheck, test, build
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: tmmaculate
+          POSTGRES_PASSWORD: tmmaculate
+          POSTGRES_DB: tmmaculate
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tmmaculate -d tmmaculate"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://tmmaculate:tmmaculate@localhost:5432/tmmaculate
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Install pnpm (version pinned in package.json)
+        run: npm install -g "$(node -p "require('./package.json').packageManager")"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - name: Integration tests (real Postgres)
+        run: pnpm test:int
+      - run: pnpm build
+
+  image:
+    name: Docker image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Build the image and start it with its database
+        run: docker compose up -d --build --wait
+
+      - name: Smoke test
+        run: |
+          curl --fail --silent --show-error http://localhost:3000/api/v1/health
+          curl --fail --silent --show-error http://localhost:3000/ | grep --quiet '<div id="root">'
+
+      - name: Container logs
+        if: failure()
+        run: docker compose logs
+
+      # The published image is what a host (or a self-hoster) pulls. Which host
+      # runs it is not decided yet; see docs/hosting.md.
+      - name: Publish to GitHub Container Registry
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          built="$(docker compose config --format json | jq --raw-output .services.app.image)"
+          echo "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker tag "$built" "$image:latest"
+          docker tag "$built" "$image:$GITHUB_SHA"
+          docker push "$image:latest"
+          docker push "$image:$GITHUB_SHA"

@@ -1,0 +1,46 @@
+# Hosting
+
+No host is chosen yet. Everything is built so that choosing one is a small,
+reversible step.
+
+## What exists today
+
+- A `Dockerfile` that builds one image containing the API and the web app.
+- `compose.yaml`, which runs that image with Postgres. This is also the
+  self-hosting path.
+- CI builds the image on every pull request, starts it with a database and
+  checks that it answers. On pushes to `main` it publishes the image to
+  `ghcr.io/melon-collie/tmmaculate` (tags `latest` and the commit SHA).
+
+Adding a host means adding one job after `image` in
+`.github/workflows/ci.yml` that tells the host to run the new image, plus that
+host's credentials as repository secrets.
+
+## What the app needs from a host
+
+- Run one long-lived container (live drafts will hold connections open, so
+  scale-to-zero platforms are a poor fit).
+- A Postgres database, with backups.
+- HTTPS and a domain.
+
+## Options
+
+Prices were checked in December 2026 and change often. Verify before choosing.
+
+| Option                                 | Rough monthly cost | Good                                                                           | Bad                                                                                                                                                            |
+| -------------------------------------- | ------------------ | ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Fly.io**                             | $2 to $6           | Deploys from CI with one token. HTTPS and domains handled. No server to patch. | No free tier. Their managed Postgres starts around $38, so the database would be a free tier elsewhere or a second small machine you look after.               |
+| **One small VPS** (Hetzner or similar) | $6 to $7           | Runs the same `compose.yaml` self-hosters use. Predictable price.              | You patch and back up the server. Hetzner's cheapest plans rose to about 6 EUR in June 2026 and were often unavailable to order through at least October 2026. |
+| **Cloudflare Workers**                 | $0 to $5           | Cheapest, and very good at live connections.                                   | Means rewriting for Cloudflare's runtime and database, which gives up "one container anyone can run".                                                          |
+
+Sources: [Fly.io plans](https://fly.io/plans),
+[Fly.io PaaS pricing comparison](https://fly.io/learn/paas-pricing-compared/),
+[Hetzner price adjustment](https://docs.hetzner.com/general/infrastructure-and-availability/price-adjustment/),
+[Hetzner plan availability](https://www.bitdoze.com/hetzner-cloud-cost-optimized-plans/),
+[Cloudflare Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/).
+
+## Recommendation when the time comes
+
+Start on Fly.io for the least operational work, and move to a VPS if the bill
+or the database setup becomes annoying. Because the deliverable is a plain
+image, moving is a change to one CI job, not to the app.
