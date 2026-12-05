@@ -22,6 +22,7 @@
 | API contract    | zod schemas via `@hono/zod-openapi`    | One schema validates requests, types handlers and produces the OpenAPI document. |
 | Database        | Postgres                               | Concurrent writes (drafts, waivers), strong constraints, every host offers it.   |
 | DB access       | Drizzle ORM and drizzle-kit migrations | Typed SQL, plain SQL migration files checked into the repo.                      |
+| NBA data        | Provider adapters behind one interface | Every source is unofficial, paid or restricted, so the source must be swappable. |
 | Web             | React and Vite, single-page app        | Largest contributor pool; skills and code carry to React Native.                 |
 | Lint and format | Biome                                  | One fast tool, one config.                                                       |
 | Tests           | Vitest                                 | Same runner for every package.                                                   |
@@ -46,13 +47,41 @@ browser ──▶ app container ──▶ Postgres
 - The API applies pending migrations on startup, then starts listening.
   Self-hosters upgrade by pulling a new image.
 
+## NBA data
+
+Nobody offers NBA data that is free, official and licensed for a public
+fantasy app. The full comparison is in
+[the provider research](../reports/NBA%20data%20provider%20options.md). What
+follows from it:
+
+- **All provider access goes through `StatsProvider`**
+  (`apps/api/src/providers/types.ts`). An adapter fetches, validates and
+  returns plain data; it never touches the database. Provider ids ("refs")
+  stay inside the ingestion layer; everything else uses tmmaculate's own ids.
+- **Adapters fail loudly.** A missing column or an unparseable stat raises an
+  `invalid_response` error. A stat is never silently scored as zero.
+- **ESPN's undocumented API is the development provider.** It is free, needs
+  no key, and has live box scores and injuries. It is also unofficial: ESPN
+  can change or block it at any time, and its terms of use do not permit
+  automated access. Self-hosters who use it do so on their own responsibility.
+- **balldontlie is the planned licensed provider.** Its terms allow free
+  fantasy apps and caching. It needs a paid key per operator ($9.99 a month
+  for box scores, $39.99 for live, as of December 2026).
+- **The NBA's own endpoints are not used.** Their terms prohibit fantasy use
+  and they block cloud servers. The app will not ship proxy or
+  block-evasion support for any provider.
+- **The public API serves fantasy data, not raw stats.** Leagues, rosters,
+  matchups and fantasy points are ours to publish. Bulk box scores are not,
+  under every licensed provider's terms.
+
 ## What is not decided yet
 
 Each of these is deliberately left open until a feature needs it.
 
 - **Host** for the public instance. See [hosting.md](hosting.md).
-- **NBA data provider.** Needs research into cost, live-score latency and
-  whether the terms allow a public, self-hostable app.
+- **Which provider the public instance runs on**: ESPN or balldontlie. Decide
+  before opening it up, once balldontlie has answered whether its cheaper tier
+  updates during games and ESPN's stability has been watched for a while.
 - **Authentication.** Library, session model, and how API tokens work.
 - **Realtime transport** for live drafts and scoring (WebSockets or
   server-sent events).

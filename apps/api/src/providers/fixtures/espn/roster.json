@@ -1,0 +1,51 @@
+{
+  "timestamp": "2026-12-05T08:00:00Z",
+  "status": "success",
+  "team": {
+    "id": "2",
+    "abbreviation": "BOS"
+  },
+  "athletes": [
+    {
+      "id": "9000001",
+      "fullName": "Sam Fixture",
+      "displayName": "Sam Fixture",
+      "jersey": "7",
+      "position": {
+        "id": "3",
+        "name": "Guard",
+        "abbreviation": "G"
+      },
+      "dateOfBirth": "1998-09-02T07:00Z",
+      "status": {
+        "type": "active"
+      },
+      "injuries": []
+    },
+    {
+      "id": "9000002",
+      "fullName": "Devon Sample Jr.",
+      "displayName": "Devon Sample Jr.",
+      "jersey": "00",
+      "position": {
+        "id": "1",
+        "name": "Center",
+        "abbreviation": "C"
+      },
+      "dateOfBirth": "2003-01-15T08:00Z",
+      "status": {
+        "type": "active"
+      },
+      "injuries": []
+    },
+    {
+      "id": "9000003",
+      "fullName": "Lee Placeholder",
+      "displayName": "Lee Placeholder",
+      "status": {
+        "type": "active"
+      },
+      "injuries": []
+    }
+  ]
+}

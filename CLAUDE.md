@@ -19,6 +19,11 @@ and `CONTRIBUTING.md` for conventions.
 
 - `apps/api`: Hono API. `src/app.ts` builds the app from injected dependencies
   (so tests need no database); `src/index.ts` wires the real ones.
+- `apps/api/src/providers`: NBA data sources behind the `StatsProvider`
+  interface. Tests use the synthetic fixtures in `fixtures/`; never commit
+  real provider responses. `pnpm --filter @tmmaculate/api probe` runs the
+  ESPN adapter against the real API (in a cloud session, prefix it with
+  `NODE_USE_ENV_PROXY=1`).
 - `apps/web`: React and Vite single-page app.
 - `packages/scoring`: pure scoring rules and math, used by both apps.
 

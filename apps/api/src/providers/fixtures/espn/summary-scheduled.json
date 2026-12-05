@@ -1,0 +1,36 @@
+{
+  "header": {
+    "id": "401000001",
+    "competitions": [
+      {
+        "id": "401000001",
+        "date": "2026-12-05T00:00Z",
+        "status": {
+          "type": {
+            "id": "3",
+            "name": "STATUS_SCHEDULED",
+            "state": "pre",
+            "completed": false
+          }
+        },
+        "competitors": [
+          {
+            "homeAway": "home",
+            "id": "2",
+            "score": "107"
+          },
+          {
+            "homeAway": "away",
+            "id": "8",
+            "score": "98"
+          }
+        ]
+      }
+    ]
+  },
+  "boxscore": {
+    "teams": []
+  },
+  "plays": [],
+  "odds": []
+}
