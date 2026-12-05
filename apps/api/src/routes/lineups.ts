@@ -23,11 +23,11 @@ export interface LineupRouteDeps {
   lineups: LineupService;
 }
 
-const SlotSchema = z.enum(["G", "F", "C", "UTIL"]).openapi("LineupSlot", {
+export const SlotSchema = z.enum(["G", "F", "C", "UTIL"]).openapi("LineupSlot", {
   description: 'A place in a lineup. "UTIL" takes a player of any position.',
 });
 
-const week = z
+export const week = z
   .string()
   .refine(isWeek, "A week is named by its Monday, written YYYY-MM-DD.")
   .optional()
@@ -74,6 +74,25 @@ const GameSchema = z
   })
   .openapi("LineupGame");
 
+/** A lineup's slots in order, each with the game locked into it or null. */
+export const FilledSlotsSchema = z
+  .array(
+    z.object({
+      slot: SlotSchema,
+      lock: z
+        .object({
+          player: PlayerSchema,
+          game: GameSchema,
+          fantasyPoints: z.number(),
+          auto: z.boolean().openapi({
+            description: "True when the week's close filled the slot, not a person.",
+          }),
+        })
+        .nullable(),
+    }),
+  )
+  .openapi({ description: "Every slot in order, filled or not." });
+
 const TeamLineupSchema = z
   .object({
     team: z.object({
@@ -87,23 +106,7 @@ const TeamLineupSchema = z
         "Whether you may lock games for this team: it is yours, or you are the commissioner.",
     }),
     week: WeekSchema,
-    slots: z
-      .array(
-        z.object({
-          slot: SlotSchema,
-          lock: z
-            .object({
-              player: PlayerSchema,
-              game: GameSchema,
-              fantasyPoints: z.number(),
-              auto: z.boolean().openapi({
-                description: "True when the week's close filled the slot, not a person.",
-              }),
-            })
-            .nullable(),
-        }),
-      )
-      .openapi({ description: "Every slot in order, filled or not." }),
+    slots: FilledSlotsSchema,
     total: z.number().openapi({ description: "The fantasy points of the locked games." }),
     candidates: z
       .array(

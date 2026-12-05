@@ -8,9 +8,11 @@ import { Join } from "./pages/Join.tsx";
 import { LeaguePage } from "./pages/LeaguePage.tsx";
 import { LeagueSettings } from "./pages/LeagueSettings.tsx";
 import { LineupPage } from "./pages/LineupPage.tsx";
+import { MatchupPage } from "./pages/MatchupPage.tsx";
 import { NewLeague } from "./pages/NewLeague.tsx";
 import { Players } from "./pages/Players.tsx";
 import { ResetPassword } from "./pages/ResetPassword.tsx";
+import { SchedulePage } from "./pages/SchedulePage.tsx";
 import { SignIn } from "./pages/SignIn.tsx";
 import { TeamPage } from "./pages/TeamPage.tsx";
 import { VerifyEmail } from "./pages/VerifyEmail.tsx";
@@ -105,6 +107,8 @@ export function App() {
           <Route path="leagues/:leagueId" element={<LeaguePage />} />
           <Route path="leagues/:leagueId/settings" element={<LeagueSettings />} />
           <Route path="leagues/:leagueId/players" element={<Players />} />
+          <Route path="leagues/:leagueId/schedule" element={<SchedulePage />} />
+          <Route path="leagues/:leagueId/matchups/:matchupId" element={<MatchupPage />} />
           <Route path="leagues/:leagueId/teams/:teamId" element={<TeamPage />} />
           <Route path="leagues/:leagueId/teams/:teamId/lineup" element={<LineupPage />} />
         </Route>

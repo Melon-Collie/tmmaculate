@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams, useSearchParams } from "react-router";
-import { api, type LineupCandidate, type LineupSlot, type TeamLineup } from "../api.ts";
+import { api, type LineupCandidate, type LineupSlot } from "../api.ts";
 import {
   describeGame,
   describeMoment,
@@ -10,6 +10,7 @@ import {
 } from "../lineups.ts";
 import { INJURY_LABELS } from "../players.tsx";
 import { useMe } from "../session.ts";
+import { SlotList } from "../slots.tsx";
 import { ErrorNote, LoadFailed, Loading } from "../ui.tsx";
 import { useLeague } from "./LeaguePage.tsx";
 
@@ -25,38 +26,6 @@ function waitingFor(candidate: LineupCandidate): string {
   if (candidate.state === "live") return "Playing now";
   if (candidate.state === "sat") return `Did not play in his last game · ${next}`;
   return next;
-}
-
-function Slots({ lineup }: { lineup: TeamLineup }) {
-  return (
-    <ol className="cards slots" aria-label="Lineup">
-      {lineup.slots.map(({ slot, lock }, index) => (
-        // Slots have no identity but their place in the list.
-        // biome-ignore lint/suspicious/noArrayIndexKey: the order never changes
-        <li key={index}>
-          <div className="row">
-            <span className="slot-name">{SLOT_LABELS[slot]}</span>
-            {lock ? (
-              <>
-                <div>
-                  <strong>{lock.player.name}</strong>
-                  <span className="muted">
-                    {describeGame(lock.game)}
-                    {lock.auto ? " · filled at the close" : ""}
-                  </span>
-                </div>
-                <span className="slot-points">{formatPoints(lock.fantasyPoints)}</span>
-              </>
-            ) : (
-              <div>
-                <span className="muted">Empty</span>
-              </div>
-            )}
-          </div>
-        </li>
-      ))}
-    </ol>
-  );
 }
 
 /** One team's week: the games locked into its lineup and the ones that could be. */
@@ -136,7 +105,7 @@ export function LineupPage() {
         ) : null}
       </nav>
 
-      <Slots lineup={lineup.data} />
+      <SlotList slots={slots} label="Lineup" />
 
       {shown.closed ? null : (
         <>

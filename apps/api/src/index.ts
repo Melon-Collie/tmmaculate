@@ -6,6 +6,7 @@ import { chooseMailer, createOutbox } from "./email/index.ts";
 import { loadEnv } from "./env.ts";
 import { startIngestion } from "./ingest/index.ts";
 import { createLineupService } from "./leagues/lineups.ts";
+import { createMatchupService } from "./leagues/matchups.ts";
 import { createRosterService } from "./leagues/rosters.ts";
 import { createLeagueService } from "./leagues/service.ts";
 import { MIGRATIONS_DIR } from "./paths.ts";
@@ -38,6 +39,7 @@ const app = createApp({
   leagues: createLeagueService(database.db),
   rosters: createRosterService(database.db),
   lineups: createLineupService(database.db),
+  matchups: createMatchupService(database.db),
 });
 
 const server = serve({ fetch: app.fetch, port: env.PORT }, ({ port }) => {

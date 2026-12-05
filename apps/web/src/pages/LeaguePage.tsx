@@ -3,6 +3,7 @@ import { type FormEvent, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { api, type League } from "../api.ts";
 import { describeWeek, formatPoints } from "../lineups.ts";
+import { MatchupList, useSchedule } from "../matchups.tsx";
 import { ScoringTable } from "../scoring.tsx";
 import { useMe } from "../session.ts";
 import { ErrorNote, Field, LoadFailed, Loading } from "../ui.tsx";
@@ -138,19 +139,108 @@ function RecentMoves({ leagueId }: { leagueId: number }) {
   );
 }
 
-/** Every team's score for the week so far, each leading to its lineup. */
-function ThisWeek({ leagueId }: { leagueId: number }) {
+/** The table, once the league has a schedule. */
+function Standings({ leagueId }: { leagueId: number }) {
+  const standings = useQuery({
+    queryKey: ["league", leagueId, "standings"],
+    queryFn: () => api.standings(leagueId),
+  });
+  if (!standings.data) return null;
+  const { teams, weeksPlayed, weeks } = standings.data;
+  return (
+    <section>
+      <h2>
+        Standings{" "}
+        <span className="muted">
+          (after {weeksPlayed} of {weeks} {weeks === 1 ? "week" : "weeks"})
+        </span>
+      </h2>
+      <table className="standings" aria-label="Standings">
+        <thead>
+          <tr>
+            <th scope="col">
+              <abbr title="Rank">#</abbr>
+            </th>
+            <th scope="col">Team</th>
+            <th scope="col">
+              <abbr title="Wins, losses, ties">W-L-T</abbr>
+            </th>
+            <th scope="col">
+              <abbr title="Points for">PF</abbr>
+            </th>
+            <th scope="col">
+              <abbr title="Points against">PA</abbr>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {teams.map((row) => (
+            <tr key={row.team.id}>
+              <td>{row.rank}</td>
+              <th scope="row">
+                <Link to={`/leagues/${leagueId}/teams/${row.team.id}`}>{row.team.name}</Link>
+              </th>
+              <td>
+                {row.wins}-{row.losses}-{row.ties}
+              </td>
+              <td>{formatPoints(row.pointsFor)}</td>
+              <td>{formatPoints(row.pointsAgainst)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  );
+}
+
+/**
+ * The week being played: its matchups when the schedule has one for it, and
+ * otherwise every team's score so far, each leading to its lineup.
+ */
+function ThisWeek({ leagueId, isCommissioner }: { leagueId: number; isCommissioner: boolean }) {
   const scores = useQuery({
     queryKey: ["league", leagueId, "scores"],
     queryFn: () => api.scores(leagueId),
   });
-  if (!scores.data) return null;
+  const schedule = useSchedule(leagueId);
+  if (!scores.data || !schedule.data) return null;
   const { week, teams } = scores.data;
+  const scheduled = schedule.data.weeks.length > 0;
+  const playing = schedule.data.weeks.find((candidate) => candidate.state === "open");
+  const schedulePath = `/leagues/${leagueId}/schedule`;
+
+  if (playing) {
+    return (
+      <section>
+        <h2>
+          Week {playing.number} <span className="muted">({describeWeek(playing)})</span>
+        </h2>
+        <MatchupList leagueId={leagueId} week={playing} label="This week's matchups" />
+        <p className="actions">
+          <Link className="button" to={schedulePath}>
+            Schedule
+          </Link>
+        </p>
+      </section>
+    );
+  }
   return (
     <section>
       <h2>
         This week <span className="muted">({describeWeek(week)})</span>
       </h2>
+      {scheduled ? (
+        <p>
+          No matchups this week. <Link to={schedulePath}>See the schedule</Link>
+        </p>
+      ) : isCommissioner ? (
+        <p>
+          Teams are not playing each other yet. <Link to={schedulePath}>Make the schedule</Link>{" "}
+          once everyone has joined.
+        </p>
+      ) : (
+        <p className="muted">The commissioner has not made the schedule yet.</p>
+      )}
       <ol className="cards" aria-label="This week's scores">
         {teams.map((team) => (
           <li key={team.id}>
@@ -196,7 +286,7 @@ export function LeaguePage() {
   if (league.error) return <LoadFailed error={league.error} />;
   if (!league.data || !me) return <Loading />;
 
-  const { name, teams, maxTeams, commissionerId, scoringRules } = league.data;
+  const { name, teams, maxTeams, commissionerId, scoringRules, hasSchedule } = league.data;
   const isCommissioner = commissionerId === me.id;
 
   return (
@@ -235,7 +325,7 @@ export function LeaguePage() {
                       <button className="button" type="button" onClick={() => setRenaming(true)}>
                         Rename
                       </button>
-                    ) : isCommissioner ? (
+                    ) : isCommissioner && !hasSchedule ? (
                       <button
                         className="button danger"
                         type="button"
@@ -267,11 +357,13 @@ export function LeaguePage() {
         </Link>
       </p>
 
-      <ThisWeek leagueId={leagueId} />
+      {hasSchedule ? <Standings leagueId={leagueId} /> : null}
+
+      <ThisWeek leagueId={leagueId} isCommissioner={isCommissioner} />
 
       <RecentMoves leagueId={leagueId} />
 
-      <InviteLink league={league.data} canReset={isCommissioner} />
+      {hasSchedule ? null : <InviteLink league={league.data} canReset={isCommissioner} />}
 
       <section>
         <h2>Scoring</h2>
@@ -283,7 +375,7 @@ export function LeaguePage() {
           <Link className="button" to={`/leagues/${leagueId}/settings`}>
             League settings
           </Link>
-        ) : (
+        ) : hasSchedule ? null : (
           <button
             className="button danger"
             type="button"

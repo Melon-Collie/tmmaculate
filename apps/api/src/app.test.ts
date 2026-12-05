@@ -96,9 +96,12 @@ describe("routing", () => {
       "/api/v1/leagues",
       "/api/v1/leagues/{leagueId}",
       "/api/v1/leagues/{leagueId}/invite-code",
+      "/api/v1/leagues/{leagueId}/matchups/{matchupId}",
       "/api/v1/leagues/{leagueId}/moves",
       "/api/v1/leagues/{leagueId}/players",
+      "/api/v1/leagues/{leagueId}/schedule",
       "/api/v1/leagues/{leagueId}/scores",
+      "/api/v1/leagues/{leagueId}/standings",
       "/api/v1/leagues/{leagueId}/teams/{teamId}",
       "/api/v1/leagues/{leagueId}/teams/{teamId}/lineup",
       "/api/v1/leagues/{leagueId}/teams/{teamId}/lineup/locks",
@@ -147,6 +150,11 @@ describe("signed out", () => {
     ["GET", "/api/v1/leagues/1/teams/1/lineup"],
     ["POST", "/api/v1/leagues/1/teams/1/lineup/locks", { playerId: 1, gameId: 1, slot: "G" }],
     ["GET", "/api/v1/leagues/1/scores"],
+    ["GET", "/api/v1/leagues/1/schedule"],
+    ["POST", "/api/v1/leagues/1/schedule", { firstWeek: "2026-11-30", weeks: 10 }],
+    ["DELETE", "/api/v1/leagues/1/schedule"],
+    ["GET", "/api/v1/leagues/1/matchups/1"],
+    ["GET", "/api/v1/leagues/1/standings"],
   ];
 
   it.each(requests)("%s %s answers 401", async (method, path, body) => {

@@ -8,11 +8,11 @@
 // time: a roster cannot change between the close and the fill.
 import { type ScoringRules, scoreStatLine } from "@tmmaculate/scoring";
 import { and, between, eq, inArray, max } from "drizzle-orm";
-import type { Tx } from "../db/client.ts";
+import type { Db, Tx } from "../db/client.ts";
 import {
   fantasyTeams,
   games,
-  type leagues,
+  leagues,
   leagueWeeks,
   lineupLocks,
   playerGameStats,
@@ -48,6 +48,15 @@ export async function hasWeeksToClose(
   return !latest?.week || latest.week < due;
 }
 
+/** Closes the league's due weeks before anything is read from them. */
+export async function settle(db: Db, league: LeagueRow, now: Date): Promise<void> {
+  if (!(await hasWeeksToClose(db, league, now))) return;
+  await db.transaction(async (tx) => {
+    const [locked] = await tx.select().from(leagues).where(eq(leagues.id, league.id)).for("update");
+    if (locked) await closeDueWeeks(tx, locked, now);
+  });
+}
+
 /**
  * Closes every week of the league that is due. The caller must hold the
  * league's row lock.
@@ -81,7 +90,34 @@ async function closeWeek(tx: Tx, league: LeagueRow, week: string): Promise<void>
 
   const fills = roster.length === 0 ? [] : await fillsFor(tx, league, week, roster);
   if (fills.length > 0) await tx.insert(lineupLocks).values(fills);
+  await freezePoints(tx, league, week);
   await tx.insert(leagueWeeks).values({ leagueId: league.id, week });
+}
+
+/**
+ * Writes down what every locked game of the week is worth, under the rules
+ * and the stat lines as they are now. From here on that is the week's score:
+ * a later stat correction or rule change does not reach back into it.
+ */
+async function freezePoints(tx: Tx, league: LeagueRow, week: string): Promise<void> {
+  const locks = await tx
+    .select({ id: lineupLocks.id, stats: playerGameStats.stats })
+    .from(lineupLocks)
+    .leftJoin(
+      playerGameStats,
+      and(
+        eq(playerGameStats.gameId, lineupLocks.gameId),
+        eq(playerGameStats.playerId, lineupLocks.playerId),
+      ),
+    )
+    .where(and(eq(lineupLocks.leagueId, league.id), eq(lineupLocks.week, week)));
+  for (const lock of locks) {
+    const points = lock.stats ? scoreStatLine(lock.stats, league.scoringRules as ScoringRules) : 0;
+    await tx
+      .update(lineupLocks)
+      .set({ points: Math.round(points * 100) })
+      .where(eq(lineupLocks.id, lock.id));
+  }
 }
 
 async function fillsFor(

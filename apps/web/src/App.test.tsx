@@ -9,9 +9,12 @@ import type {
   Invite,
   League,
   LeaguePlayer,
+  LeagueSchedule,
   LeagueScores,
+  LeagueStandings,
   LeagueSummary,
   LineupWeek,
+  MatchupDetail,
   Me,
   RosterMove,
   TeamLineup,
@@ -45,6 +48,7 @@ const LEAGUE: League = {
   commissionerId: ANA.id,
   inviteCode: "pZ3kq0Vt8sXw",
   createdAt: "2026-12-05T12:00:00.000Z",
+  hasSchedule: false,
   teams: [
     { id: 1, name: "Bricklayers", owner: { id: ANA.id, name: "Ana" }, playerCount: 1 },
     { id: 2, name: "Airballs", owner: { id: BEN.id, name: "Ben" }, playerCount: 0 },
@@ -73,6 +77,13 @@ const SCORES: LeagueScores = {
       slots: 2,
     },
   ],
+};
+
+const NO_SCHEDULE: LeagueSchedule = {
+  weeks: [],
+  currentWeek: "2026-11-30",
+  canEdit: true,
+  canDiscard: false,
 };
 
 const SUMMARY: LeagueSummary = {
@@ -124,6 +135,7 @@ function open(path: string, given: Record<string, Answer>) {
     "GET /api/v1/instance": () => Response.json({ emailEnabled: true }),
     "GET /api/v1/leagues/7/moves": () => Response.json({ moves: [] }),
     "GET /api/v1/leagues/7/scores": () => Response.json(SCORES),
+    "GET /api/v1/leagues/7/schedule": () => Response.json(NO_SCHEDULE),
     ...given,
   };
   const sent: { request: string; body: unknown }[] = [];
@@ -1249,6 +1261,300 @@ describe("a team's lineup", () => {
       "/leagues/7/teams/1/lineup?week=2026-11-30",
     );
     expect(screen.queryByRole("link", { name: "← Week before" })).toBeNull();
+  });
+});
+
+const side = (id: number, name: string, score: number | null) => ({ team: { id, name }, score });
+
+/** Three weeks of Bricklayers against Airballs: one played, one open, one to come. */
+const SCHEDULE: LeagueSchedule = {
+  weeks: [
+    {
+      number: 1,
+      start: "2026-11-23",
+      end: "2026-11-29",
+      state: "final",
+      matchups: [{ id: 51, home: side(1, "Bricklayers", 41.5), away: side(2, "Airballs", 38) }],
+      byes: [],
+    },
+    {
+      number: 2,
+      start: "2026-11-30",
+      end: "2026-12-06",
+      state: "open",
+      matchups: [{ id: 52, home: side(2, "Airballs", 25), away: side(1, "Bricklayers", 0) }],
+      byes: [{ id: 3, name: "Cherry Pickers" }],
+    },
+    {
+      number: 3,
+      start: "2026-12-07",
+      end: "2026-12-13",
+      state: "upcoming",
+      matchups: [{ id: 53, home: side(1, "Bricklayers", null), away: side(2, "Airballs", null) }],
+      byes: [],
+    },
+  ],
+  currentWeek: "2026-11-30",
+  canEdit: true,
+  canDiscard: false,
+};
+
+const STANDINGS: LeagueStandings = {
+  weeksPlayed: 1,
+  weeks: 3,
+  teams: [
+    {
+      rank: 1,
+      team: { id: 1, name: "Bricklayers", owner: { id: ANA.id, name: "Ana" } },
+      wins: 1,
+      losses: 0,
+      ties: 0,
+      pointsFor: 41.5,
+      pointsAgainst: 38,
+    },
+    {
+      rank: 2,
+      team: { id: 2, name: "Airballs", owner: { id: BEN.id, name: "Ben" } },
+      wins: 0,
+      losses: 1,
+      ties: 0,
+      pointsFor: 38,
+      pointsAgainst: 41.5,
+    },
+  ],
+};
+
+describe("a league with a schedule", () => {
+  const answers = (me: Me) => ({
+    "GET /api/v1/me": () => Response.json(me),
+    "GET /api/v1/leagues/7": () => Response.json({ ...LEAGUE, hasSchedule: true }),
+    "GET /api/v1/leagues/7/schedule": () => Response.json(SCHEDULE),
+    "GET /api/v1/leagues/7/standings": () => Response.json(STANDINGS),
+  });
+
+  it("shows the standings and this week's matchups on its page", async () => {
+    const { user } = open("/leagues/7", {
+      ...answers(ANA),
+      "GET /api/v1/leagues/7/matchups/52": () => Response.json(MATCHUP),
+    });
+
+    const table = within(await screen.findByRole("table", { name: "Standings" }));
+    expect(screen.getByRole("heading", { name: /Standings.*after 1 of 3 weeks/ })).toBeDefined();
+    const rows = table.getAllByRole("row").map((row) => row.textContent);
+    expect(rows).toEqual(["#TeamW-L-TPFPA", "1Bricklayers1-0-041.538.0", "2Airballs0-1-038.041.5"]);
+
+    expect(screen.getByRole("heading", { name: /Week 2.*Nov 30 – Dec 6/ })).toBeDefined();
+    const matchups = within(screen.getByRole("list", { name: "This week's matchups" }));
+    expect(screen.getByText("Bye: Cherry Pickers")).toBeDefined();
+    await user.click(matchups.getByRole("link", { name: "Airballs 25.0, Bricklayers 0.0" }));
+    expect(address()).toBe("/leagues/7/matchups/52");
+  });
+
+  it("no longer offers to invite, remove or leave", async () => {
+    open("/leagues/7", answers(ANA));
+    await screen.findByRole("list", { name: "This week's matchups" });
+    expect(screen.queryByLabelText("Invite link")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+    cleanup();
+
+    open("/leagues/7", answers(BEN));
+    await screen.findByRole("list", { name: "This week's matchups" });
+    expect(screen.queryByRole("button", { name: "Leave league" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Rename" })).toBeDefined();
+  });
+
+  it("lists every week on the schedule page, with results and what is to come", async () => {
+    open("/leagues/7/schedule", answers(BEN));
+
+    expect(
+      await screen.findByRole("heading", { name: /Week 1.*Nov 23 – Nov 29.*final/ }),
+    ).toBeDefined();
+    expect(screen.getByRole("heading", { name: /Week 2.*this week/ })).toBeDefined();
+    const played = within(screen.getByRole("list", { name: "Week 1" }));
+    const result = played.getByRole("link", { name: "Bricklayers 41.5, Airballs 38.0" });
+    expect(within(result).getByText("Bricklayers").className).toBe("winner");
+    expect(within(result).getByText("Airballs").className).toBe("");
+    const coming = within(screen.getByRole("list", { name: "Week 3" }));
+    expect(coming.getByRole("link", { name: "Bricklayers vs Airballs" })).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Discard the schedule" })).toBeNull();
+  });
+
+  it("lets the commissioner discard it until the first week closes", async () => {
+    let discarded = false;
+    vi.stubGlobal("confirm", () => true);
+    const { user } = open("/leagues/7/schedule", {
+      ...answers(ANA),
+      "GET /api/v1/leagues/7/schedule": () =>
+        Response.json(discarded ? NO_SCHEDULE : { ...SCHEDULE, canDiscard: true }),
+      "DELETE /api/v1/leagues/7/schedule": () => {
+        discarded = true;
+        return new Response(null, { status: 204 });
+      },
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Discard the schedule" }));
+    expect(await screen.findByRole("button", { name: "Make the schedule" })).toBeDefined();
+  });
+});
+
+describe("a league without a schedule", () => {
+  const answers = (me: Me) => ({
+    "GET /api/v1/me": () => Response.json(me),
+    "GET /api/v1/leagues/7": () => Response.json(LEAGUE),
+  });
+
+  it("points the commissioner to making one, and tells everyone else to wait", async () => {
+    const { user } = open("/leagues/7", answers(ANA));
+    await screen.findByRole("list", { name: "This week's scores" });
+    expect(screen.queryByRole("heading", { name: /Standings/ })).toBeNull();
+    await user.click(screen.getByRole("link", { name: "Make the schedule" }));
+    expect(address()).toBe("/leagues/7/schedule");
+    cleanup();
+
+    open("/leagues/7", {
+      ...answers(BEN),
+      "GET /api/v1/leagues/7/schedule": () => Response.json({ ...NO_SCHEDULE, canEdit: false }),
+    });
+    expect(
+      await screen.findByText("The commissioner has not made the schedule yet."),
+    ).toBeDefined();
+    expect(screen.queryByRole("link", { name: "Make the schedule" })).toBeNull();
+  });
+
+  it("is made by the commissioner: a first week and a number of weeks", async () => {
+    let asked = "";
+    vi.stubGlobal("confirm", (question: string) => {
+      asked = question;
+      return true;
+    });
+    let made = false;
+    const { sent, user } = open("/leagues/7/schedule", {
+      ...answers(ANA),
+      "GET /api/v1/leagues/7/schedule": () => Response.json(made ? SCHEDULE : NO_SCHEDULE),
+      "POST /api/v1/leagues/7/schedule": () => {
+        made = true;
+        return Response.json(SCHEDULE, { status: 201 });
+      },
+    });
+
+    const first = (await screen.findByLabelText("First week")) as HTMLSelectElement;
+    expect([...first.options].slice(0, 2).map((option) => option.text)).toEqual([
+      "This week (Nov 30 – Dec 6)",
+      "Dec 7 – Dec 13",
+    ]);
+    // Two teams play each other every week; two rounds is the default.
+    const weeks = screen.getByLabelText("Number of weeks") as HTMLInputElement;
+    expect(weeks.value).toBe("2");
+    expect(
+      screen.getByText("With 2 teams, everyone plays everyone else once every 1 week."),
+    ).toBeDefined();
+
+    await user.selectOptions(first, "2026-12-07");
+    await user.clear(weeks);
+    await user.type(weeks, "12");
+    await user.click(screen.getByRole("button", { name: "Make the schedule" }));
+
+    expect(await screen.findByRole("heading", { name: /Week 1/ })).toBeDefined();
+    expect(asked).toBe(
+      "Make a 12-week schedule for these 2 teams? Nobody can join or leave the league while it has one.",
+    );
+    expect(sent).toEqual([
+      {
+        request: "POST /api/v1/leagues/7/schedule",
+        body: { firstWeek: "2026-12-07", weeks: 12 },
+      },
+    ]);
+  });
+
+  it("says why a schedule could not be made, and waits for a second team", async () => {
+    vi.stubGlobal("confirm", () => true);
+    const { user } = open("/leagues/7/schedule", {
+      ...answers(ANA),
+      "POST /api/v1/leagues/7/schedule": () =>
+        Response.json(
+          { error: { code: "conflict", message: "This league already has a schedule." } },
+          { status: 409 },
+        ),
+    });
+    await user.click(await screen.findByRole("button", { name: "Make the schedule" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "This league already has a schedule.",
+    );
+    cleanup();
+
+    open("/leagues/7/schedule", {
+      ...answers(ANA),
+      "GET /api/v1/leagues/7": () => Response.json({ ...LEAGUE, teams: LEAGUE.teams.slice(0, 1) }),
+    });
+    expect(
+      await screen.findByText("A schedule needs at least two teams. Invite someone first."),
+    ).toBeDefined();
+  });
+});
+
+const MATCHUP: MatchupDetail = {
+  id: 52,
+  leagueId: 7,
+  number: 2,
+  week: { start: "2026-11-30", end: "2026-12-06", closesAt: "2026-12-07T17:00:00.000Z" },
+  state: "open",
+  home: {
+    team: { id: 2, name: "Airballs", owner: { id: BEN.id, name: "Ben" } },
+    total: 25,
+    slots: [
+      { slot: "G", lock: { player: KIT_G, game: GAME, fantasyPoints: 25, auto: false } },
+      { slot: "C", lock: null },
+    ],
+  },
+  away: {
+    team: { id: 1, name: "Bricklayers", owner: { id: ANA.id, name: "Ana" } },
+    total: 0,
+    slots: [
+      { slot: "G", lock: null },
+      { slot: "C", lock: null },
+    ],
+  },
+};
+
+describe("a matchup", () => {
+  const answers = (matchup: MatchupDetail) => ({
+    "GET /api/v1/me": () => Response.json(ANA),
+    "GET /api/v1/leagues/7/matchups/52": () => Response.json(matchup),
+  });
+
+  it("shows both lineups and who is ahead while the week is open", async () => {
+    open("/leagues/7/matchups/52", answers(MATCHUP));
+
+    expect(await screen.findByRole("heading", { name: "Airballs vs Bricklayers" })).toBeDefined();
+    expect(screen.getByText(/^Week 2 · Nov 30 – Dec 6 · closes /)).toBeDefined();
+    expect(screen.getByText("Airballs leads by 25.0.")).toBeDefined();
+    const theirs = within(screen.getByRole("list", { name: "Airballs lineup" }));
+    expect(theirs.getAllByRole("listitem").map((row) => row.textContent)).toEqual([
+      "GKit UnrealMon @ BOS25.0",
+      "CEmpty",
+    ]);
+    const mine = within(screen.getByRole("list", { name: "Bricklayers lineup" }));
+    expect(mine.getAllByText("Empty")).toHaveLength(2);
+    expect(
+      screen.getByRole("link", { name: "Bricklayers: the whole week" }).getAttribute("href"),
+    ).toBe("/leagues/7/teams/1/lineup?week=2026-11-30");
+    expect(screen.getByRole("link", { name: "← Schedule" }).getAttribute("href")).toBe(
+      "/leagues/7/schedule",
+    );
+  });
+
+  it("says who won once the week is final, or that it was a tie", async () => {
+    const final: MatchupDetail = { ...MATCHUP, state: "final" };
+    open("/leagues/7/matchups/52", answers(final));
+    expect(await screen.findByText("Final: Airballs won by 25.0.")).toBeDefined();
+    cleanup();
+
+    open("/leagues/7/matchups/52", answers({ ...final, home: { ...final.home, total: 0 } }));
+    expect(await screen.findByText("Final: a tie.")).toBeDefined();
+    cleanup();
+
+    open("/leagues/7/matchups/52", answers({ ...MATCHUP, state: "upcoming" }));
+    expect(await screen.findByText("Not started yet.")).toBeDefined();
   });
 });
 

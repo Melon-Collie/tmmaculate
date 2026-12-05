@@ -1,6 +1,7 @@
 // Shared by tests. Not used by the app.
 import type { AppDeps } from "./app.ts";
 import type { LineupService } from "./leagues/lineups.ts";
+import type { MatchupService } from "./leagues/matchups.ts";
 import type { RosterService } from "./leagues/rosters.ts";
 import type { LeagueService } from "./leagues/service.ts";
 
@@ -28,6 +29,7 @@ export function signedOutDeps(): Omit<AppDeps, "pingDb"> {
     leagues: refusing<LeagueService>("leagues"),
     rosters: refusing<RosterService>("rosters"),
     lineups: refusing<LineupService>("lineups"),
+    matchups: refusing<MatchupService>("matchups"),
   };
 }
 

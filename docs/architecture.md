@@ -168,13 +168,39 @@ browser ──▶ app container ──▶ Postgres
 - **"Has his next game started" goes by the scheduled tip-off**, not by the
   game's status, so it does not depend on the data refresh being on time.
   Whether a game is over does go by its status.
-- **A week's score is worked out when asked for**, from the locked games'
-  stat lines and the league's current scoring rules. A stat correction
-  changes it, and so does changing the rules mid-season. Freezing results
-  comes with matchups.
-- **Not built yet:** head-to-head matchups and standings, and the "free"
-  style in which a team keeps a starting lineup and only starters' games can
-  be locked.
+- **An open week's score is worked out when asked for**, from the locked
+  games' stat lines and the league's current scoring rules.
+- **A closed week's score is final.** The close writes down what every locked
+  game is worth (`lineup_locks.points`), and from then on that is the score:
+  a later stat correction or rule change does not reach it. Because the close
+  happens on the league's first request after noon on Monday, a correction
+  that arrives before that request is still counted. A change to the scoring
+  rules closes what is due first, under the old rules.
+- **Not built yet:** the "free" style in which a team keeps a starting lineup
+  and only starters' games can be locked.
+
+## Matchups and standings
+
+- **The commissioner makes the schedule** once the teams are in: a first week
+  (this one or later) and a number of weeks, up to 30. Teams are paired as a
+  round robin in a random order, which repeats with the sides swapped when
+  the season is longer than one round (`apps/api/src/leagues/schedule.ts`).
+  With an odd number of teams one has a bye each week.
+- **A league with a schedule is closed**: nobody can join or leave, and no
+  team can be removed, since any of those would break the pairings. The
+  commissioner can discard the schedule until its first week closes, change
+  the teams and make a new one. After that the schedule stays.
+- **A matchup stores no score.** It is two teams and a week; each side's
+  score is its lineup's points for that week, live while the week is open
+  and frozen once it has closed. "Home" only decides which side a team is
+  listed on.
+- **Equal scores are a tie.** Standings count wins, losses and ties from
+  closed weeks and sort by the share of games won with a tie as half a win,
+  then by points scored. A team that has not played yet sits between a win
+  and a loss. A bye week counts for nothing.
+- **Not built yet:** playoffs, changing a schedule once the season is under
+  way, and handing a team to a new owner, which is what a league will need
+  when someone quits mid-season.
 
 ## Scoring
 

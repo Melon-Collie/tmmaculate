@@ -433,3 +433,40 @@ td {
 .lockable .actions {
   margin: 0;
 }
+
+/* A matchup in a list: two lines, a team and its score on each. */
+.versus {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.25rem 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.winner {
+  font-weight: 700;
+}
+
+.standings {
+  width: 100%;
+}
+
+.standings th:last-child,
+.standings td:last-child {
+  padding-right: 0;
+}
+
+/* The two lineups of a matchup: one under the other, or side by side with room. */
+.sides {
+  display: grid;
+  gap: 0 1.5rem;
+}
+
+@media (min-width: 40rem) {
+  .sides {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.sides h2 {
+  margin-bottom: 0;
+}

@@ -36,3 +36,12 @@ export const describeWeek = (week: Pick<LineupWeek, "start" | "end">) =>
 
 /** "Sat 7:00 PM", in the reader's time zone. */
 export const describeMoment = (iso: string) => MOMENT.format(new Date(iso));
+
+const addDays = (day: string, days: number) =>
+  new Date(dayOf(day).getTime() + days * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
+/** The week a number of weeks after another, with its Monday and its Sunday. */
+export function weekAfter(week: string, weeks: number): { start: string; end: string } {
+  const start = addDays(week, weeks * 7);
+  return { start, end: addDays(start, 6) };
+}

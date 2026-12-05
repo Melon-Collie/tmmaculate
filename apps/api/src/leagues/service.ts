@@ -22,8 +22,8 @@ import {
   requireMember,
   type Viewer,
 } from "./access.ts";
-
 import { closeDueWeeks } from "./closing.ts";
+import { hasSchedule } from "./matchups.ts";
 import { DEFAULT_LINEUP_SLOTS, lineupSize, SLOT_NAMES, SLOT_ORDER } from "./positions.ts";
 import { currentWeek } from "./weeks.ts";
 
@@ -84,6 +84,7 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
       commissionerId: league.commissionerId,
       inviteCode: league.inviteCode,
       createdAt: league.createdAt.toISOString(),
+      hasSchedule: await hasSchedule(tx, leagueId),
       teams: await teamsOf(tx, leagueId),
     };
   }
@@ -196,10 +197,12 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
             changes.rosterSize ?? league.rosterSize,
           );
         }
-        if (changes.lineupSlots !== undefined) {
-          // Weeks that are due close under the old lineup, and a slot holding
-          // a locked game this week cannot be taken away.
+        if (changes.lineupSlots !== undefined || changes.scoringRules !== undefined) {
+          // Weeks that are due close under the old lineup and the old rules.
           await closeDueWeeks(tx, league, now());
+        }
+        if (changes.lineupSlots !== undefined) {
+          // A slot holding a locked game this week cannot be taken away.
           const taken = await tx
             .select({ team: fantasyTeams.name, slot: lineupLocks.slot, locked: count() })
             .from(lineupLocks)
@@ -313,6 +316,12 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
         if (teams.length >= league.maxTeams) {
           throw new LeagueError("conflict", "This league is full.");
         }
+        if (await hasSchedule(tx, league.id)) {
+          throw new LeagueError(
+            "conflict",
+            "This league's schedule is made, so no more teams can join.",
+          );
+        }
         requireFreeName(teams, teamName);
 
         await tx
@@ -367,6 +376,12 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
           throw new LeagueError(
             "conflict",
             "The commissioner cannot leave the league. Delete the league instead.",
+          );
+        }
+        if (await hasSchedule(tx, leagueId)) {
+          throw new LeagueError(
+            "conflict",
+            "The league's schedule is made, so teams cannot leave. The commissioner can discard the schedule until its first week closes.",
           );
         }
         await tx.delete(fantasyTeams).where(eq(fantasyTeams.id, teamId));

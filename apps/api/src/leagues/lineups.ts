@@ -21,7 +21,7 @@ import type { Db, Tx } from "../db/client.ts";
 import {
   fantasyTeams,
   games,
-  leagues,
+  type leagues,
   lineupLocks,
   playerGameStats,
   playerInjuries,
@@ -33,12 +33,11 @@ import {
 import {
   LeagueError,
   lockTeamForChange,
-  noSuchLeague,
   noSuchTeam,
   requireMember,
   type Viewer,
 } from "./access.ts";
-import { closeDueWeeks, firstWeekOf, hasWeeksToClose } from "./closing.ts";
+import { closeDueWeeks, firstWeekOf, settle } from "./closing.ts";
 import { SLOT_NAMES, SLOT_ORDER, slotFits, toPosition } from "./positions.ts";
 import { addDays, closesAt, currentWeek, lastDayOf } from "./weeks.ts";
 
@@ -89,103 +88,123 @@ function fromSide(game: GameRow, nbaTeamId: number | null): LineupGame {
 }
 
 const hundredths = (points: number) => Math.round(points * 100);
-const sumOf = (points: number[]) => points.reduce((sum, p) => sum + hundredths(p), 0) / 100;
+
+/** Adds fantasy points up exactly, in hundredths. */
+export const sumOf = (points: number[]) => points.reduce((sum, p) => sum + hundredths(p), 0) / 100;
+
+export function weekInfo(league: LeagueRow, week: string, at: Date): LineupWeek {
+  const closes = closesAt(week);
+  return {
+    start: week,
+    end: lastDayOf(week),
+    closesAt: closes.toISOString(),
+    closed: at >= closes,
+    previous: week > firstWeekOf(league) ? addDays(week, -7) : null,
+    next: week < currentWeek(at) ? addDays(week, 7) : null,
+  };
+}
+
+export interface TeamLock {
+  teamId: number;
+  slot: LineupSlot;
+  lock: LineupLock;
+}
+
+/**
+ * The league's locked games for a week with what each is worth, oldest first.
+ * A closed week gives the points written down at its close; an open one is
+ * scored from the stat lines as they stand.
+ */
+export async function locksOf(
+  tx: Db | Tx,
+  league: LeagueRow,
+  week: string,
+  teamId?: number,
+): Promise<TeamLock[]> {
+  const rows = await tx
+    .select({
+      teamId: lineupLocks.teamId,
+      slot: lineupLocks.slot,
+      auto: lineupLocks.auto,
+      points: lineupLocks.points,
+      playerId: players.id,
+      playerName: players.fullName,
+      position: players.position,
+      nbaTeamId: players.teamId,
+      nbaTeam: teams.abbreviation,
+      playedFor: playerGameStats.teamId,
+      stats: playerGameStats.stats,
+      game: gameColumns,
+    })
+    .from(lineupLocks)
+    .innerJoin(players, eq(players.id, lineupLocks.playerId))
+    .leftJoin(teams, eq(teams.id, players.teamId))
+    .innerJoin(games, eq(games.id, lineupLocks.gameId))
+    .innerJoin(homeTeam, eq(homeTeam.id, games.homeTeamId))
+    .innerJoin(awayTeam, eq(awayTeam.id, games.awayTeamId))
+    .leftJoin(
+      playerGameStats,
+      and(
+        eq(playerGameStats.gameId, lineupLocks.gameId),
+        eq(playerGameStats.playerId, lineupLocks.playerId),
+      ),
+    )
+    .where(
+      and(
+        eq(lineupLocks.leagueId, league.id),
+        eq(lineupLocks.week, week),
+        teamId === undefined ? undefined : eq(lineupLocks.teamId, teamId),
+      ),
+    )
+    .orderBy(asc(lineupLocks.id));
+  return rows.map((row) => ({
+    teamId: row.teamId,
+    slot: row.slot,
+    lock: {
+      player: {
+        id: row.playerId,
+        name: row.playerName,
+        position: toPosition(row.position),
+        nbaTeam: row.nbaTeam,
+      },
+      // The side he played on that night, which a later trade does not change.
+      game: fromSide(row.game, row.playedFor ?? row.nbaTeamId),
+      fantasyPoints:
+        row.points !== null
+          ? row.points / 100
+          : row.stats
+            ? scoreStatLine(row.stats, league.scoringRules as ScoringRules)
+            : 0,
+      auto: row.auto,
+    },
+  }));
+}
+
+/** Every slot of a lineup in order, with the game locked into it if there is one. */
+export function slotsOf(
+  league: LeagueRow,
+  locks: { slot: LineupSlot; lock: LineupLock }[],
+): { slot: LineupSlot; lock: LineupLock | null }[] {
+  return SLOT_ORDER.flatMap((slot) => {
+    const filled = locks.filter((lock) => lock.slot === slot).map(({ lock }) => lock);
+    // A slot count lowered since then does not hide a game that was locked.
+    const count = Math.max(league.lineupSlots[slot], filled.length);
+    return Array.from({ length: count }, (_, index) => ({ slot, lock: filled[index] ?? null }));
+  });
+}
+
+/** How many of each slot are still empty. */
+function openSlots(slots: LineupSlots, locks: { slot: LineupSlot }[]): LineupSlots {
+  const open = { ...slots };
+  for (const slot of SLOT_ORDER) {
+    open[slot] = Math.max(0, open[slot] - locks.filter((lock) => lock.slot === slot).length);
+  }
+  return open;
+}
 
 export type LineupService = ReturnType<typeof createLineupService>;
 
 export function createLineupService(db: Db, now: () => Date = () => new Date()) {
-  /** Closes the league's due weeks before anything is read from them. */
-  async function settle(league: LeagueRow) {
-    if (!(await hasWeeksToClose(db, league, now()))) return;
-    await db.transaction(async (tx) => {
-      const [locked] = await tx
-        .select()
-        .from(leagues)
-        .where(eq(leagues.id, league.id))
-        .for("update");
-      if (!locked) throw noSuchLeague();
-      await closeDueWeeks(tx, locked, now());
-    });
-  }
-
-  function weekInfo(league: LeagueRow, week: string, at: Date): LineupWeek {
-    const closes = closesAt(week);
-    return {
-      start: week,
-      end: lastDayOf(week),
-      closesAt: closes.toISOString(),
-      closed: at >= closes,
-      previous: week > firstWeekOf(league) ? addDays(week, -7) : null,
-      next: week < currentWeek(at) ? addDays(week, 7) : null,
-    };
-  }
-
-  /** The league's locked games for a week with what each is worth, oldest first. */
-  async function locksOf(tx: Db | Tx, league: LeagueRow, week: string, teamId?: number) {
-    const rows = await tx
-      .select({
-        teamId: lineupLocks.teamId,
-        slot: lineupLocks.slot,
-        auto: lineupLocks.auto,
-        playerId: players.id,
-        playerName: players.fullName,
-        position: players.position,
-        nbaTeamId: players.teamId,
-        nbaTeam: teams.abbreviation,
-        playedFor: playerGameStats.teamId,
-        stats: playerGameStats.stats,
-        game: gameColumns,
-      })
-      .from(lineupLocks)
-      .innerJoin(players, eq(players.id, lineupLocks.playerId))
-      .leftJoin(teams, eq(teams.id, players.teamId))
-      .innerJoin(games, eq(games.id, lineupLocks.gameId))
-      .innerJoin(homeTeam, eq(homeTeam.id, games.homeTeamId))
-      .innerJoin(awayTeam, eq(awayTeam.id, games.awayTeamId))
-      .leftJoin(
-        playerGameStats,
-        and(
-          eq(playerGameStats.gameId, lineupLocks.gameId),
-          eq(playerGameStats.playerId, lineupLocks.playerId),
-        ),
-      )
-      .where(
-        and(
-          eq(lineupLocks.leagueId, league.id),
-          eq(lineupLocks.week, week),
-          teamId === undefined ? undefined : eq(lineupLocks.teamId, teamId),
-        ),
-      )
-      .orderBy(asc(lineupLocks.id));
-    return rows.map((row) => ({
-      teamId: row.teamId,
-      slot: row.slot,
-      lock: {
-        player: {
-          id: row.playerId,
-          name: row.playerName,
-          position: toPosition(row.position),
-          nbaTeam: row.nbaTeam,
-        },
-        // The side he played on that night, which a later trade does not change.
-        game: fromSide(row.game, row.playedFor ?? row.nbaTeamId),
-        fantasyPoints: row.stats
-          ? scoreStatLine(row.stats, league.scoringRules as ScoringRules)
-          : 0,
-        auto: row.auto,
-      } satisfies LineupLock,
-    }));
-  }
-
-  /** How many of each slot are still empty. */
-  function openSlots(slots: LineupSlots, locks: { slot: LineupSlot }[]): LineupSlots {
-    const open = { ...slots };
-    for (const slot of SLOT_ORDER) {
-      open[slot] = Math.max(0, open[slot] - locks.filter((lock) => lock.slot === slot).length);
-    }
-    return open;
-  }
-
   /**
    * The team's players whose game is not locked this week, each with the game
    * he could be locked for, if there is one right now.
@@ -347,13 +366,6 @@ export function createLineupService(db: Db, now: () => Date = () => new Date()) 
     const at = now();
     const info = weekInfo(league, week, at);
     const locks = await locksOf(tx, league, week, teamId);
-    const slots = SLOT_ORDER.flatMap((slot) => {
-      const filled = locks.filter((lock) => lock.slot === slot).map(({ lock }) => lock);
-      // A slot count lowered since then does not hide a game that was locked.
-      const count = Math.max(league.lineupSlots[slot], filled.length);
-      return Array.from({ length: count }, (_, index) => ({ slot, lock: filled[index] ?? null }));
-    });
-
     return {
       team: {
         id: team.id,
@@ -363,7 +375,7 @@ export function createLineupService(db: Db, now: () => Date = () => new Date()) 
       },
       canEdit: team.ownerId === viewer.id || league.commissionerId === viewer.id,
       week: info,
-      slots,
+      slots: slotsOf(league, locks),
       total: sumOf(locks.map(({ lock }) => lock.fantasyPoints)),
       candidates: info.closed ? [] : await candidatesOf(tx, league, teamId, week, at, locks),
     };
@@ -378,7 +390,7 @@ export function createLineupService(db: Db, now: () => Date = () => new Date()) 
       week?: string,
     ): Promise<TeamLineup> {
       const { league } = await requireMember(db, leagueId, viewer);
-      await settle(league);
+      await settle(db, league, now());
       return view(db, league, teamId, week ?? currentWeek(now()), viewer);
     },
 
@@ -457,7 +469,7 @@ export function createLineupService(db: Db, now: () => Date = () => new Date()) 
     /** Every team's total for a week, best first. */
     async scores(viewer: Viewer, leagueId: number, week?: string): Promise<LeagueScores> {
       const { league } = await requireMember(db, leagueId, viewer);
-      await settle(league);
+      await settle(db, league, now());
       const at = now();
       const shown = week ?? currentWeek(at);
       const [members, locks] = await Promise.all([

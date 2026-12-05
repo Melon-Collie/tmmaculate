@@ -67,6 +67,8 @@ export interface League {
   /** Anyone who has this can join while there is room. */
   inviteCode: string;
   createdAt: string;
+  /** Once there is a schedule, teams can no longer join or leave. */
+  hasSchedule: boolean;
   teams: LeagueTeam[];
 }
 
@@ -266,4 +268,96 @@ export interface LeagueScores {
     locked: number;
     slots: number;
   }[];
+}
+
+/**
+ * Where a scheduled week stands: not begun, being played, or closed with its
+ * scores frozen.
+ */
+export type WeekState = "upcoming" | "open" | "final";
+
+export interface MatchupSide {
+  team: { id: number; name: string };
+  /** The team's lineup points for the week. Null until the week begins. */
+  score: number | null;
+}
+
+/** Two teams playing each other for a week. */
+export interface Matchup {
+  id: number;
+  home: MatchupSide;
+  away: MatchupSide;
+}
+
+export interface ScheduleWeek {
+  /** 1 for the season's first week. */
+  number: number;
+  /** The Monday, `YYYY-MM-DD`. */
+  start: string;
+  /** The Sunday. */
+  end: string;
+  state: WeekState;
+  matchups: Matchup[];
+  /** Teams with no opponent this week. */
+  byes: { id: number; name: string }[];
+}
+
+export interface LeagueSchedule {
+  /** Empty until the commissioner makes the schedule. */
+  weeks: ScheduleWeek[];
+  /** The week that is open now: the earliest a new schedule can start. */
+  currentWeek: string;
+  /** Whether the person asking is the commissioner, who makes and discards it. */
+  canEdit: boolean;
+  /** False when there is none, or once its first week has closed. */
+  canDiscard: boolean;
+}
+
+export interface NewSchedule {
+  /** The Monday of the season's first week. */
+  firstWeek: string;
+  /** How many weeks the regular season lasts. */
+  weeks: number;
+}
+
+/** One side of a matchup with the games that count for it. */
+export interface MatchupLineup {
+  team: { id: number; name: string; owner: { id: string; name: string } };
+  total: number;
+  /** Every slot in order, filled or not. */
+  slots: { slot: LineupSlot; lock: LineupLock | null }[];
+}
+
+export interface MatchupDetail {
+  id: number;
+  leagueId: number;
+  /** Which week of the season it is, from 1. */
+  number: number;
+  week: { start: string; end: string; closesAt: string };
+  state: WeekState;
+  home: MatchupLineup;
+  away: MatchupLineup;
+}
+
+export interface Standing {
+  /** 1 for the top team. Teams level on everything share a rank. */
+  rank: number;
+  team: { id: number; name: string; owner: { id: string; name: string } };
+  wins: number;
+  losses: number;
+  ties: number;
+  /** Its own points in the weeks it had a matchup. */
+  pointsFor: number;
+  /** Its opponents' points in those weeks. */
+  pointsAgainst: number;
+}
+
+/** The table after the weeks that have closed. */
+export interface LeagueStandings {
+  /** Scheduled weeks that have closed. */
+  weeksPlayed: number;
+  /** Scheduled weeks in all; 0 when there is no schedule. */
+  weeks: number;
+  /** Best first: by wins with a tie as half a win, then by points scored. */
+  teams: Standing[];
 }

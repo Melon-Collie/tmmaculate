@@ -24,7 +24,9 @@ and `CONTRIBUTING.md` for conventions.
   `access.ts` (who is a member or commissioner, and the league row lock),
   `service.ts` (leagues and teams), `rosters.ts` (players on teams),
   `lineups.ts` (locking games into a week's lineup), `weeks.ts` (week math),
-  `closing.ts` (closing a week), `positions.ts` (which player fits which slot).
+  `closing.ts` (closing a week and freezing its scores), `positions.ts` (which
+  player fits which slot), `schedule.ts` (round-robin pairings), `matchups.ts`
+  (the schedule, matchups and standings).
   Services take a `now` clock as their last argument so tests can move time.
   `src/routes/` only translates HTTP; shared route pieces are in
   `routes/shared.ts`. `src/contract.ts` has the response types the web app imports as
@@ -64,9 +66,11 @@ and `CONTRIBUTING.md` for conventions.
 - drizzle-kit can write a foreign key before the unique constraint it points
   at (`0002_rosters.sql` was reordered by hand). Read a generated migration
   and run `pnpm --filter @tmmaculate/api db:migrate` before committing it.
-- Anything that changes a roster or reads a lineup must call `closeDueWeeks`
-  (or `settle`) first; weeks close lazily, and the fill must see rosters as
-  they were at the close.
+- Anything that changes a roster or the scoring rules, or reads a lineup, a
+  matchup or the standings, must call `closeDueWeeks` (or `settle`) first;
+  weeks close lazily, and the close must see rosters and rules as they were.
+- A closed week's score is the frozen `lineup_locks.points`, never rescored.
+  Teams cannot join or leave a league that has a schedule.
 - Integration test files share one database. They run one file at a time and
   each must truncate what it uses in `beforeEach`.
 - Better Auth skips its origin and CSRF checks when `NODE_ENV` is `test`

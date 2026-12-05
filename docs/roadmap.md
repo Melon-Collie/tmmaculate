@@ -51,8 +51,13 @@ Left for when they are needed:
   `packages/scoring`.
 - Done: bonuses a commissioner builds (double-doubles, 40-point games, 5x5 or
   anything made of "at least N of a stat").
+- Done: weekly head-to-head matchups on a round-robin schedule the
+  commissioner makes, results frozen when the week closes, and standings
+  (wins, losses, ties, points for and against).
 - Bonus tests for "at most" and for shooting percentages.
-- Weekly head-to-head matchups and standings.
+- Playoffs, and tiebreakers beyond points scored.
+- Handing a team to a new owner mid-season, and changing a schedule once
+  the season has started.
 - Category and rotisserie formats.
 
 ## 4. Rosters (started)

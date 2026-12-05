@@ -69,6 +69,9 @@ const LeagueSchema = z
         "Anyone who has this can join while there is room. Share it as /join/{inviteCode}.",
     }),
     createdAt: z.string().openapi({ format: "date-time" }),
+    hasSchedule: z.boolean().openapi({
+      description: "Once there is a schedule, teams can no longer join or leave.",
+    }),
     teams: z.array(
       z.object({
         id: z.number().int(),

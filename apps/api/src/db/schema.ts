@@ -463,6 +463,12 @@ export const lineupLocks = pgTable(
       .references(() => games.id),
     /** Filled in when the week closed, not chosen by anyone. */
     auto: boolean().notNull().default(false),
+    /**
+     * What the game was worth when the week closed, in hundredths of a
+     * fantasy point. Null while the week is open; from then on it is the
+     * score, whatever happens to the stat line or the league's rules.
+     */
+    points: integer(),
     actorId: text().references(() => users.id),
     byCommissioner: boolean().notNull().default(false),
     createdAt: createdAt(),
@@ -490,4 +496,39 @@ export const leagueWeeks = pgTable(
     closedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.leagueId, t.week] })],
+);
+
+/**
+ * Two teams playing each other for a week. A team with no row in a week the
+ * league plays has a bye. The result is the two teams' frozen lineup points
+ * once the week has closed.
+ */
+export const matchups = pgTable(
+  "matchups",
+  {
+    id: integer().primaryKey().generatedAlwaysAsIdentity(),
+    leagueId: integer()
+      .notNull()
+      .references(() => leagues.id, { onDelete: "cascade" }),
+    /** The Monday the fantasy week starts on. */
+    week: date().notNull(),
+    /** "Home" only decides which side a team is listed on. */
+    homeTeamId: integer().notNull(),
+    awayTeamId: integer().notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique("matchups_league_week_home_unique").on(t.leagueId, t.week, t.homeTeamId),
+    unique("matchups_league_week_away_unique").on(t.leagueId, t.week, t.awayTeamId),
+    foreignKey({
+      name: "matchups_home_team_fk",
+      columns: [t.homeTeamId, t.leagueId],
+      foreignColumns: [fantasyTeams.id, fantasyTeams.leagueId],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "matchups_away_team_fk",
+      columns: [t.awayTeamId, t.leagueId],
+      foreignColumns: [fantasyTeams.id, fantasyTeams.leagueId],
+    }).onDelete("cascade"),
+  ],
 );
