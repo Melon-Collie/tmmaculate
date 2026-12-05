@@ -20,11 +20,20 @@ export function useMe() {
   });
 }
 
+const INSTANCE = ["instance"] as const;
+
+/** Whether this installation can send email. False until known. */
+export function useEmailEnabled(): boolean {
+  const instance = useQuery({ queryKey: INSTANCE, queryFn: api.instance, staleTime: Infinity });
+  return instance.data?.emailEnabled ?? false;
+}
+
 /** Call after signing in, up or out, so that nothing from before is shown. */
 export function useSessionChanged() {
   const queryClient = useQueryClient();
   return async () => {
-    queryClient.removeQueries({ predicate: (query) => query.queryKey[0] !== ME[0] });
+    const kept: unknown[] = [ME[0], INSTANCE[0]];
+    queryClient.removeQueries({ predicate: (query) => !kept.includes(query.queryKey[0]) });
     await queryClient.invalidateQueries({ queryKey: ME });
   };
 }

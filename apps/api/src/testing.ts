@@ -14,6 +14,7 @@ export function signedOutDeps(): Omit<AppDeps, "pingDb"> {
     authHandler: () => new Response(null, { status: 404 }),
     getUser: async () => null,
     trustedOrigins: [TEST_ORIGIN],
+    emailEnabled: false,
     leagues: new Proxy({} as LeagueService, {
       get: (_, method) => () => {
         throw new Error(`leagues.${String(method)} was called for a signed-out request`);

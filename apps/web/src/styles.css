@@ -238,3 +238,21 @@ tbody th {
 td {
   font-variant-numeric: tabular-nums;
 }
+
+.banner {
+  display: grid;
+  gap: 0.75rem;
+  margin-bottom: 1.5rem;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--surface);
+}
+
+.banner p {
+  margin: 0;
+}
+
+[role="status"] {
+  font-weight: 600;
+}

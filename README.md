@@ -20,6 +20,9 @@ pnpm dev
 ```
 
 The web app is at http://localhost:5173 and the API at http://localhost:3000.
+With no mail server set, `pnpm dev` prints the emails it would send (address
+confirmation, password reset) to the API's log, links included.
+
 The API's OpenAPI document is at http://localhost:3000/api/openapi.json, and
 the reference for the sign-in endpoints at
 http://localhost:3000/api/auth/reference.
@@ -54,7 +57,20 @@ Add `STATS_PROVIDER=espn` to load NBA data.
 If people reach it at any other address, set `APP_URL` to that address
 (`APP_URL=https://fantasy.example.com`), or signing in will be refused. Behind
 a reverse proxy, also set `TRUSTED_PROXIES` to the proxy's address so sign-in
-rate limits count each visitor separately. `.env.example` lists every setting.
+rate limits count each visitor separately.
+
+To let people reset a forgotten password and confirm their address, give it a
+mail server. Any provider's SMTP settings work:
+
+```bash
+SMTP_HOST=smtp.example.com
+SMTP_USER=...
+SMTP_PASSWORD=...
+EMAIL_FROM="tmmaculate <no-reply@example.com>"
+```
+
+Without those it sends no email and nobody can reset a password.
+`.env.example` lists every setting.
 
 ## Layout
 

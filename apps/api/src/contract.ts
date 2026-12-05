@@ -33,6 +33,17 @@ export interface Me {
   id: string;
   name: string;
   email: string;
+  /** Whether they have opened the link sent to that address. */
+  emailVerified: boolean;
+}
+
+/** What this installation offers. Needs no sign-in. */
+export interface Instance {
+  /**
+   * Whether it can send email. If not, addresses are not verified and a
+   * forgotten password cannot be reset.
+   */
+  emailEnabled: boolean;
 }
 
 export interface LeagueTeam {

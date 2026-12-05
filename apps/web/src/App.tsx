@@ -1,19 +1,26 @@
 import { useMutation } from "@tanstack/react-query";
 import { Link, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from "react-router";
 import { api } from "./api.ts";
+import { ForgotPassword } from "./pages/ForgotPassword.tsx";
 import { Home } from "./pages/Home.tsx";
 import { Join } from "./pages/Join.tsx";
 import { LeaguePage } from "./pages/LeaguePage.tsx";
 import { LeagueSettings } from "./pages/LeagueSettings.tsx";
 import { NewLeague } from "./pages/NewLeague.tsx";
+import { ResetPassword } from "./pages/ResetPassword.tsx";
 import { SignIn } from "./pages/SignIn.tsx";
-import { useMe, useSessionChanged } from "./session.ts";
+import { VerifyEmail } from "./pages/VerifyEmail.tsx";
+import { useEmailEnabled, useMe, useSessionChanged } from "./session.ts";
 import { ErrorNote, Loading } from "./ui.tsx";
+import { VerifyBanner } from "./verification.tsx";
 
 function Layout() {
   const me = useMe().data;
   const navigate = useNavigate();
   const sessionChanged = useSessionChanged();
+  const emailEnabled = useEmailEnabled();
+  // The page a confirmation link opens says what happened by itself.
+  const confirming = useLocation().pathname === "/verify-email";
   const signOut = useMutation({
     mutationFn: api.signOut,
     onSuccess: async () => {
@@ -43,6 +50,7 @@ function Layout() {
         ) : null}
       </header>
       <main>
+        {me && !me.emailVerified && emailEnabled && !confirming ? <VerifyBanner me={me} /> : null}
         <Outlet />
       </main>
     </>
@@ -81,6 +89,9 @@ export function App() {
         <Route index element={<Home />} />
         <Route path="sign-in" element={<SignIn />} />
         <Route path="sign-up" element={<SignIn signUp />} />
+        <Route path="forgot-password" element={<ForgotPassword />} />
+        <Route path="reset-password" element={<ResetPassword />} />
+        <Route path="verify-email" element={<VerifyEmail />} />
         <Route path="join/:inviteCode" element={<Join />} />
         <Route element={<SignedIn />}>
           <Route path="leagues/new" element={<NewLeague />} />

@@ -3,6 +3,7 @@
 import type {
   ErrorBody,
   ErrorCode,
+  Instance,
   Invite,
   League,
   LeagueChanges,
@@ -11,7 +12,7 @@ import type {
   NewLeague,
 } from "@tmmaculate/api/contract";
 
-export type { Invite, League, LeagueChanges, LeagueSummary, Me, NewLeague };
+export type { Instance, Invite, League, LeagueChanges, LeagueSummary, Me, NewLeague };
 
 /** A request that did not succeed. `message` is fit to show to the person. */
 export class ApiError extends Error {
@@ -22,6 +23,8 @@ export class ApiError extends Error {
     readonly status: number,
     readonly code: ErrorCode | "unreachable",
     message: string,
+    /** The auth library's own code for the failure, such as "INVALID_TOKEN". */
+    readonly authCode?: string,
   ) {
     super(message);
   }
@@ -56,29 +59,46 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 }
 
 /**
- * Sign-up, sign-in and sign-out are served by the auth library under
- * /api/auth, with its own error shape: `{ code, message }`.
+ * Accounts are served by the auth library under /api/auth, with its own
+ * error shape: `{ code, message }`.
  */
-async function authRequest(path: string, body: unknown): Promise<void> {
-  const res = await send("POST", `/api/auth${path}`, body);
+async function authRequest(method: "GET" | "POST", path: string, body?: unknown): Promise<void> {
+  const res = await send(method, `/api/auth${path}`, body);
   if (res.ok) return;
-  const data = (await res.json().catch(() => null)) as { message?: string } | null;
+  const data = (await res.json().catch(() => null)) as { code?: string; message?: string } | null;
   const message =
     res.status === 429
-      ? "Too many tries. Wait a few seconds, then try again."
+      ? "Too many tries. Wait a little, then try again."
       : (data?.message ?? "Something went wrong. Try again.");
   throw new ApiError(
     res.status,
     res.status === 401 ? "unauthenticated" : "invalid_request",
     message,
+    data?.code,
   );
 }
 
 export const api = {
   signUp: (input: { name: string; email: string; password: string }) =>
-    authRequest("/sign-up/email", input),
-  signIn: (input: { email: string; password: string }) => authRequest("/sign-in/email", input),
-  signOut: () => authRequest("/sign-out", {}),
+    authRequest("POST", "/sign-up/email", input),
+  signIn: (input: { email: string; password: string }) =>
+    authRequest("POST", "/sign-in/email", input),
+  signOut: () => authRequest("POST", "/sign-out", {}),
+
+  /** Emails the confirmation link again. For the signed-in person's own address. */
+  sendVerificationEmail: (email: string) =>
+    authRequest("POST", "/send-verification-email", { email }),
+  /** Confirms the address a link was sent to. `token` comes from that link. */
+  verifyEmail: (token: string) =>
+    authRequest("GET", `/verify-email?token=${encodeURIComponent(token)}`),
+  /** Emails a reset link if the address has an account. Succeeds either way. */
+  requestPasswordReset: (email: string) =>
+    authRequest("POST", "/request-password-reset", { email }),
+  /** Sets a new password. `token` comes from the reset link. */
+  resetPassword: (token: string, newPassword: string) =>
+    authRequest("POST", "/reset-password", { token, newPassword }),
+
+  instance: () => request<Instance>("GET", "/instance"),
 
   me: () => request<Me>("GET", "/me"),
 

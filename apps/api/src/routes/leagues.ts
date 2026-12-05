@@ -34,7 +34,16 @@ const inviteCode = z
   .max(64)
   .openapi({ param: { name: "inviteCode", in: "path" }, example: "pZ3kq0Vt8sXw" });
 
-const MeSchema = z.object({ id: z.string(), name: z.string(), email: z.string() }).openapi("Me");
+const MeSchema = z
+  .object({
+    id: z.string(),
+    name: z.string(),
+    email: z.string(),
+    emailVerified: z.boolean().openapi({
+      description: "Whether they have opened the link sent to that address.",
+    }),
+  })
+  .openapi("Me");
 
 const LeagueSchema = z
   .object({

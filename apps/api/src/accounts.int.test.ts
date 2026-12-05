@@ -5,9 +5,10 @@ import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "./app.ts";
 import { createAuth, resolveAuthSecret } from "./auth.ts";
-import type { League } from "./contract.ts";
+import type { League, Me } from "./contract.ts";
 import { createDb } from "./db/client.ts";
 import { instanceSecrets } from "./db/schema.ts";
+import type { EmailMessage } from "./email/mailer.ts";
 import { loadEnv } from "./env.ts";
 import { createLeagueService } from "./leagues/service.ts";
 import { MIGRATIONS_DIR } from "./paths.ts";
@@ -16,28 +17,52 @@ import { TEST_ORIGIN } from "./testing.ts";
 const database = createDb(loadEnv().DATABASE_URL);
 const { db } = database;
 
+const DEV_ORIGIN = "http://localhost:5173";
+
+/** Every email the app sent since the test began. */
+const sent: EmailMessage[] = [];
+
 const auth = createAuth({
   db,
   secret: "a-secret-for-tests-that-is-long-enough",
   appUrl: TEST_ORIGIN,
-  trustedOrigins: [],
+  trustedOrigins: [DEV_ORIGIN],
+  sendEmail: (message) => sent.push(message),
 });
 const app = createApp({
   pingDb: database.ping,
   authHandler: auth.handler,
   getUser: auth.getUser,
+  trustedOrigins: [TEST_ORIGIN, DEV_ORIGIN],
+  emailEnabled: true,
+  leagues: createLeagueService(db),
+});
+
+/** The same app as an installation with no mail server would run it. */
+const authWithoutEmail = createAuth({
+  db,
+  secret: "a-secret-for-tests-that-is-long-enough",
+  appUrl: TEST_ORIGIN,
+  trustedOrigins: [],
+});
+const appWithoutEmail = createApp({
+  pingDb: database.ping,
+  authHandler: authWithoutEmail.handler,
+  getUser: authWithoutEmail.getUser,
   trustedOrigins: [TEST_ORIGIN],
+  emailEnabled: false,
   leagues: createLeagueService(db),
 });
 
 beforeAll(() => database.migrate(MIGRATIONS_DIR));
 afterAll(() => database.close());
 beforeEach(async () => {
+  sent.length = 0;
   await db.execute(sql`truncate users, leagues, instance_secrets restart identity cascade`);
 });
 
 /** A browser: it keeps the cookies it is given and sends them back. */
-function browser() {
+function browser(target = app) {
   const cookies = new Map<string, string>();
 
   async function request(
@@ -46,7 +71,7 @@ function browser() {
     body?: unknown,
     origin = TEST_ORIGIN,
   ): Promise<Response> {
-    const res = await app.request(path, {
+    const res = await target.request(path, {
       method,
       headers: {
         origin,
@@ -71,6 +96,8 @@ function browser() {
     post: (path: string, body?: unknown) => request("POST", path, body),
     patch: (path: string, body: unknown) => request("PATCH", path, body),
     delete: (path: string) => request("DELETE", path),
+    /** A post made by a page at another address in this browser. */
+    postFrom: (origin: string, path: string, body?: unknown) => request("POST", path, body, origin),
     /** The same delete, but made by a page on another site in this browser. */
     deleteFrom: (origin: string, path: string) => request("DELETE", path, undefined, origin),
   };
@@ -132,6 +159,7 @@ describe("accounts", () => {
       id: expect.any(String),
       name: "Ana",
       email: "ana@example.com",
+      emailVerified: false,
     });
 
     expect((await ana.post("/api/auth/sign-out", {})).status).toBe(200);
@@ -184,6 +212,209 @@ describe("accounts", () => {
     const rows = await db.execute<{ password: string }>(sql`select password from accounts`);
     expect(rows).toHaveLength(1);
     expect(rows[0]?.password).not.toContain(PASSWORD);
+  });
+});
+
+/** The address of the link in an email, split into the page and its token. */
+function linkIn(message: EmailMessage | undefined) {
+  const link = message?.text.match(/https?:\/\/\S+/)?.[0];
+  if (!link) throw new Error("the email has no link");
+  const url = new URL(link);
+  return { origin: url.origin, page: url.pathname, token: url.searchParams.get("token") ?? "" };
+}
+
+const meOf = async (user: ReturnType<typeof browser>) =>
+  (await (await user.get("/api/v1/me")).json()) as Me;
+
+describe("confirming an email address", () => {
+  it("emails a link at sign-up, and opening it confirms the address", async () => {
+    const ana = await signedUp("Ana");
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.to).toBe("ana@example.com");
+    expect(sent[0]?.subject).toBe("Confirm your email for tmmaculate");
+    const link = linkIn(sent[0]);
+    expect(link.origin).toBe(TEST_ORIGIN);
+    expect(link.page).toBe("/verify-email");
+    expect((await meOf(ana)).emailVerified).toBe(false);
+
+    // The page the link opens makes this request; it needs no session.
+    const verify = await browser().get(`/api/auth/verify-email?token=${link.token}`);
+    expect(verify.status).toBe(200);
+    expect((await meOf(ana)).emailVerified).toBe(true);
+  });
+
+  it("does not hold a new account back until then", async () => {
+    const ana = await signedUp("Ana");
+    await leagueOf(ana);
+    expect((await ana.get("/api/v1/leagues")).status).toBe(200);
+  });
+
+  it("refuses a link that was altered", async () => {
+    const ana = await signedUp("Ana");
+    const { token } = linkIn(sent[0]);
+    const altered = `${token.slice(0, -2)}${token.endsWith("AA") ? "BB" : "AA"}`;
+    expect((await ana.get(`/api/auth/verify-email?token=${altered}`)).status).toBe(401);
+    expect((await meOf(ana)).emailVerified).toBe(false);
+  });
+
+  it("sends the link again on request, until the address is confirmed", async () => {
+    const ana = await signedUp("Ana");
+    const again = await ana.post("/api/auth/send-verification-email", {
+      email: "ana@example.com",
+    });
+    expect(again.status).toBe(200);
+    expect(sent).toHaveLength(2);
+
+    await ana.get(`/api/auth/verify-email?token=${linkIn(sent[1]).token}`);
+    const afterwards = await ana.post("/api/auth/send-verification-email", {
+      email: "ana@example.com",
+    });
+    expect(afterwards.status).toBe(400);
+    expect(sent).toHaveLength(2);
+  });
+
+  it("only sends it to your own address", async () => {
+    const ana = await signedUp("Ana");
+    await signedUp("Ben");
+    sent.length = 0;
+    const res = await ana.post("/api/auth/send-verification-email", {
+      email: "ben@example.com",
+    });
+    expect(res.status).toBe(400);
+    expect(sent).toHaveLength(0);
+  });
+
+  it("links back to the dev server when that is where the person signed up", async () => {
+    const res = await browser().postFrom(DEV_ORIGIN, "/api/auth/sign-up/email", {
+      name: "Ana",
+      email: "ana@example.com",
+      password: PASSWORD,
+    });
+    expect(res.status).toBe(200);
+    expect(linkIn(sent[0]).origin).toBe(DEV_ORIGIN);
+  });
+});
+
+describe("resetting a forgotten password", () => {
+  const NEW_PASSWORD = "a brand new password";
+
+  async function requestReset(email: string) {
+    const res = await browser().post("/api/auth/request-password-reset", { email });
+    return { status: res.status, body: await res.json() };
+  }
+
+  it("emails a link that lets the person choose a new password", async () => {
+    await signedUp("Ana");
+    sent.length = 0;
+
+    expect((await requestReset("ana@example.com")).status).toBe(200);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.to).toBe("ana@example.com");
+    expect(sent[0]?.subject).toBe("Reset your tmmaculate password");
+    const link = linkIn(sent[0]);
+    expect(link.origin).toBe(TEST_ORIGIN);
+    expect(link.page).toBe("/reset-password");
+
+    const reset = await browser().post("/api/auth/reset-password", {
+      token: link.token,
+      newPassword: NEW_PASSWORD,
+    });
+    expect(reset.status).toBe(200);
+
+    const signIn = (password: string) =>
+      browser().post("/api/auth/sign-in/email", { email: "ana@example.com", password });
+    expect((await signIn(PASSWORD)).status).toBe(401);
+    expect((await signIn(NEW_PASSWORD)).status).toBe(200);
+  });
+
+  it("answers the same whether or not the address has an account", async () => {
+    await signedUp("Ana");
+    sent.length = 0;
+
+    const known = await requestReset("ana@example.com");
+    const unknown = await requestReset("nobody@example.com");
+    expect(unknown).toEqual(known);
+    expect(sent.map((message) => message.to)).toEqual(["ana@example.com"]);
+  });
+
+  it("signs the account out everywhere", async () => {
+    const ana = await signedUp("Ana");
+    await requestReset("ana@example.com");
+    await browser().post("/api/auth/reset-password", {
+      token: linkIn(sent.at(-1)).token,
+      newPassword: NEW_PASSWORD,
+    });
+    expect((await ana.get("/api/v1/me")).status).toBe(401);
+  });
+
+  it("works once per link, and not with a made-up one", async () => {
+    await signedUp("Ana");
+    await requestReset("ana@example.com");
+    const { token } = linkIn(sent.at(-1));
+    const reset = (newPassword: string, withToken = token) =>
+      browser().post("/api/auth/reset-password", { token: withToken, newPassword });
+
+    expect((await reset(NEW_PASSWORD, "made-up-token")).status).toBe(400);
+    expect((await reset("short")).status).toBe(400);
+    expect((await reset(NEW_PASSWORD)).status).toBe(200);
+    expect((await reset("yet another password")).status).toBe(400);
+
+    const signIn = await browser().post("/api/auth/sign-in/email", {
+      email: "ana@example.com",
+      password: "yet another password",
+    });
+    expect(signIn.status).toBe(401);
+  });
+
+  it("counts as confirming the address, since the link went to its inbox", async () => {
+    await signedUp("Ana");
+    await requestReset("ana@example.com");
+    await browser().post("/api/auth/reset-password", {
+      token: linkIn(sent.at(-1)).token,
+      newPassword: NEW_PASSWORD,
+    });
+
+    const ana = browser();
+    await ana.post("/api/auth/sign-in/email", { email: "ana@example.com", password: NEW_PASSWORD });
+    expect((await meOf(ana)).emailVerified).toBe(true);
+  });
+
+  it("is refused from another site's page", async () => {
+    await signedUp("Ana");
+    sent.length = 0;
+    const res = await browser().postFrom("https://evil.example", "/api/auth/reset-password", {
+      token: "anything",
+      newPassword: NEW_PASSWORD,
+    });
+    expect(res.status).toBe(403);
+  });
+});
+
+describe("an installation with no mail server", () => {
+  it("says so, sends nothing, and cannot reset passwords", async () => {
+    const instance = async (target: typeof app) =>
+      (await target.request("/api/v1/instance")).json();
+    expect(await instance(appWithoutEmail)).toEqual({ emailEnabled: false });
+    expect(await instance(app)).toEqual({ emailEnabled: true });
+
+    const ana = browser(appWithoutEmail);
+    const signUp = await ana.post("/api/auth/sign-up/email", {
+      name: "Ana",
+      email: "ana@example.com",
+      password: PASSWORD,
+    });
+    expect(signUp.status).toBe(200);
+    expect((await ana.get("/api/v1/me")).status).toBe(200);
+
+    const reset = await ana.post("/api/auth/request-password-reset", {
+      email: "ana@example.com",
+    });
+    expect(reset.status).toBe(400);
+    const resend = await ana.post("/api/auth/send-verification-email", {
+      email: "ana@example.com",
+    });
+    expect(resend.status).toBe(400);
+    expect(sent).toHaveLength(0);
   });
 });
 

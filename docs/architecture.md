@@ -25,6 +25,7 @@
 | NBA data        | Provider adapters behind one interface   | Every source is unofficial, paid or restricted, so the source must be swappable. |
 | Data refresh    | Scheduler inside the API process         | Nothing extra to run. Revisit when there is more than one instance.              |
 | Accounts        | [Better Auth](https://better-auth.com)   | Maintained sign-in code that keeps users and sessions in our own Postgres.       |
+| Email           | SMTP through Nodemailer                  | Every mail provider speaks it, so no self-hoster is tied to one company.         |
 | Web             | React and Vite, single-page app          | Largest contributor pool; skills and code carry to React Native.                 |
 | Web routing     | React Router, declarative mode           | Plain client-side routes; nothing to configure on the server.                    |
 | Web data        | TanStack Query over a small fetch client | Caching and refetching without a state library; types shared with the API.       |
@@ -57,8 +58,25 @@ browser ──▶ app container ──▶ Postgres
   serves everything under `/api/auth` and owns the `users`, `sessions`,
   `accounts` and `verifications` tables (`apps/api/src/auth.ts`). Passwords
   are stored hashed. Its own endpoint reference is at `/api/auth/reference`.
-- **No email is sent yet**, so addresses are not verified and a forgotten
-  password cannot be reset. Both wait for an email sender.
+- **Email goes out over SMTP** (Nodemailer, `apps/api/src/email/`), so any
+  mail provider or a self-hoster's own server works. It is used for two
+  things: confirming an address and resetting a forgotten password.
+- **Confirming an address is asked for, not required.** A new account is
+  signed in at once and can create or join leagues; a banner reminds it to
+  open the emailed link (good for 24 hours) and can send another. Friends
+  following an invite link should not have to detour through their inbox.
+- **A reset link works for one hour and once.** Using it signs the account out
+  everywhere and counts as confirming the address, since the link went to its
+  inbox. Asking for one answers the same whether or not the address has an
+  account, and does not wait for the mail server, so neither the answer nor
+  its timing tells who is registered.
+- **Emails hold nothing a user typed**, so an account cannot be used to send
+  someone else its own words under our name. One address gets at most five
+  emails an hour, counted in memory.
+- **Without a mail server there is no email.** A production server with no
+  `SMTP_HOST` verifies nothing and cannot reset passwords, and the web app
+  hides both (`GET /api/v1/instance` says which). In development, emails are
+  printed to the API's log instead, so the links can be followed.
 - **Nothing to configure for a fresh install.** The secret that signs sessions
   is generated on first start and kept in the database (`instance_secrets`),
   unless `AUTH_SECRET` is set.
@@ -202,8 +220,6 @@ Each of these is deliberately left open until a feature needs it.
 - **Which provider the public instance runs on**: ESPN or balldontlie. Decide
   before opening it up, once balldontlie has answered whether its cheaper tier
   updates during games and ESPN's stability has been watched for a while.
-- **Email.** Which sender to use, for address verification and password
-  resets.
 - **API tokens.** How scripts and other apps sign in. Today only the browser
   session cookie does.
 - **Realtime transport** for live drafts and scoring (WebSockets or

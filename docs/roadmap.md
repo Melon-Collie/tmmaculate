@@ -14,10 +14,12 @@ database migrations, generated OpenAPI document.
 - Done: create a league, invite people by link, join and name a team, rename
   or leave, and commissioner settings (name, size, scoring rules).
 - Done: plain, mobile-friendly screens for all of it.
+- Done: email over SMTP, to confirm an address and to reset a forgotten
+  password.
 
 Left for when they are needed:
 
-- An email sender, then address verification and password reset.
+- An account page: change your name, password or email address.
 - Roster slots in the league settings (milestone 4).
 - Handing a league to another commissioner.
 - A visual design.

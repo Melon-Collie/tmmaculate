@@ -5,9 +5,11 @@ import { randomBytes } from "node:crypto";
 import { drizzleAdapter } from "@better-auth/drizzle-adapter";
 import { betterAuth } from "better-auth";
 import { openAPI } from "better-auth/plugins";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { Db } from "./db/client.ts";
 import { accounts, instanceSecrets, sessions, users, verifications } from "./db/schema.ts";
+import type { EmailMessage } from "./email/mailer.ts";
+import { passwordResetEmail, verificationEmail } from "./email/messages.ts";
 
 export interface AuthOptions {
   db: Db;
@@ -23,7 +25,17 @@ export interface AuthOptions {
    * address the connection came from.
    */
   trustedProxies?: string[];
+  /**
+   * Sends an email in the background, without waiting for it. Left out, the
+   * instance has no email: addresses are not verified and passwords cannot
+   * be reset.
+   */
+  sendEmail?: ((message: EmailMessage) => void) | undefined;
 }
+
+/** How long the link in an email works. */
+const VERIFICATION_LINK_SECONDS = 24 * 60 * 60;
+const RESET_LINK_SECONDS = 60 * 60;
 
 /** Carries the connection's address to Better Auth, which cannot see the socket. */
 const CLIENT_IP_HEADER = "x-client-ip";
@@ -33,6 +45,7 @@ export interface SessionUser {
   id: string;
   name: string;
   email: string;
+  emailVerified: boolean;
 }
 
 export function createAuth({
@@ -41,8 +54,19 @@ export function createAuth({
   appUrl,
   trustedOrigins,
   trustedProxies = [],
+  sendEmail,
 }: AuthOptions) {
   const behindProxy = trustedProxies.length > 0;
+
+  // Links in an email lead back to where the person asked from when that is
+  // one of our own addresses (in development, the dev server), and otherwise
+  // to the app's address. Never to an address a request merely claims.
+  const ownOrigins = new Set([appUrl, ...trustedOrigins]);
+  function pageLink(request: Request | undefined, path: string, token: string) {
+    const origin = request?.headers.get("origin");
+    const base = origin && ownOrigins.has(origin) ? origin : appUrl;
+    return `${base}${path}?token=${encodeURIComponent(token)}`;
+  }
 
   const auth = betterAuth({
     appName: "tmmaculate",
@@ -54,9 +78,42 @@ export function createAuth({
       usePlural: true,
       schema: { users, sessions, accounts, verifications },
     }),
-    // No email is sent yet, so addresses are not verified and there is no
-    // password reset. Both need an email sender first.
-    emailAndPassword: { enabled: true },
+    // Nobody has to verify before using the app: a new account is signed in
+    // at once and reminded to confirm its address.
+    emailAndPassword: {
+      enabled: true,
+      ...(sendEmail
+        ? {
+            resetPasswordTokenExpiresIn: RESET_LINK_SECONDS,
+            // Whoever knew the old password is signed out everywhere.
+            revokeSessionsOnPasswordReset: true,
+            sendResetPassword: async ({ user, token }, request) => {
+              const link = pageLink(request, "/reset-password", token);
+              sendEmail({ to: user.email, ...passwordResetEmail(link) });
+            },
+            // Only someone who can read the inbox gets this far, which is all
+            // that verifying an address proves.
+            onPasswordReset: async ({ user }) => {
+              await db
+                .update(users)
+                .set({ emailVerified: true, updatedAt: new Date() })
+                .where(and(eq(users.id, user.id), eq(users.emailVerified, false)));
+            },
+          }
+        : {}),
+    },
+    ...(sendEmail
+      ? {
+          emailVerification: {
+            sendOnSignUp: true,
+            expiresIn: VERIFICATION_LINK_SECONDS,
+            sendVerificationEmail: async ({ user, token }, request) => {
+              const link = pageLink(request, "/verify-email", token);
+              sendEmail({ to: user.email, ...verificationEmail(link) });
+            },
+          },
+        }
+      : {}),
     advanced: {
       cookiePrefix: "tmmaculate",
       // Browsers drop Secure cookies on plain http, which is how a self-hosted
@@ -92,8 +149,8 @@ export function createAuth({
     async getUser(headers: Headers): Promise<SessionUser | null> {
       const session = await auth.api.getSession({ headers });
       if (!session) return null;
-      const { id, name, email } = session.user;
-      return { id, name, email };
+      const { id, name, email, emailVerified } = session.user;
+      return { id, name, email, emailVerified };
     },
   };
 }

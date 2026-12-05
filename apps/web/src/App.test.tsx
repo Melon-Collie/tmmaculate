@@ -1,14 +1,15 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App.tsx";
 import type { Invite, League, LeagueSummary, Me } from "./api.ts";
 import { safeNext } from "./session.ts";
 
-const ANA: Me = { id: "u-ana", name: "Ana", email: "ana@example.com" };
-const BEN: Me = { id: "u-ben", name: "Ben", email: "ben@example.com" };
+const ANA: Me = { id: "u-ana", name: "Ana", email: "ana@example.com", emailVerified: true };
+const BEN: Me = { id: "u-ben", name: "Ben", email: "ben@example.com", emailVerified: true };
+const NEW_ANA: Me = { ...ANA, emailVerified: false };
 
 const LEAGUE: League = {
   id: 7,
@@ -53,11 +54,27 @@ const unauthenticated = () =>
 
 type Answer = (body: unknown) => Response;
 
+/** Shows the address bar, so a test can check where the app has gone. */
+function Where() {
+  const { pathname, search } = useLocation();
+  return <span data-testid="address">{pathname + search}</span>;
+}
+const address = () => screen.getByTestId("address").textContent;
+
+const noEmail = { "GET /api/v1/instance": () => Response.json({ emailEnabled: false }) };
+const authError = (code: string, message: string, status = 400) =>
+  Response.json({ code, message }, { status });
+
 /**
  * Opens the app at `path` against a fake API: `answers` maps "METHOD /url" to
- * a response. Returns the requests made that had a body.
+ * a response. Returns the requests made that had a body. The installation can
+ * send email unless an answer says otherwise.
  */
-function open(path: string, answers: Record<string, Answer>) {
+function open(path: string, given: Record<string, Answer>) {
+  const answers: Record<string, Answer> = {
+    "GET /api/v1/instance": () => Response.json({ emailEnabled: true }),
+    ...given,
+  };
   const sent: { request: string; body: unknown }[] = [];
   vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
     const request = `${init.method ?? "GET"} ${url}`;
@@ -72,6 +89,7 @@ function open(path: string, answers: Record<string, Answer>) {
     <QueryClientProvider client={new QueryClient()}>
       <MemoryRouter initialEntries={[path]}>
         <App />
+        <Where />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -203,7 +221,8 @@ describe("an invite link", () => {
       teams: [...LEAGUE.teams, { id: 3, name: "Latecomers", owner: { id: "u-cy", name: "Cy" } }],
     };
     const { sent, user } = open("/join/pZ3kq0Vt8sXw", {
-      "GET /api/v1/me": () => Response.json({ id: "u-cy", name: "Cy", email: "cy@example.com" }),
+      "GET /api/v1/me": () =>
+        Response.json({ id: "u-cy", name: "Cy", email: "cy@example.com", emailVerified: true }),
       "GET /api/v1/invites/pZ3kq0Vt8sXw": () => Response.json(INVITE),
       "POST /api/v1/invites/pZ3kq0Vt8sXw/join": () => Response.json(joined, { status: 201 }),
       "GET /api/v1/leagues/7": () => Response.json(joined),
@@ -328,5 +347,153 @@ describe("league settings", () => {
     });
     expect(await screen.findByRole("button", { name: "Leave league" })).toBeDefined();
     expect(screen.queryByRole("button", { name: "Save settings" })).toBeNull();
+  });
+});
+
+describe("confirming your email", () => {
+  it("reminds an account that has not, and sends the link again on request", async () => {
+    const { sent, user } = open("/", {
+      "GET /api/v1/me": () => Response.json(NEW_ANA),
+      "GET /api/v1/leagues": () => Response.json({ leagues: [] }),
+      "POST /api/auth/send-verification-email": () => Response.json({ status: true }),
+    });
+
+    const banner = within(await screen.findByRole("complementary", { name: "Confirm your email" }));
+    expect(banner.getByText(/We sent a link to ana@example.com/)).toBeDefined();
+    await user.click(banner.getByRole("button", { name: "Send the link again" }));
+
+    expect((await banner.findByRole("status")).textContent).toContain("Sent.");
+    expect(sent).toEqual([
+      { request: "POST /api/auth/send-verification-email", body: { email: "ana@example.com" } },
+    ]);
+  });
+
+  it("does not remind a confirmed account, or anyone when the server sends no email", async () => {
+    open("/", {
+      "GET /api/v1/me": () => Response.json(ANA),
+      "GET /api/v1/leagues": () => Response.json({ leagues: [] }),
+    });
+    await screen.findByRole("heading", { name: "Your leagues" });
+    expect(screen.queryByRole("complementary")).toBeNull();
+    cleanup();
+
+    open("/", {
+      ...noEmail,
+      "GET /api/v1/me": () => Response.json(NEW_ANA),
+      "GET /api/v1/leagues": () => Response.json({ leagues: [] }),
+    });
+    await screen.findByRole("heading", { name: "Your leagues" });
+    expect(screen.queryByRole("complementary")).toBeNull();
+  });
+
+  it("confirms the address when the emailed link is opened", async () => {
+    let verified = false;
+    open("/verify-email?token=abc.def", {
+      "GET /api/v1/me": () => Response.json(verified ? ANA : NEW_ANA),
+      "GET /api/auth/verify-email?token=abc.def": () => {
+        verified = true;
+        return Response.json({ status: true });
+      },
+    });
+
+    expect(await screen.findByRole("heading", { name: "Email confirmed" })).toBeDefined();
+    expect(screen.queryByRole("complementary")).toBeNull();
+    expect(screen.getByRole("link", { name: "Continue" }).getAttribute("href")).toBe("/");
+  });
+
+  it("offers a new link when the one opened is too old", async () => {
+    const expired = () => authError("TOKEN_EXPIRED", "Token expired", 401);
+    open("/verify-email?token=old", {
+      "GET /api/v1/me": () => Response.json(NEW_ANA),
+      "GET /api/auth/verify-email?token=old": expired,
+    });
+    expect(await screen.findByRole("heading", { name: "That link didn't work" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "Send the link again" })).toBeDefined();
+    cleanup();
+
+    open("/verify-email?token=old", {
+      "GET /api/v1/me": unauthenticated,
+      "GET /api/auth/verify-email?token=old": expired,
+    });
+    await screen.findByRole("heading", { name: "That link didn't work" });
+    expect(screen.getByRole("link", { name: "Sign in" })).toBeDefined();
+  });
+});
+
+describe("a forgotten password", () => {
+  it("is offered on the sign-in page only when the server can send email", async () => {
+    open("/sign-in", { "GET /api/v1/me": unauthenticated });
+    const forgot = await screen.findByRole("link", { name: "Forgot your password?" });
+    expect(forgot.getAttribute("href")).toBe("/forgot-password");
+    cleanup();
+
+    open("/sign-in", { ...noEmail, "GET /api/v1/me": unauthenticated });
+    await screen.findByRole("heading", { name: "Sign in" });
+    expect(screen.queryByRole("link", { name: "Forgot your password?" })).toBeNull();
+  });
+
+  it("asks for the address and says a link is on its way", async () => {
+    const { sent, user } = open("/forgot-password", {
+      "GET /api/v1/me": unauthenticated,
+      "POST /api/auth/request-password-reset": () => Response.json({ status: true }),
+    });
+
+    await user.type(await screen.findByLabelText("Email"), "ana@example.com");
+    await user.click(await screen.findByRole("button", { name: "Send the link" }));
+
+    expect((await screen.findByRole("status")).textContent).toContain(
+      "If ana@example.com has an account here",
+    );
+    expect(sent).toEqual([
+      { request: "POST /api/auth/request-password-reset", body: { email: "ana@example.com" } },
+    ]);
+  });
+
+  it("explains itself when the server cannot send email", async () => {
+    open("/forgot-password", { ...noEmail, "GET /api/v1/me": unauthenticated });
+    expect(await screen.findByText(/not set up to send email/)).toBeDefined();
+    expect(
+      (screen.getByRole("button", { name: "Send the link" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
+
+  it("takes a new password from the emailed link, then asks you to sign in with it", async () => {
+    const { sent, user } = open("/reset-password?token=tok123", {
+      "GET /api/v1/me": unauthenticated,
+      "POST /api/auth/reset-password": () => Response.json({ status: true }),
+    });
+
+    await user.type(await screen.findByLabelText("New password"), "a brand new password");
+    await user.click(screen.getByRole("button", { name: "Change password" }));
+
+    expect((await screen.findByRole("status")).textContent).toBe(
+      "Your password is changed. Sign in with the new one.",
+    );
+    expect(address()).toBe("/sign-in");
+    expect(sent).toEqual([
+      {
+        request: "POST /api/auth/reset-password",
+        body: { token: "tok123", newPassword: "a brand new password" },
+      },
+    ]);
+  });
+
+  it("offers a new link when the one opened was used or is too old", async () => {
+    const { user } = open("/reset-password?token=used", {
+      "GET /api/v1/me": unauthenticated,
+      "POST /api/auth/reset-password": () => authError("INVALID_TOKEN", "Invalid token"),
+    });
+
+    await user.type(await screen.findByLabelText("New password"), "a brand new password");
+    await user.click(screen.getByRole("button", { name: "Change password" }));
+
+    expect(await screen.findByRole("heading", { name: "That link didn't work" })).toBeDefined();
+    expect(screen.getByRole("link", { name: "Send a new link" }).getAttribute("href")).toBe(
+      "/forgot-password",
+    );
+    cleanup();
+
+    open("/reset-password", { "GET /api/v1/me": unauthenticated });
+    expect(await screen.findByRole("heading", { name: "That link didn't work" })).toBeDefined();
   });
 });

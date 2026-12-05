@@ -2,6 +2,7 @@ import { serve } from "@hono/node-server";
 import { createApp } from "./app.ts";
 import { createAuth, resolveAuthSecret } from "./auth.ts";
 import { createDb } from "./db/client.ts";
+import { chooseMailer, createOutbox } from "./email/index.ts";
 import { loadEnv } from "./env.ts";
 import { startIngestion } from "./ingest/index.ts";
 import { createLeagueService } from "./leagues/service.ts";
@@ -13,12 +14,16 @@ const database = createDb(env.DATABASE_URL);
 
 await database.migrate(MIGRATIONS_DIR);
 
+const mailer = chooseMailer(env);
+const outbox = mailer ? createOutbox(mailer) : null;
+
 const auth = createAuth({
   db: database.db,
   secret: await resolveAuthSecret(database.db, env.AUTH_SECRET),
   appUrl: env.APP_URL,
   trustedOrigins: env.TRUSTED_ORIGINS,
   trustedProxies: env.TRUSTED_PROXIES,
+  sendEmail: outbox?.queue,
 });
 
 const app = createApp({
@@ -27,6 +32,7 @@ const app = createApp({
   authHandler: auth.handler,
   getUser: auth.getUser,
   trustedOrigins: [env.APP_URL, ...env.TRUSTED_ORIGINS],
+  emailEnabled: mailer !== null,
   leagues: createLeagueService(database.db),
 });
 
@@ -49,8 +55,22 @@ console.log(
     : "NBA data: off (set STATS_PROVIDER to turn it on)",
 );
 
+if (mailer) {
+  console.log(`Email: ${mailer.description}`);
+  // A wrong host or password should show now, not when someone needs a reset.
+  mailer.check?.().catch((error: unknown) => {
+    const reason = error instanceof Error ? error.message : String(error);
+    console.error(`Email: the mail server is not usable: ${reason}`);
+  });
+} else {
+  console.log(
+    "Email: off (set SMTP_HOST to turn it on). Addresses are not verified and passwords cannot be reset.",
+  );
+}
+
 async function shutdown() {
   server.close();
+  await outbox?.idle();
   await ingestion?.stop();
   await database.close();
   process.exit(0);

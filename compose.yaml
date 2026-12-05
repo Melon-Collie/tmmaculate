@@ -9,6 +9,9 @@
 #   POSTGRES_PASSWORD   anything but the default
 #   APP_URL             the address people will open, e.g. https://fantasy.example.com
 #                       (sign-in only works from that address)
+#   SMTP_HOST, SMTP_USER, SMTP_PASSWORD, EMAIL_FROM
+#                       a mail server to send through; without one nobody can
+#                       reset a forgotten password (see .env.example)
 #
 # Set STATS_PROVIDER=espn there to load NBA data (see "NBA data" in
 # docs/architecture.md first).
@@ -43,6 +46,14 @@ services:
     environment:
       DATABASE_URL: postgres://tmmaculate:${POSTGRES_PASSWORD:-tmmaculate}@db:5432/tmmaculate
       APP_URL: ${APP_URL:-http://localhost:${PORT:-3000}}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
+      AUTH_SECRET: ${AUTH_SECRET:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_SECURITY: ${SMTP_SECURITY:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      EMAIL_FROM: ${EMAIL_FROM:-}
       STATS_PROVIDER: ${STATS_PROVIDER:-none}
       LIVE_POLL_SECONDS: ${LIVE_POLL_SECONDS:-30}
     ports:

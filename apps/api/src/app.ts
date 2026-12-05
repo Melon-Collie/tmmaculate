@@ -24,6 +24,8 @@ export interface AppDeps extends LeagueRouteDeps {
    * a dev server's. A change from a page anywhere else is refused.
    */
   trustedOrigins: string[];
+  /** Whether this installation can send email. */
+  emailEnabled: boolean;
 }
 
 const HealthSchema = z
@@ -89,6 +91,28 @@ const scoringPreviewRoute = createRoute({
   },
 });
 
+const InstanceSchema = z
+  .object({
+    emailEnabled: z.boolean().openapi({
+      description:
+        "Whether this installation can send email. If not, addresses are not verified and a forgotten password cannot be reset.",
+    }),
+  })
+  .openapi("Instance");
+
+const instanceRoute = createRoute({
+  method: "get",
+  path: "/api/v1/instance",
+  tags: ["meta"],
+  summary: "What this installation offers",
+  responses: {
+    200: {
+      description: "Settings of this installation that change what an app should show.",
+      content: { "application/json": { schema: InstanceSchema } },
+    },
+  },
+});
+
 const CHANGES = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 export function createApp({
@@ -96,6 +120,7 @@ export function createApp({
   staticDir,
   authHandler,
   trustedOrigins,
+  emailEnabled,
   getUser,
   leagues,
 }: AppDeps) {
@@ -154,6 +179,8 @@ export function createApp({
       return c.json({ status: "degraded", database: "down" } as const, 503);
     }
   });
+
+  app.openapi(instanceRoute, (c) => c.json({ emailEnabled }, 200));
 
   app.openapi(scoringPreviewRoute, (c) => {
     const { stats, rules = DEFAULT_NBA_RULES } = c.req.valid("json");

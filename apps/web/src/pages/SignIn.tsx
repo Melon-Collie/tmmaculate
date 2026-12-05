@@ -1,8 +1,8 @@
 import { useMutation } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { api } from "../api.ts";
-import { safeNext, useSessionChanged } from "../session.ts";
+import { safeNext, useEmailEnabled, useSessionChanged } from "../session.ts";
 import { ErrorNote, Field } from "../ui.tsx";
 
 /** Sign in, or with `signUp`, create an account. Both end signed in. */
@@ -11,6 +11,9 @@ export function SignIn({ signUp = false }: { signUp?: boolean }) {
   const next = safeNext(params.get("next"));
   const navigate = useNavigate();
   const sessionChanged = useSessionChanged();
+  const emailEnabled = useEmailEnabled();
+  // Set by the page that sent the person here, e.g. after a password reset.
+  const notice = (useLocation().state as { notice?: string } | null)?.notice;
 
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -35,6 +38,7 @@ export function SignIn({ signUp = false }: { signUp?: boolean }) {
   return (
     <>
       <h1>{signUp ? "Create an account" : "Sign in"}</h1>
+      {notice && !signUp ? <p role="status">{notice}</p> : null}
       <form onSubmit={onSubmit}>
         {signUp ? (
           <Field
@@ -69,6 +73,11 @@ export function SignIn({ signUp = false }: { signUp?: boolean }) {
           {signUp ? "Create account" : "Sign in"}
         </button>
       </form>
+      {!signUp && emailEnabled ? (
+        <p>
+          <Link to="/forgot-password">Forgot your password?</Link>
+        </p>
+      ) : null}
       <p>
         {signUp ? "Already have an account? " : "New here? "}
         <Link to={other}>{signUp ? "Sign in" : "Create an account"}</Link>

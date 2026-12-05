@@ -24,6 +24,10 @@ and `CONTRIBUTING.md` for conventions.
   and change what) and throws `LeagueError`; `src/routes/` only translates
   HTTP. `src/contract.ts` has the response types the web app imports as
   `@tmmaculate/api/contract`; keep it free of runtime imports.
+- `apps/api/src/email`: SMTP sending (`mailer.ts`) and the texts of the emails
+  (`messages.ts`). Code sends through the `Outbox`, which never waits or
+  throws. With no `SMTP_HOST`, development prints emails to the API's log and
+  production has no email at all.
 - `apps/api/src/providers`: NBA data sources behind the `StatsProvider`
   interface. Tests use the synthetic fixtures in `fixtures/`; never commit
   real provider responses. `pnpm --filter @tmmaculate/api probe` runs the

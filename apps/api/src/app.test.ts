@@ -59,6 +59,16 @@ describe("POST /api/v1/scoring/preview", () => {
   });
 });
 
+describe("GET /api/v1/instance", () => {
+  it("says whether the installation can send email, to anyone", async () => {
+    expect(await (await up.request("/api/v1/instance")).json()).toEqual({ emailEnabled: false });
+    const withEmail = createApp({ ...signedOutDeps(), pingDb: async () => {}, emailEnabled: true });
+    expect(await (await withEmail.request("/api/v1/instance")).json()).toEqual({
+      emailEnabled: true,
+    });
+  });
+});
+
 describe("routing", () => {
   it("serves an OpenAPI document that lists every route", async () => {
     const res = await up.request("/api/openapi.json");
@@ -66,6 +76,7 @@ describe("routing", () => {
     const doc = (await res.json()) as { paths: Record<string, unknown> };
     expect(Object.keys(doc.paths).sort()).toEqual([
       "/api/v1/health",
+      "/api/v1/instance",
       "/api/v1/invites/{inviteCode}",
       "/api/v1/invites/{inviteCode}/join",
       "/api/v1/leagues",
