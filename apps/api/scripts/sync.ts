@@ -1,16 +1,27 @@
-// Loads NBA data from ESPN into the database: teams, rosters, the games on
-// each requested day, and the box score of every game that has started.
-// Safe to run repeatedly; a run with nothing new writes nothing.
+// Loads NBA data from ESPN into the database by hand: teams, rosters, the
+// injury report, the games on each requested day, and the box score of every
+// game that has started. Safe to run repeatedly; a run with nothing new writes
+// nothing.
+//
+// The server does all of this by itself when STATS_PROVIDER is set, including
+// backfilling the season. This is for a one-off repair, or to load a few days
+// without starting the server.
 //
 //   pnpm --filter @tmmaculate/api sync                          yesterday and today (US Eastern)
 //   pnpm --filter @tmmaculate/api sync 2026-12-04               one day
 //   pnpm --filter @tmmaculate/api sync 2026-12-01 2026-12-04    a range, inclusive
-//   ... --skip-rosters                                          skip the 30 roster requests
+//   ... --skip-rosters                                          skip the 30 roster requests and injuries
 //
 // Requests are spaced out, so a long range takes a while.
 import { createDb } from "../src/db/client.ts";
 import { loadEnv } from "../src/env.ts";
-import { syncBoxScore, syncGames, syncRosters, syncTeams } from "../src/ingest/sync.ts";
+import {
+  syncBoxScore,
+  syncGames,
+  syncInjuries,
+  syncRosters,
+  syncTeams,
+} from "../src/ingest/sync.ts";
 import { MIGRATIONS_DIR } from "../src/paths.ts";
 import { createProvider } from "../src/providers/index.ts";
 
@@ -58,6 +69,11 @@ try {
     console.log(
       `players   ${rosters.created} new, ${rosters.updated} updated, ${rosters.released} released`,
     );
+    const injuries = await syncInjuries(db, provider);
+    console.log(
+      `injuries  ${injuries.listed} listed (${injuries.created} new, ${injuries.updated} updated, ` +
+        `${injuries.cleared} cleared, ${injuries.unmatched} unmatched)`,
+    );
   }
 
   for (const day of days) {
@@ -73,7 +89,8 @@ try {
       corrections += box.corrections;
     }
     console.log(
-      `${day}  ${games.games.length} games (${games.created} new, ${games.updated} updated), ` +
+      `${day}  ${games.games.length} games (${games.created} new, ${games.updated} updated, ` +
+        `${games.skipped} skipped), ` +
         `${lines} stat lines (${changed} changed, ${corrections} corrections)`,
     );
   }

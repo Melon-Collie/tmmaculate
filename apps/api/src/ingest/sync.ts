@@ -12,6 +12,7 @@ import {
   games,
   playerExternalIds,
   playerGameStats,
+  playerInjuries,
   players,
   type StatLineSnapshot,
   statCorrections,
@@ -213,28 +214,49 @@ export interface SyncedGame {
   status: GameStatus;
 }
 
+export interface GamesSyncResult extends SyncCounts {
+  games: SyncedGame[];
+  /** Games left out because a team in them is not one of the league's teams. */
+  skipped: number;
+}
+
 /**
  * Creates or updates the games on one league game day (`YYYY-MM-DD`, US
  * Eastern), and returns them so the caller can decide which box scores to fetch.
+ *
+ * A game against a team we do not have is skipped, not refused: preseason
+ * has games against clubs from other leagues, and one of those must not stop
+ * the rest of the day from syncing.
  */
 export async function syncGames(
   db: Db,
   provider: StatsProvider,
   day: string,
-): Promise<SyncCounts & { games: SyncedGame[] }> {
+): Promise<GamesSyncResult> {
   const incoming = await provider.getGames(day);
-  const result: SyncCounts & { games: SyncedGame[] } = { created: 0, updated: 0, games: [] };
+  const result: GamesSyncResult = { created: 0, updated: 0, games: [], skipped: 0 };
 
   await db.transaction(async (tx) => {
     const teamIds = await teamIdsByRef(tx, provider.id);
+    if (teamIds.size === 0 && incoming.length > 0) {
+      throw new SyncError(`No ${provider.id} teams are known. Sync teams first.`);
+    }
 
     for (const game of incoming) {
+      const homeTeamId = teamIds.get(game.homeTeamRef);
+      const awayTeamId = teamIds.get(game.awayTeamRef);
+      if (homeTeamId === undefined || awayTeamId === undefined) {
+        result.skipped++;
+        continue;
+      }
       const next = {
+        season: game.season,
+        stage: game.stage,
         gameDay: day,
         startsAt: new Date(game.startsAt),
         status: game.status,
-        homeTeamId: requireTeam(teamIds, game.homeTeamRef, provider.id),
-        awayTeamId: requireTeam(teamIds, game.awayTeamRef, provider.id),
+        homeTeamId,
+        awayTeamId,
         homeScore: game.homeScore,
         awayScore: game.awayScore,
         period: game.period,
@@ -306,11 +328,16 @@ export interface BoxScoreSyncResult {
  * `stat_corrections` with the values before and after.
  *
  * A player in the box score that this provider has not been mapped to yet
- * (for example, signed since the last roster sync) is created with just a
- * name and team, so their stat line is never dropped.
+ * is created with just a name, so their stat line is never dropped. In a
+ * recent game that is someone signed since the last roster sync, and they are
+ * put on the team they played for. In an old game it is someone who has since
+ * left the league, and they are left without a team.
  *
  * Known gap: a line the provider later removes from a box score stays stored.
  */
+/** A player first seen in a game this recent is assumed to still be on that team. */
+const STILL_ON_TEAM_MS = 2 * 24 * 60 * 60 * 1000;
+
 export async function syncBoxScore(
   db: Db,
   provider: StatsProvider,
@@ -347,6 +374,7 @@ export async function syncBoxScore(
       })
       .where(eq(games.id, gameId));
     if (box.players.length === 0) return;
+    const recent = now.getTime() - game.startsAt.getTime() < STILL_ON_TEAM_MS;
 
     const teamIds = await teamIdsByRef(tx, provider.id);
     const mappedRows = await tx
@@ -377,7 +405,7 @@ export async function syncBoxScore(
         playerId = insertedId(
           await tx
             .insert(players)
-            .values({ fullName: line.playerName, teamId })
+            .values({ fullName: line.playerName, teamId: recent ? teamId : null })
             .returning({ id: players.id }),
         );
         await tx
@@ -431,6 +459,107 @@ export async function syncBoxScore(
         }
       }
     }
+  });
+
+  return result;
+}
+
+export interface InjurySyncResult {
+  /** Players on the provider's report. */
+  listed: number;
+  created: number;
+  updated: number;
+  /** Players who were on the report before and are not any more. */
+  cleared: number;
+  /** Listed players we could not tie to one of ours; nothing is stored for them. */
+  unmatched: number;
+}
+
+/**
+ * Makes `player_injuries` match the provider's injury report: adds and updates
+ * the players on it, and removes the ones this provider reported before and
+ * no longer does.
+ *
+ * A listed player the provider gives no id for is looked up by name on their
+ * team. One who still cannot be identified (or is not in `players` yet) is
+ * counted as unmatched and picked up by a later run, after a roster sync.
+ */
+export async function syncInjuries(db: Db, provider: StatsProvider): Promise<InjurySyncResult> {
+  if (!provider.getInjuries) {
+    throw new SyncError(`${provider.id} does not have an injury report.`);
+  }
+  const incoming = await provider.getInjuries();
+  const result: InjurySyncResult = {
+    listed: incoming.length,
+    created: 0,
+    updated: 0,
+    cleared: 0,
+    unmatched: 0,
+  };
+
+  await db.transaction(async (tx) => {
+    const teamIds = await teamIdsByRef(tx, provider.id);
+    const mappedRows = await tx
+      .select({ ref: playerExternalIds.externalId, id: playerExternalIds.playerId })
+      .from(playerExternalIds)
+      .where(eq(playerExternalIds.provider, provider.id));
+    const playerIds = new Map(mappedRows.map((row) => [row.ref, row.id]));
+
+    const onReport = new Map<
+      number,
+      Omit<typeof playerInjuries.$inferSelect, "playerId" | "updatedAt">
+    >();
+    for (const injury of incoming) {
+      let playerId = injury.playerRef === null ? undefined : playerIds.get(injury.playerRef);
+      const teamId = teamIds.get(injury.teamRef);
+      if (injury.playerRef === null && teamId !== undefined) {
+        const sameName = await tx
+          .select({ id: players.id })
+          .from(players)
+          .where(and(eq(players.teamId, teamId), eq(players.fullName, injury.playerName)));
+        if (sameName.length === 1) playerId = sameName[0]?.id;
+      }
+      if (playerId === undefined) {
+        result.unmatched++;
+        continue;
+      }
+      onReport.set(playerId, {
+        status: injury.status,
+        rawStatus: injury.rawStatus,
+        comment: injury.comment,
+        expectedReturn: injury.expectedReturn,
+        reportedAt: injury.updatedAt === null ? null : new Date(injury.updatedAt),
+        sourceProvider: provider.id,
+      });
+    }
+
+    const storedRows = await tx.select().from(playerInjuries);
+    const stored = new Map(storedRows.map((row) => [row.playerId, row]));
+
+    for (const [playerId, next] of onReport) {
+      const current = stored.get(playerId);
+      if (!current) {
+        await tx.insert(playerInjuries).values({ playerId, ...next });
+        result.created++;
+        continue;
+      }
+      const changed = changes(current, next);
+      if (changed) {
+        await tx
+          .update(playerInjuries)
+          .set({ ...changed, updatedAt: new Date() })
+          .where(eq(playerInjuries.playerId, playerId));
+        result.updated++;
+      }
+    }
+
+    const recovered = storedRows
+      .filter((row) => row.sourceProvider === provider.id && !onReport.has(row.playerId))
+      .map((row) => row.playerId);
+    if (recovered.length > 0) {
+      await tx.delete(playerInjuries).where(inArray(playerInjuries.playerId, recovered));
+    }
+    result.cleared = recovered.length;
   });
 
   return result;

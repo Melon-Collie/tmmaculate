@@ -82,6 +82,30 @@ describe("startScheduler", () => {
     await scheduler.stop();
   });
 
+  it("starts jobs in the order listed, even when one has to look up its last run first", async () => {
+    const order: string[] = [];
+    const slowStore: LastRunStore = {
+      load: () => new Promise((resolve) => setTimeout(() => resolve(null), 50)),
+      save: async () => {},
+    };
+    const scheduler = startScheduler({
+      lastRuns: slowStore,
+      jobs: [
+        {
+          name: "rosters",
+          everyMs: 60 * MINUTE,
+          persist: true,
+          run: async () => void order.push("rosters"),
+        },
+        { name: "injuries", everyMs: 60 * MINUTE, run: async () => void order.push("injuries") },
+      ],
+    });
+
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    expect(order).toEqual(["rosters", "injuries"]);
+    await scheduler.stop();
+  });
+
   it("does not start a waiting job once stopped", async () => {
     const waiting = vi.fn(async () => {});
     const scheduler = startScheduler({

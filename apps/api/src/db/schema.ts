@@ -58,10 +58,22 @@ export const gameStatus = pgEnum("game_status", [
   "cancelled",
 ]);
 
+/** The cup final is apart from "regular" because it does not count as a regular season game. */
+export const gameStage = pgEnum("game_stage", [
+  "preseason",
+  "regular",
+  "cup_final",
+  "play_in",
+  "playoffs",
+]);
+
 export const games = pgTable(
   "games",
   {
     id: integer().primaryKey().generatedAlwaysAsIdentity(),
+    /** The year the season ends in: 2027 for 2026-27. */
+    season: integer().notNull(),
+    stage: gameStage().notNull(),
     /** The league game day in US Eastern time, which is what a "day" of fantasy scoring means. */
     gameDay: date().notNull(),
     startsAt: timestamp({ withTimezone: true }).notNull(),
@@ -81,7 +93,7 @@ export const games = pgTable(
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [index().on(t.gameDay)],
+  (t) => [index().on(t.gameDay), index().on(t.season, t.stage)],
 );
 
 // Provider ids never appear on the tables above. Each provider's id for a
@@ -188,6 +200,52 @@ export const statCorrections = pgTable(
     recordedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index().on(t.gameId), index().on(t.playerId)],
+);
+
+export const injuryStatus = pgEnum("injury_status", [
+  "out",
+  "doubtful",
+  "questionable",
+  "probable",
+  "day_to_day",
+  "suspended",
+  "other",
+]);
+
+/**
+ * Who is on the injury report right now: one row per listed player, removed
+ * when the provider stops listing them. No history is kept.
+ */
+export const playerInjuries = pgTable("player_injuries", {
+  playerId: integer()
+    .primaryKey()
+    .references(() => players.id, { onDelete: "cascade" }),
+  status: injuryStatus().notNull(),
+  /** The provider's own wording, e.g. "Day-To-Day". */
+  rawStatus: text().notNull(),
+  comment: text(),
+  /** The provider's estimate, when it gives one. */
+  expectedReturn: date(),
+  /** When the provider last changed its report on this player. */
+  reportedAt: timestamp({ withTimezone: true }),
+  sourceProvider: text().notNull(),
+  updatedAt: updatedAt(),
+});
+
+/**
+ * How much of a season's full schedule has been loaded from a provider, so
+ * the load can run a few days at a time and survive restarts.
+ */
+export const seasonSchedules = pgTable(
+  "season_schedules",
+  {
+    provider: text().notNull(),
+    /** The year the season ends in. */
+    season: integer().notNull(),
+    /** Every day up to and including this one has been loaded. */
+    loadedThrough: date().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.provider, t.season] })],
 );
 
 /** When each scheduled job last succeeded, so a restart does not rerun them all. */

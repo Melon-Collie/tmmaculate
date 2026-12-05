@@ -3,16 +3,22 @@ import type { Db } from "../db/client.ts";
 import { jobRuns } from "../db/schema.ts";
 import type { StatsProvider } from "../providers/types.ts";
 import { type LastRunStore, startScheduler } from "./scheduler.ts";
+import { syncInjuries } from "./sync.ts";
 import {
   type BoxScoreFailure,
+  createCatchUp,
   createLivePoll,
   sweepCorrections,
   syncReference,
   syncSchedule,
 } from "./tasks.ts";
 
-const MINUTE = 60_000;
+const SECOND = 1000;
+const MINUTE = 60 * SECOND;
 const HOUR = 60 * MINUTE;
+
+/** "2026-27" for the season that ends in 2027. */
+const seasonLabel = (year: number) => `${year - 1}-${String(year % 100).padStart(2, "0")}`;
 
 export interface IngestionOptions {
   db: Db;
@@ -42,14 +48,20 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
  * Keeps NBA data current for as long as the process runs:
  *
  * - teams and rosters, daily
- * - the schedule from yesterday to a week ahead, every six hours
+ * - the schedule from yesterday to two weeks ahead, every six hours
  * - scores and box scores of games in progress, every `livePollMs`
  * - finished games again for about a week, to catch stat corrections
+ * - the injury report, every fifteen minutes, if the provider has one
+ * - the rest of the season: its whole schedule and every earlier box score,
+ *   a few requests at a time until there is nothing left to fetch
  *
  * Only notable events are logged, so quiet polls stay quiet.
  */
 export function startIngestion({ db, provider, livePollMs, log = console.log }: IngestionOptions) {
   const pollLiveGames = createLivePoll(db, provider);
+  const catchUp = createCatchUp(db, provider);
+  let loadingSchedule = false;
+  let backfilled = 0;
   const tag = `[ingest:${provider.id}]`;
 
   const logFailures = (failures: BoxScoreFailure[]) => {
@@ -90,6 +102,23 @@ export function startIngestion({ db, provider, livePollMs, log = console.log }: 
           );
         },
       },
+      ...(provider.getInjuries
+        ? [
+            {
+              name: `${provider.id}:injuries`,
+              everyMs: 15 * MINUTE,
+              async run() {
+                const result = await syncInjuries(db, provider);
+                if (result.created + result.updated + result.cleared > 0) {
+                  log(
+                    `${tag} injuries: ${result.listed} listed ` +
+                      `(${result.created} new, ${result.updated} updated, ${result.cleared} cleared)`,
+                  );
+                }
+              },
+            },
+          ]
+        : []),
       {
         name: `${provider.id}:live`,
         everyMs: livePollMs,
@@ -111,6 +140,36 @@ export function startIngestion({ db, provider, livePollMs, log = console.log }: 
             log(
               `${tag} rechecked ${result.checked} finished games: ${result.corrections} stat corrections`,
             );
+          }
+        },
+      },
+      {
+        // Last, so that on a first start it begins after everything above.
+        name: `${provider.id}:catch-up`,
+        everyMs: 15 * SECOND,
+        async run() {
+          const result = await catchUp(new Date());
+          logFailures(result.failures);
+          const { season } = result;
+
+          if (result.scheduleDays > 0 && !loadingSchedule) {
+            loadingSchedule = true;
+            log(
+              `${tag} loading the ${seasonLabel(season.year)} schedule, ` +
+                `${season.startDay} to ${season.endDay}`,
+            );
+          }
+          if (loadingSchedule && result.scheduleComplete) {
+            loadingSchedule = false;
+            log(`${tag} the ${seasonLabel(season.year)} schedule is loaded`);
+          }
+          if (result.staleDays > 0) {
+            log(`${tag} refreshed ${result.staleDays} past days with games that never started`);
+          }
+          backfilled += result.boxScores;
+          if (backfilled > 0 && result.scheduleComplete && result.boxScoresLeft === 0) {
+            log(`${tag} backfilled ${backfilled} earlier box scores`);
+            backfilled = 0;
           }
         },
       },

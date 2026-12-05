@@ -42,7 +42,7 @@ export function retryDelay(error: unknown, consecutiveFailures: number): number 
 /**
  * Runs each job on its own repeating timer, inside this process. Only one job
  * runs at a time; a job that comes due while another is running waits its
- * turn. The wait for a job's next run starts when its previous run ends.
+ * turn, and jobs due at the same moment run in the order they are listed. The wait for a job's next run starts when its previous run ends.
  * Failures are reported and retried with backoff; they never stop the job or
  * the process.
  *
@@ -88,8 +88,8 @@ export function startScheduler({
     }
   }
 
-  async function loop(job: Job) {
-    let delay = await firstDelay(job);
+  async function loop(job: Job, firstDelayMs: number) {
+    let delay = firstDelayMs;
     let failures = 0;
     while (!stopped) {
       await sleep(delay);
@@ -112,14 +112,19 @@ export function startScheduler({
     }
   }
 
-  const loops = jobs.map(loop);
+  // Every job's first delay is worked out before any job starts, so that jobs
+  // due at the same moment (all of them, on a first start) run in the order
+  // they are listed.
+  const loops = Promise.all(jobs.map(firstDelay)).then((delays) =>
+    Promise.all(jobs.map((job, i) => loop(job, delays[i] ?? 0))),
+  );
 
   return {
     /** Stops scheduling and waits for any run in progress to finish. */
     async stop() {
       stopped = true;
       for (const wake of [...wakeSleepers]) wake();
-      await Promise.all(loops);
+      await loops;
     },
   };
 }

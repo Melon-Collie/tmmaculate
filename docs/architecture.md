@@ -94,6 +94,14 @@ follows from it:
 - **Fantasy points are never stored with the stats.** They are computed from
   a stat line and a league's rules, so changing rules or receiving a
   correction cannot leave stale points behind.
+- **Every game is tagged with its season and stage**: preseason, regular,
+  cup final, play-in or playoffs. All of them are stored with their box
+  scores, and what counts for fantasy is decided when scoring, not when
+  loading. The cup final is its own stage because it is the one cup game the
+  league does not count as a regular season game. All-Star games and
+  preseason games against clubs from outside the league are not stored.
+- **Injuries are the current report only** (`player_injuries`): one row per
+  listed player, removed when the provider stops listing them. No history.
 
 Not built yet: a second provider's players are not matched to existing ones
 (teams are, by name), and a stat line that a provider later removes stays
@@ -108,30 +116,44 @@ contacts no provider until its operator chooses one.
 | Job         | Runs                    | What it does                                                  |
 | ----------- | ----------------------- | ------------------------------------------------------------- |
 | reference   | daily                   | Teams and every roster.                                       |
-| schedule    | every 6 hours           | Games from yesterday to a week ahead.                         |
+| schedule    | every 6 hours           | Games from yesterday to two weeks ahead.                      |
 | live        | every 30 seconds        | Scores and box scores of games in progress or about to start. |
 | corrections | hourly, per game as due | Finished games again for 8 days, to pick up stat corrections. |
+| injuries    | every 15 minutes        | The league-wide injury report.                                |
+| catch-up    | every 15 seconds        | Whatever the jobs above do not reach. Usually nothing.        |
 
+- **A new install backfills itself.** The catch-up job loads the season's
+  whole schedule from the first day of preseason, then the box score of every
+  finished game that has none, newest first. It makes at most 20 requests per
+  run so the live job still gets its turn, and it records how far the schedule
+  has got in `season_schedules`, so a restart carries on. From an empty
+  database in December that is about 700 requests and ten minutes.
+- **It also repairs gaps.** If the server was off while games were played,
+  catch-up notices the games still marked as scheduled, refreshes those days
+  and fetches the box scores. Once nothing is missing it makes one request a
+  day, to learn which season it is.
 - **The live job is silent when nothing is on.** It asks the database which
   games are live, about to tip off, or finished without a final box score. If
   there are none it makes no requests. During games it costs one scoreboard
   request per game day and one box score request per game, each poll.
 - **Jobs run one at a time**, in the order they come due, so two never write
-  the same rows at once.
+  the same rows at once. On a first start that is the order of the table
+  above.
 - **A restart does not repeat the slow jobs.** The reference and schedule jobs
   record their last success in `job_runs` and wait out the rest of their
   interval after a restart.
 - **Failures back off.** A failed job retries after a minute, doubling up to
   half an hour. A provider that is blocking us (403, 429) is left alone for
   half an hour at once. One game's box score failing does not hold up the
-  other games.
+  other games; in catch-up, a game or day that keeps failing is retried less
+  and less often, down to once a day.
 - **One instance only.** Nothing coordinates schedulers across processes.
   Running two would double the requests, though the syncs themselves stay
   correct because each is one transaction. Moving the jobs to a Postgres-backed
   queue is the fix when it is needed.
 
 `pnpm --filter @tmmaculate/api sync` still runs the same syncs by hand, for a
-backfill or a one-off repair.
+one-off repair or to load a few days without starting the server.
 
 ## What is not decided yet
 

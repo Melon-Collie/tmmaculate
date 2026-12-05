@@ -4,8 +4,9 @@ Open source fantasy sports: no ads, no gambling, a documented public API, and
 scoring rules you can actually customize. NBA first, other sports later.
 
 **Status: early.** The toolchain, CI and a deployable image work, and the
-server can keep NBA teams, players, games and box scores current. There are no
-accounts, leagues or drafts yet. See the [roadmap](docs/roadmap.md).
+server can load and keep current NBA teams, players, injuries, games and box
+scores. There are no accounts, leagues or drafts yet. See the
+[roadmap](docs/roadmap.md).
 
 ## Run it locally
 
@@ -32,8 +33,8 @@ The API's OpenAPI document is at http://localhost:3000/api/openapi.json.
 | `pnpm --filter @tmmaculate/api sync` | Load NBA teams, players, games and box scores from ESPN by hand |
 
 NBA data is off by default. Set `STATS_PROVIDER=espn` in `.env` and the API
-keeps teams, rosters, the schedule and box scores current while it runs,
-including games in progress. ESPN's API is unofficial; read
+loads the season so far, then keeps teams, rosters, injuries, the schedule and
+box scores current while it runs, including games in progress. ESPN's API is unofficial; read
 ["NBA data"](docs/architecture.md#nba-data) before you turn it on.
 
 ## Self-host it

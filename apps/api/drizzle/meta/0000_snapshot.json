@@ -1,5 +1,5 @@
 {
-  "id": "3e6f3eaa-f4fe-40fd-8883-0b1035f6a8bb",
+  "id": "f187388f-9415-4880-9d3c-fad8f60275cf",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -87,6 +87,19 @@
             "cycle": false
           }
         },
+        "season": {
+          "name": "season",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "stage": {
+          "name": "stage",
+          "type": "game_stage",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
         "game_day": {
           "name": "game_day",
           "type": "date",
@@ -169,6 +182,27 @@
           "columns": [
             {
               "expression": "game_day",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "games_season_stage_index": {
+          "name": "games_season_stage_index",
+          "columns": [
+            {
+              "expression": "season",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "stage",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -439,6 +473,83 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.player_injuries": {
+      "name": "player_injuries",
+      "schema": "",
+      "columns": {
+        "player_id": {
+          "name": "player_id",
+          "type": "integer",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "injury_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "raw_status": {
+          "name": "raw_status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "comment": {
+          "name": "comment",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "expected_return": {
+          "name": "expected_return",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "reported_at": {
+          "name": "reported_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source_provider": {
+          "name": "source_provider",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "player_injuries_player_id_players_id_fk": {
+          "name": "player_injuries_player_id_players_id_fk",
+          "tableFrom": "player_injuries",
+          "tableTo": "players",
+          "columnsFrom": [
+            "player_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.players": {
       "name": "players",
       "schema": "",
@@ -538,6 +649,45 @@
         }
       },
       "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.season_schedules": {
+      "name": "season_schedules",
+      "schema": "",
+      "columns": {
+        "provider": {
+          "name": "provider",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "season": {
+          "name": "season",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "loaded_through": {
+          "name": "loaded_through",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "season_schedules_provider_season_pk": {
+          "name": "season_schedules_provider_season_pk",
+          "columns": [
+            "provider",
+            "season"
+          ]
+        }
+      },
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
@@ -802,6 +952,17 @@
     }
   },
   "enums": {
+    "public.game_stage": {
+      "name": "game_stage",
+      "schema": "public",
+      "values": [
+        "preseason",
+        "regular",
+        "cup_final",
+        "play_in",
+        "playoffs"
+      ]
+    },
     "public.game_status": {
       "name": "game_status",
       "schema": "public",
@@ -811,6 +972,19 @@
         "final",
         "postponed",
         "cancelled"
+      ]
+    },
+    "public.injury_status": {
+      "name": "injury_status",
+      "schema": "public",
+      "values": [
+        "out",
+        "doubtful",
+        "questionable",
+        "probable",
+        "day_to_day",
+        "suspended",
+        "other"
       ]
     }
   },

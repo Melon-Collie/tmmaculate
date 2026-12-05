@@ -5,6 +5,7 @@ import {
   games,
   playerExternalIds,
   playerGameStats,
+  playerInjuries,
   players,
   statCorrections,
   teamExternalIds,
@@ -14,11 +15,19 @@ import { loadEnv } from "../env.ts";
 import { MIGRATIONS_DIR } from "../paths.ts";
 import {
   ProviderError,
+  type ProviderInjury,
   type ProviderPlayerLine,
   type ProviderTeam,
   type StatsProvider,
 } from "../providers/types.ts";
-import { SyncError, syncBoxScore, syncGames, syncRosters, syncTeams } from "./sync.ts";
+import {
+  SyncError,
+  syncBoxScore,
+  syncGames,
+  syncInjuries,
+  syncRosters,
+  syncTeams,
+} from "./sync.ts";
 import { fakeProvider, game, line, player } from "./testing.ts";
 
 const database = createDb(loadEnv().DATABASE_URL);
@@ -46,6 +55,9 @@ const playerNamed = async (name: string) => {
   if (!found) throw new Error(`no player named ${name}`);
   return found;
 };
+
+/** Three hours after the tip-off of the one game. */
+const SOON_AFTER = new Date("2026-12-05T03:00:00Z");
 
 describe("syncTeams", () => {
   it("creates teams, then writes nothing when run again", async () => {
@@ -155,6 +167,8 @@ describe("syncGames", () => {
 
     const [row] = await db.select().from(games);
     expect(row).toMatchObject({
+      season: 2027,
+      stage: "regular",
       gameDay: "2026-12-04",
       status: "final",
       homeScore: 107,
@@ -193,12 +207,21 @@ describe("syncGames", () => {
     });
   });
 
-  it("refuses a game between teams it does not know, and stores nothing", async () => {
+  it("skips a game against a team from outside the league and syncs the rest", async () => {
     const { provider, state } = fakeProvider();
     await syncTeams(db, provider);
-    state.games = [game("g-1", "final"), { ...game("g-2", "final"), awayTeamRef: "t-unknown" }];
+    state.games = [
+      { ...game("g-0", "final"), stage: "preseason", awayTeamRef: "t-touring-club" },
+      game("g-1", "final"),
+    ];
 
-    await expect(syncGames(db, provider, "2026-12-04")).rejects.toThrow(SyncError);
+    expect(await syncGames(db, provider, "2026-12-04")).toMatchObject({ created: 1, skipped: 1 });
+    expect(await db.select().from(games)).toHaveLength(1);
+  });
+
+  it("refuses to run before teams are synced", async () => {
+    const { provider } = fakeProvider();
+    await expect(syncGames(db, provider, "2026-12-04")).rejects.toThrow(/Sync teams first/);
     expect(await db.select().from(games)).toHaveLength(0);
   });
 });
@@ -283,7 +306,10 @@ describe("syncBoxScore", () => {
     const gameId = await syncedGame(provider);
     state.box.players.push(line("p-callup", "Casey Callup", "t-det", { points: 2 }));
 
-    expect(await syncBoxScore(db, provider, gameId)).toMatchObject({ lines: 3, changed: 3 });
+    expect(await syncBoxScore(db, provider, gameId, SOON_AFTER)).toMatchObject({
+      lines: 3,
+      changed: 3,
+    });
     const callup = await playerNamed("Casey Callup");
     const [pistons] = await db.select().from(teams).where(sql`${teams.name} = 'Pistons'`);
     expect(callup).toMatchObject({ teamId: pistons?.id, position: null, birthDate: null });
@@ -293,6 +319,16 @@ describe("syncBoxScore", () => {
     await syncRosters(db, provider);
     expect(await playerNamed("Casey Callup")).toMatchObject({ id: callup.id, position: "G" });
     expect(await db.select().from(playerExternalIds)).toHaveLength(4);
+  });
+
+  it("does not put a player first seen in an old game on that game's team", async () => {
+    const { provider, state } = fakeProvider();
+    const gameId = await syncedGame(provider);
+    state.box.players.push(line("p-gone", "Wes Waived", "t-det", { points: 2 }));
+
+    await syncBoxScore(db, provider, gameId, new Date("2027-01-15T00:00:00Z"));
+    expect(await playerNamed("Wes Waived")).toMatchObject({ teamId: null });
+    expect(await db.select().from(playerGameStats)).toHaveLength(3);
   });
 
   it("brings the game's status up to date with the box score", async () => {
@@ -344,5 +380,114 @@ describe("syncBoxScore", () => {
 
     await expect(syncBoxScore(db, provider, gameId)).rejects.toThrow(SyncError);
     expect(await db.select().from(playerGameStats)).toHaveLength(0);
+  });
+});
+
+describe("syncInjuries", () => {
+  function injury(playerRef: string | null, playerName: string, teamRef: string): ProviderInjury {
+    return {
+      playerRef,
+      playerName,
+      teamRef,
+      status: "out",
+      rawStatus: "Out",
+      comment: `${playerName} is out.`,
+      updatedAt: "2026-12-05T07:00:00.000Z",
+      expectedReturn: "2026-12-12",
+    };
+  }
+
+  async function withRosters() {
+    const fake = fakeProvider();
+    await syncTeams(db, fake.provider);
+    await syncRosters(db, fake.provider);
+    return fake;
+  }
+
+  it("stores the report, then writes nothing when run again", async () => {
+    const { provider, state } = await withRosters();
+    state.injuries = [injury("p-sam", "Sam Fixture", "t-bos")];
+
+    expect(await syncInjuries(db, provider)).toEqual({
+      listed: 1,
+      created: 1,
+      updated: 0,
+      cleared: 0,
+      unmatched: 0,
+    });
+    const sam = await playerNamed("Sam Fixture");
+    const [row] = await db.select().from(playerInjuries);
+    expect(row).toMatchObject({
+      playerId: sam.id,
+      status: "out",
+      rawStatus: "Out",
+      comment: "Sam Fixture is out.",
+      expectedReturn: "2026-12-12",
+      sourceProvider: "fake",
+    });
+    expect(row?.reportedAt?.toISOString()).toBe("2026-12-05T07:00:00.000Z");
+
+    expect(await syncInjuries(db, provider)).toMatchObject({ created: 0, updated: 0, cleared: 0 });
+    expect((await db.select().from(playerInjuries))[0]?.updatedAt).toEqual(row?.updatedAt);
+  });
+
+  it("updates a player whose status changed and clears one who is no longer listed", async () => {
+    const { provider, state } = await withRosters();
+    state.injuries = [
+      injury("p-sam", "Sam Fixture", "t-bos"),
+      injury("p-rory", "Rory Example", "t-det"),
+    ];
+    await syncInjuries(db, provider);
+
+    state.injuries = [
+      { ...injury("p-sam", "Sam Fixture", "t-bos"), status: "questionable", expectedReturn: null },
+    ];
+    expect(await syncInjuries(db, provider)).toMatchObject({ updated: 1, cleared: 1 });
+
+    const rows = await db.select().from(playerInjuries);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ status: "questionable", expectedReturn: null });
+  });
+
+  it("finds a player the report gives no id for by name on their team", async () => {
+    const { provider, state } = await withRosters();
+    state.injuries = [injury(null, "Rory Example", "t-det")];
+
+    expect(await syncInjuries(db, provider)).toMatchObject({ created: 1, unmatched: 0 });
+    const rory = await playerNamed("Rory Example");
+    expect((await db.select().from(playerInjuries))[0]?.playerId).toBe(rory.id);
+  });
+
+  it("counts a player it cannot identify and stores the rest", async () => {
+    const { provider, state } = await withRosters();
+    state.injuries = [
+      injury("p-not-synced-yet", "Nico Newcomer", "t-bos"),
+      // Right name, wrong team.
+      injury(null, "Rory Example", "t-bos"),
+      injury("p-sam", "Sam Fixture", "t-bos"),
+    ];
+
+    expect(await syncInjuries(db, provider)).toMatchObject({
+      listed: 3,
+      created: 1,
+      unmatched: 2,
+    });
+    expect(await db.select().from(playerInjuries)).toHaveLength(1);
+  });
+
+  it("leaves the stored report alone when the provider fails", async () => {
+    const { provider, state } = await withRosters();
+    state.injuries = [injury("p-sam", "Sam Fixture", "t-bos")];
+    await syncInjuries(db, provider);
+
+    state.failing.set("injuries", new ProviderError("unavailable", "down"));
+    await expect(syncInjuries(db, provider)).rejects.toThrow(ProviderError);
+    expect(await db.select().from(playerInjuries)).toHaveLength(1);
+  });
+
+  it("refuses a provider that has no injury report", async () => {
+    const { provider } = await withRosters();
+    const { getInjuries: _, ...withoutInjuries } = provider;
+    await expect(syncInjuries(db, withoutInjuries)).rejects.toThrow(SyncError);
   });
 });

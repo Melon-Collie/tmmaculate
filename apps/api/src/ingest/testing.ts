@@ -2,8 +2,10 @@
 import type {
   ProviderBoxScore,
   ProviderGame,
+  ProviderInjury,
   ProviderPlayer,
   ProviderPlayerLine,
+  ProviderSeason,
   ProviderTeam,
   StatsProvider,
 } from "../providers/types.ts";
@@ -21,6 +23,8 @@ export function game(
   const started = status === "live" || status === "final";
   return {
     ref,
+    season: 2027,
+    stage: "regular",
     startsAt,
     status,
     homeTeamRef: "t-bos",
@@ -69,7 +73,12 @@ export function fakeProvider(id = "fake") {
       ],
     } as ProviderBoxScore,
     boxes: {} as Record<string, ProviderBoxScore>,
-    /** Calls named here ("teams", "roster:t-bos", "games:2026-12-04", "box:g-1") reject. */
+    season: { year: 2027, startDay: "2026-09-30", endDay: "2027-06-26" } as ProviderSeason,
+    injuries: [] as ProviderInjury[],
+    /**
+     * Calls named here reject: "teams", "season", "roster:t-bos",
+     * "games:2026-12-04", "box:g-1", "injuries".
+     */
     failing: new Map<string, Error>(),
     /** Every call made, in order, in the same naming. */
     calls: [] as string[],
@@ -85,6 +94,8 @@ export function fakeProvider(id = "fake") {
   const provider: StatsProvider = {
     id,
     getTeams: async () => call("teams", () => state.teams),
+    getSeason: async () => call("season", () => state.season),
+    getInjuries: async () => call("injuries", () => state.injuries),
     getRoster: async (teamRef) =>
       call(`roster:${teamRef}`, () => {
         const roster = state.rosters[teamRef];

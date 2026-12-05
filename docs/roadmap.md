@@ -14,18 +14,26 @@ database migrations, generated OpenAPI document.
 - Create a league, invite people, join a league, name a team.
 - League settings model (sport, team count, roster slots, scoring rules).
 
-## 2. NBA data
+## 2. NBA data (done, on ESPN)
 
 - Done: provider research, the `StatsProvider` interface and an ESPN adapter.
-- Done: tables with our own ids and provider-id mappings; syncing teams,
-  rosters, games and box scores by hand; a log of stat corrections.
+- Done: tables with our own ids and provider-id mappings, and a log of stat
+  corrections.
 - Done: the server keeps the data current by itself (`STATS_PROVIDER`):
-  rosters and schedule on a timer, games in progress every 30 seconds, and
-  finished games again for a week to pick up corrections.
-- Watch a full night of live games against ESPN and fix what turns up.
-- Backfill the season so far.
-- Injuries.
-- balldontlie adapter, and matching its players to existing ones.
+  rosters, schedule and injuries on timers, games in progress every 30
+  seconds, and finished games again for a week to pick up corrections.
+- Done: a new install backfills the season so far, and gaps left by downtime
+  are repaired.
+- Done: games are tagged by season and stage (preseason, regular, cup final,
+  play-in, playoffs).
+
+Left for when they are needed:
+
+- A balldontlie adapter, and matching its players to the ones we have. Needs
+  a paid key to build against, and the decision of which provider the public
+  instance runs on (see [architecture.md](architecture.md)).
+- Normalized positions. ESPN's labels are stored as they come; roster slots
+  (milestone 4) will say what is needed.
 
 ## 3. Scoring
 
