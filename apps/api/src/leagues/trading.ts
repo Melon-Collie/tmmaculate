@@ -19,6 +19,7 @@ import {
   trades,
 } from "../db/schema.ts";
 import { draftOf, keepersOpen } from "./drafting.ts";
+import { tradesEnded } from "./feeditems.ts";
 import { putOnWaivers } from "./waiverwire.ts";
 
 type LeagueRow = typeof leagues.$inferSelect;
@@ -198,6 +199,7 @@ async function close(
   reason: string | null = null,
 ) {
   await tx.update(trades).set({ status, closedAt: at, reason }).where(eq(trades.id, tradeId));
+  await tradesEnded(tx, [tradeId], at);
 }
 
 /** Ends a trade that can no longer be carried out, saying why. */
@@ -218,10 +220,16 @@ export async function voidOpenTrades(
   reason: string,
   at: Date,
 ): Promise<void> {
-  await tx
+  const ended = await tx
     .update(trades)
     .set({ status: "void", closedAt: at, reason })
-    .where(and(eq(trades.leagueId, leagueId), inArray(trades.status, OPEN_STATES)));
+    .where(and(eq(trades.leagueId, leagueId), inArray(trades.status, OPEN_STATES)))
+    .returning({ id: trades.id });
+  await tradesEnded(
+    tx,
+    ended.map((trade) => trade.id),
+    at,
+  );
 }
 
 /**
@@ -234,14 +242,20 @@ export async function voidTradesOfPicksFrom(tx: Tx, teamId: number, at: Date): P
     .select({ tradeId: tradeItems.tradeId })
     .from(tradeItems)
     .where(eq(tradeItems.originalTeamId, teamId));
-  await tx
+  const ended = await tx
     .update(trades)
     .set({
       status: "void",
       closedAt: at,
       reason: "A team whose pick was in it has left the league.",
     })
-    .where(and(inArray(trades.status, OPEN_STATES), inArray(trades.id, naming)));
+    .where(and(inArray(trades.status, OPEN_STATES), inArray(trades.id, naming)))
+    .returning({ id: trades.id });
+  await tradesEnded(
+    tx,
+    ended.map((trade) => trade.id),
+    at,
+  );
 }
 
 /**

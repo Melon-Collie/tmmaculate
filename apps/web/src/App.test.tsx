@@ -8,9 +8,12 @@ import { App } from "./App.tsx";
 import type {
   Draft,
   DraftPick,
+  FeedComment,
+  FeedItem,
   Invite,
   League,
   LeagueDraft,
+  LeagueFeed,
   LeaguePlayer,
   LeagueSchedule,
   LeagueScores,
@@ -22,7 +25,6 @@ import type {
   Matchup,
   MatchupDetail,
   Me,
-  RosterMove,
   TeamLineup,
   TeamRoster,
   Trade,
@@ -136,6 +138,63 @@ const INVITE: Invite = {
   isMember: false,
 };
 
+const feedOf = (items: FeedItem[], more: Partial<LeagueFeed> = {}): LeagueFeed => ({
+  items,
+  nextBefore: null,
+  canWrite: true,
+  ...more,
+});
+/** What every feed item has besides its subject: here, nothing under it yet. */
+const QUIET = { reactions: [], commentCount: 0, comments: [] };
+const ADDED: FeedItem = {
+  ...QUIET,
+  id: 1,
+  at: "2026-12-04T18:00:00.000Z",
+  kind: "move",
+  move: {
+    kind: "add",
+    team: { id: 1, name: "Bricklayers" },
+    player: { id: 11, name: "Sam Fixture" },
+    dropped: null,
+    bid: null,
+    byCommissioner: false,
+  },
+};
+const DROPPED: FeedItem = {
+  ...QUIET,
+  id: 2,
+  at: "2026-12-05T18:00:00.000Z",
+  kind: "move",
+  move: {
+    kind: "drop",
+    team: { id: 2, name: "Airballs" },
+    player: { id: 13, name: "Kit Unreal" },
+    dropped: null,
+    bid: null,
+    byCommissioner: true,
+  },
+};
+const POSTED: FeedItem = {
+  ...QUIET,
+  id: 3,
+  at: "2026-12-05T19:00:00.000Z",
+  kind: "post",
+  post: {
+    author: { id: BEN.id, name: "Ben", team: { id: 2, name: "Airballs" } },
+    body: "Who wants my bench?",
+    canRemove: false,
+  },
+};
+const commentBy = (id: number, me: Me, body: string, more: Partial<FeedComment> = {}) => ({
+  id,
+  author: { id: me.id, name: me.name, team: null },
+  body,
+  at: "2026-12-05T20:00:00.000Z",
+  reactions: [],
+  canRemove: false,
+  ...more,
+});
+
 const unauthenticated = () =>
   Response.json(
     { error: { code: "unauthenticated", message: "Sign in to do that." } },
@@ -163,7 +222,6 @@ const authError = (code: string, message: string, status = 400) =>
 function open(path: string, given: Record<string, Answer>) {
   const answers: Record<string, Answer> = {
     "GET /api/v1/instance": () => Response.json({ emailEnabled: true }),
-    "GET /api/v1/leagues/7/moves": () => Response.json({ moves: [] }),
     "GET /api/v1/leagues/7/scores": () => Response.json(SCORES),
     "GET /api/v1/leagues/7/schedule": () => Response.json(NO_SCHEDULE),
     ...given,
@@ -173,12 +231,14 @@ function open(path: string, given: Record<string, Answer>) {
     const request = `${init.method ?? "GET"} ${url}`;
     const body: unknown = typeof init.body === "string" ? JSON.parse(init.body) : undefined;
     if (body !== undefined) sent.push({ request, body });
-    // Every league page asks for its trades; most tests are not about them.
+    // Every league page asks for its trades and its feed; most tests are not about them.
     const answer =
       answers[request] ??
       (/^GET \/api\/v1\/leagues\/\d+\/trades$/.test(request)
         ? () => Response.json({ ...NO_TRADES, myTeamId: 1 })
-        : undefined);
+        : /^GET \/api\/v1\/leagues\/\d+\/feed$/.test(request)
+          ? () => Response.json(feedOf([]))
+          : undefined);
     if (!answer) throw new Error(`The test has no answer for ${request}`);
     return answer(body);
   });
@@ -1044,33 +1104,11 @@ describe("a team's page", () => {
 });
 
 describe("rosters on the league page", () => {
-  it("links each team to its roster and shows the latest moves", async () => {
-    const moves: RosterMove[] = [
-      {
-        id: 2,
-        kind: "drop",
-        teamName: "Airballs",
-        fromTeamName: null,
-        bid: null,
-        player: { id: 13, name: "Kit Unreal" },
-        byCommissioner: true,
-        at: "2026-12-05T18:00:00.000Z",
-      },
-      {
-        id: 1,
-        kind: "add",
-        teamName: "Bricklayers",
-        fromTeamName: null,
-        bid: null,
-        player: { id: 11, name: "Sam Fixture" },
-        byCommissioner: false,
-        at: "2026-12-04T18:00:00.000Z",
-      },
-    ];
+  it("links each team to its roster and shows the latest moves in its feed", async () => {
     open("/leagues/7", {
       "GET /api/v1/me": () => Response.json(BEN),
       "GET /api/v1/leagues/7": () => Response.json(LEAGUE),
-      "GET /api/v1/leagues/7/moves": () => Response.json({ moves }),
+      "GET /api/v1/leagues/7/feed": () => Response.json(feedOf([DROPPED, ADDED])),
     });
 
     const team = await screen.findByRole("link", { name: "Bricklayers" });
@@ -1080,16 +1118,17 @@ describe("rosters on the league page", () => {
       "/leagues/7/players",
     );
 
-    const history = within(
-      await screen
-        .findByRole("heading", { name: "Recent moves" })
-        .then((heading) => heading.parentElement as HTMLElement),
+    const feed = within(await screen.findByRole("list", { name: "League feed" }));
+    const latest = feed.getByRole("listitem", { name: "Airballs's move for Kit Unreal" });
+    const earlier = feed.getByRole("listitem", { name: "Bricklayers's move for Sam Fixture" });
+    expect(latest.textContent).toContain("Airballs dropped Kit Unreal · by the commissioner");
+    expect(earlier.textContent).toContain("Bricklayers added Sam Fixture");
+    expect(earlier.textContent).not.toContain("commissioner");
+    expect(within(latest).getByRole("link", { name: "Airballs" }).getAttribute("href")).toBe(
+      "/leagues/7/teams/2",
     );
-    const [latest, earlier] = history.getAllByRole("listitem");
-    expect(latest?.textContent).toContain("Airballs dropped Kit Unreal");
-    expect(latest?.textContent).toContain("by the commissioner");
-    expect(earlier?.textContent).toContain("Bricklayers added Sam Fixture");
-    expect(earlier?.textContent).not.toContain("commissioner");
+    // Both fit on the league page, so nothing leads to more of them.
+    expect(screen.queryByRole("link", { name: "The whole feed" })).toBeNull();
   });
 });
 
@@ -2389,7 +2428,6 @@ describe("seasons", () => {
     open("/leagues/5", {
       "GET /api/v1/me": () => Response.json(ANA),
       "GET /api/v1/leagues/5": () => Response.json(LAST),
-      "GET /api/v1/leagues/5/moves": () => Response.json({ moves: [] }),
     });
     expect(await screen.findByText("This season is over.")).toBeDefined();
     expect(
@@ -2422,7 +2460,6 @@ describe("seasons", () => {
         return Response.json(NEXT, { status: 201 });
       },
       "GET /api/v1/leagues/9": () => Response.json(NEXT),
-      "GET /api/v1/leagues/9/moves": () => Response.json({ moves: [] }),
       "GET /api/v1/leagues/9/scores": () => Response.json(SCORES),
       "GET /api/v1/leagues/9/schedule": () => Response.json(NO_SCHEDULE),
     });
@@ -2842,28 +2879,60 @@ describe("trades", () => {
     expect(screen.queryByRole("link", { name: "Propose a trade" })).toBeNull();
   });
 
-  it("show in the league's recent moves", async () => {
+  it("show in the league's feed from the moment two teams agree", async () => {
+    const side = (id: number, name: string, given: string) => ({
+      team: { id, name },
+      players: [{ id: id + 10, name: given, position: "G" as const, nbaTeam: "BOS" }],
+      picks: [],
+      drops: [],
+    });
+    const agreed: FeedItem = {
+      ...QUIET,
+      id: 4,
+      at: "2026-12-05T18:00:00.000Z",
+      kind: "trade",
+      trade: {
+        id: 3,
+        status: "accepted",
+        from: side(1, "Bricklayers", "Sam Fixture"),
+        to: side(2, "Airballs", "Kit Unreal"),
+        review: "commissioner",
+        reviewEndsAt: null,
+      },
+    };
+    const item = () =>
+      screen.findByRole("listitem", { name: "the trade between Bricklayers and Airballs" });
     open("/leagues/7", {
       ...answers(ANA, () => listOf([])),
-      "GET /api/v1/leagues/7/moves": () =>
-        Response.json({
-          moves: [
-            {
-              id: 3,
-              kind: "trade",
-              teamName: "Airballs",
-              fromTeamName: "Bricklayers",
-              player: { id: 11, name: "Sam Fixture" },
-              byCommissioner: false,
-              at: "2026-12-05T18:00:00.000Z",
-            },
-          ],
-        }),
+      "GET /api/v1/leagues/7/feed": () => Response.json(feedOf([agreed])),
     });
-    const moves = await screen.findByRole("heading", { name: "Recent moves" });
-    expect(moves.parentElement?.textContent).toContain(
-      "Airballs got Sam Fixture from Bricklayers in a trade · Dec 5",
-    );
+    const waiting = await item();
+    expect(waiting.textContent).toContain("Bricklayers and Airballs agreed on a trade");
+    expect(waiting.textContent).toContain("Bricklayers gives");
+    expect(waiting.textContent).toContain("Sam Fixture · G · BOS");
+    expect(waiting.textContent).toContain("It waits for the commissioner.");
+    expect(
+      within(waiting).getByRole("link", { name: "The league's trades" }).getAttribute("href"),
+    ).toBe("/leagues/7/trades");
+    cleanup();
+
+    const endings = [
+      ["completed", "Bricklayers and Airballs made a trade"],
+      ["rejected", "The commissioner stopped a trade between Bricklayers and Airballs"],
+      ["vetoed", "The league voted down a trade between Bricklayers and Airballs"],
+      ["void", "A trade between Bricklayers and Airballs fell through"],
+    ] as const;
+    for (const [status, words] of endings) {
+      open("/leagues/7", {
+        ...answers(ANA, () => listOf([])),
+        "GET /api/v1/leagues/7/feed": () =>
+          Response.json(feedOf([{ ...agreed, trade: { ...agreed.trade, status } }])),
+      });
+      const ended = await item();
+      expect(ended.textContent).toContain(words);
+      expect(ended.textContent).not.toContain("It waits");
+      cleanup();
+    }
   });
 
   it("have their review set by the commissioner", async () => {
@@ -2943,26 +3012,34 @@ describe("waivers", () => {
   it("are a link on the league page that counts your claims, in a league that has them", async () => {
     open("/leagues/7", {
       ...answers(BEN, BIDS, () => waiversOf({ claims: [claimOf(3, SAM_W)] })),
-      "GET /api/v1/leagues/7/moves": () =>
-        Response.json({
-          moves: [
+      "GET /api/v1/leagues/7/feed": () =>
+        Response.json(
+          feedOf([
             {
+              ...QUIET,
               id: 4,
-              kind: "claim",
-              teamName: "Bricklayers",
-              fromTeamName: null,
-              bid: 12,
-              player: { id: 12, name: "Rory Mock" },
-              byCommissioner: false,
               at: "2026-12-05T13:00:00.000Z",
+              kind: "move",
+              move: {
+                kind: "claim",
+                team: { id: 1, name: "Bricklayers" },
+                player: { id: 12, name: "Rory Mock" },
+                dropped: { id: 13, name: "Kit Unreal" },
+                bid: 12,
+                byCommissioner: false,
+              },
             },
-          ],
-        }),
+          ]),
+        ),
     });
     const link = await screen.findByRole("link", { name: "Waivers (1)" });
     expect(link.getAttribute("href")).toBe("/leagues/7/waivers");
-    const moves = await screen.findByRole("heading", { name: "Recent moves" });
-    expect(moves.parentElement?.textContent).toContain("Bricklayers claimed Rory Mock for $12");
+    const claimed = await screen.findByRole("listitem", {
+      name: "Bricklayers's move for Rory Mock",
+    });
+    expect(claimed.textContent).toContain(
+      "Bricklayers claimed Rory Mock for $12 and dropped Kit Unreal",
+    );
     cleanup();
 
     open(
@@ -3205,5 +3282,392 @@ describe("waivers", () => {
       waiverDays: 3,
       faabBudget: 50,
     });
+  });
+});
+
+describe("the league feed", () => {
+  const base = {
+    "GET /api/v1/me": () => Response.json(ANA),
+    "GET /api/v1/leagues/7": () => Response.json(LEAGUE),
+  };
+  const fire = encodeURIComponent("🔥");
+
+  it("tells of matchups and draft rounds in words, and of the champion", async () => {
+    const side = (id: number, name: string, score: number, seed: number | null) => ({
+      team: { id, name },
+      score,
+      seed,
+    });
+    const week3: FeedItem = {
+      ...QUIET,
+      id: 10,
+      at: "2026-12-07T17:00:00.000Z",
+      kind: "matchup",
+      matchup: {
+        id: 31,
+        kind: "regular",
+        home: side(1, "Bricklayers", 20.5, null),
+        away: side(2, "Airballs", 30, null),
+        winner: "away",
+        tiebreak: null,
+        week: { number: 3, start: "2026-11-30", playoff: null },
+      },
+    };
+    const tied: FeedItem = {
+      ...week3,
+      id: 11,
+      matchup: { ...week3.matchup, id: 32, away: side(2, "Airballs", 20.5, null), winner: "tie" },
+    };
+    const final: FeedItem = {
+      ...week3,
+      id: 12,
+      matchup: {
+        id: 33,
+        kind: "playoff",
+        home: side(1, "Bricklayers", 40, 1),
+        away: side(2, "Airballs", 40, 2),
+        winner: "home",
+        tiebreak: "best_game",
+        week: { number: 4, start: "2026-12-07", playoff: { round: 2, rounds: 2 } },
+      },
+    };
+    const round: FeedItem = {
+      ...QUIET,
+      id: 13,
+      at: "2026-12-01T17:00:00.000Z",
+      kind: "draft_round",
+      draftRound: {
+        round: 2,
+        rounds: 13,
+        picks: [
+          {
+            pick: 3,
+            team: { id: 2, name: "Airballs" },
+            player: { id: 13, name: "Kit Unreal" },
+            auto: false,
+          },
+          {
+            pick: 4,
+            team: { id: 1, name: "Bricklayers" },
+            player: { id: 12, name: "Rory Mock" },
+            auto: true,
+          },
+        ],
+      },
+    };
+    open("/leagues/7/feed", {
+      ...base,
+      "GET /api/v1/leagues/7/feed": () => Response.json(feedOf([final, tied, week3, round])),
+    });
+
+    expect(await screen.findByRole("heading", { name: "League feed" })).toBeDefined();
+    const [last, level, lost, drafted] = await screen
+      .findByRole("list", { name: "League feed" })
+      .then((list) => [...list.children] as HTMLElement[]);
+    expect(lost?.textContent).toContain("Week 3 · Airballs beat Bricklayers, 30.0 to 20.5");
+    expect(
+      within(lost as HTMLElement)
+        .getByRole("link", { name: "Airballs beat Bricklayers, 30.0 to 20.5" })
+        .getAttribute("href"),
+    ).toBe("/leagues/7/matchups/31");
+    expect(lost?.textContent).not.toContain("Champion");
+    expect(level?.textContent).toContain("Bricklayers and Airballs tied, 20.5 each");
+    expect(last?.textContent).toContain("Final · Bricklayers beat Airballs, 40.0 to 40.0");
+    expect(last?.textContent).toContain("it went to the team with the best single game");
+    expect(last?.textContent).toContain("Champion: Bricklayers");
+
+    expect(drafted?.textContent).toContain("Draft, round 2 of 13");
+    const picks = within(drafted as HTMLElement).getAllByRole("listitem");
+    expect(picks.map((pick) => pick.textContent)).toEqual([
+      "Airballs: Kit Unreal",
+      "Bricklayers: Rory Mock · auto",
+    ]);
+    expect(picks[0]?.getAttribute("value")).toBe("3");
+  });
+
+  it("takes a post and puts it on top", async () => {
+    const mine: FeedItem = {
+      ...POSTED,
+      id: 9,
+      post: { author: { id: ANA.id, name: "Ana", team: null }, body: "Trade me", canRemove: true },
+    };
+    const { sent, user } = open("/leagues/7", {
+      ...base,
+      "GET /api/v1/leagues/7/feed": () => Response.json(feedOf([POSTED])),
+      "POST /api/v1/leagues/7/feed/posts": () => Response.json(mine, { status: 201 }),
+    });
+    const box = await screen.findByRole("textbox", { name: "Write to the league" });
+    const post = screen.getByRole("button", { name: "Post" });
+    expect(post).toHaveProperty("disabled", true);
+    await user.type(box, "Trade me");
+    await user.click(post);
+
+    await screen.findByRole("listitem", { name: "the post by Ana" });
+    expect(sent).toEqual([
+      { request: "POST /api/v1/leagues/7/feed/posts", body: { body: "Trade me" } },
+    ]);
+    const items = [...screen.getByRole("list", { name: "League feed" }).children];
+    expect(items.map((item) => item.getAttribute("aria-label"))).toEqual([
+      "the post by Ana",
+      "the post by Ben",
+    ]);
+    expect(box).toHaveProperty("value", "");
+  });
+
+  it("removes a post for whoever may, once they are sure", async () => {
+    const mine: FeedItem = { ...POSTED, post: { ...POSTED.post, canRemove: true } };
+    let removed = 0;
+    const { user } = open("/leagues/7", {
+      ...base,
+      "GET /api/v1/leagues/7/feed": () => Response.json(feedOf([mine, ADDED])),
+      "DELETE /api/v1/leagues/7/feed/items/3": () => {
+        removed += 1;
+        return new Response(null, { status: 204 });
+      },
+    });
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirm);
+    const remove = await screen.findByRole("button", { name: "Remove the post by Ben" });
+    await user.click(remove);
+    expect(removed).toBe(0);
+    confirm.mockReturnValue(true);
+    await user.click(remove);
+    await waitFor(() =>
+      expect(screen.queryByRole("listitem", { name: "the post by Ben" })).toBeNull(),
+    );
+    expect(removed).toBe(1);
+    // What happened in the league has no such button.
+    const feed = within(screen.getByRole("list", { name: "League feed" }));
+    expect(feed.queryByRole("button", { name: /^Remove/ })).toBeNull();
+  });
+
+  it("shows an item's latest comments, fetches the rest when asked, and takes a new one", async () => {
+    const all = [1, 2, 3, 4, 5].map((id) => commentBy(id, id % 2 ? BEN : ANA, `Comment ${id}`));
+    const inFeed: FeedItem = { ...POSTED, commentCount: 5, comments: all.slice(-3) };
+    const whole: FeedItem = { ...POSTED, commentCount: 5, comments: all };
+    const added: FeedItem = {
+      ...POSTED,
+      commentCount: 6,
+      comments: [...all, commentBy(6, ANA, "Me too", { canRemove: true })],
+    };
+    let fetched = 0;
+    const { sent, user } = open("/leagues/7", {
+      ...base,
+      "GET /api/v1/leagues/7/feed": () => Response.json(feedOf([inFeed])),
+      "GET /api/v1/leagues/7/feed/items/3": () => {
+        fetched += 1;
+        return Response.json(whole);
+      },
+      "POST /api/v1/leagues/7/feed/items/3/comments": () => Response.json(added, { status: 201 }),
+    });
+    const comments = () =>
+      within(screen.getByRole("list", { name: "Comments on the post by Ben" }))
+        .getAllByRole("listitem")
+        .map((item) => item.querySelector(".said")?.textContent);
+    await screen.findByText("Comment 5");
+    expect(comments()).toEqual(["Comment 3", "Comment 4", "Comment 5"]);
+    expect(fetched).toBe(0);
+
+    await user.click(screen.getByRole("button", { name: "Show all 5 comments" }));
+    await screen.findByText("Comment 1");
+    expect(comments()).toHaveLength(5);
+    expect(screen.queryByRole("button", { name: /^Show all/ })).toBeNull();
+
+    const box = screen.getByRole("textbox", { name: "Comment on the post by Ben" });
+    const send = screen.getByRole("button", { name: "Send" });
+    expect(send).toHaveProperty("disabled", true);
+    await user.type(box, "Me too{Enter}");
+    await screen.findByText("Me too");
+    expect(sent).toEqual([
+      { request: "POST /api/v1/leagues/7/feed/items/3/comments", body: { body: "Me too" } },
+    ]);
+    expect(comments()).toHaveLength(6);
+    expect(box).toHaveProperty("value", "");
+    // Only her own comment is hers to remove.
+    expect(screen.getAllByRole("button", { name: /^Remove the comment/ })).toHaveLength(1);
+  });
+
+  it("removes a comment for whoever may", async () => {
+    const hers = commentBy(1, ANA, "Regret this", { canRemove: true });
+    const inFeed: FeedItem = { ...POSTED, commentCount: 1, comments: [hers] };
+    const { user } = open("/leagues/7", {
+      ...base,
+      "GET /api/v1/leagues/7/feed": () => Response.json(feedOf([inFeed])),
+      "DELETE /api/v1/leagues/7/feed/comments/1": () => Response.json(POSTED),
+    });
+    vi.stubGlobal(
+      "confirm",
+      vi.fn(() => true),
+    );
+    await user.click(await screen.findByRole("button", { name: "Remove the comment by Ana" }));
+    await waitFor(() => expect(screen.queryByText("Regret this")).toBeNull());
+    expect(screen.getByRole("listitem", { name: "the post by Ben" })).toBeDefined();
+  });
+
+  it("reacts with a tap, with any emoji typed, and takes a reaction back", async () => {
+    const calls: string[] = [];
+    const reacted = (emoji: string, mine: boolean): FeedItem => ({
+      ...POSTED,
+      reactions: [
+        { emoji: "👍", count: 2, mine: false, names: ["Ben", "Cat"] },
+        ...(mine ? [{ emoji, count: 1, mine: true, names: ["Ana"] }] : []),
+      ],
+    });
+    const answer = (emoji: string, mine: boolean) => () => {
+      calls.push(`${mine ? "PUT" : "DELETE"} ${emoji}`);
+      return Response.json(reacted(emoji, mine));
+    };
+    const path = (emoji: string) =>
+      `/api/v1/leagues/7/feed/items/3/reactions/${encodeURIComponent(emoji)}`;
+    const { user } = open("/leagues/7", {
+      ...base,
+      "GET /api/v1/leagues/7/feed": () => Response.json(feedOf([reacted("", false)])),
+      [`PUT ${path("🔥")}`]: answer("🔥", true),
+      [`DELETE ${path("🔥")}`]: answer("🔥", false),
+      [`PUT ${path("🦄")}`]: answer("🦄", true),
+    });
+
+    // What others put there says who did.
+    const thumbs = await screen.findByRole("button", { name: "👍 2: Ben, Cat" });
+    expect(thumbs.getAttribute("aria-pressed")).toBe("false");
+
+    // One tap away.
+    await user.click(screen.getByRole("button", { name: "React" }));
+    await user.click(screen.getByRole("button", { name: "React with 🔥" }));
+    const mine = await screen.findByRole("button", { name: "🔥 1: Ana" });
+    expect(mine.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.queryByRole("button", { name: "React with 🔥" })).toBeNull();
+
+    // Tapping her own takes it back.
+    await user.click(mine);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "🔥 1: Ana" })).toBeNull());
+
+    // Any emoji at all: the first one typed is the one that counts.
+    await user.click(screen.getByRole("button", { name: "React" }));
+    const add = screen.getByRole("button", { name: "Add" });
+    expect(add).toHaveProperty("disabled", true);
+    await user.type(screen.getByRole("textbox", { name: "Any other emoji" }), " 🦄🦄 ");
+    await user.click(add);
+    expect(await screen.findByRole("button", { name: "🦄 1: Ana" })).toBeDefined();
+    expect(calls).toEqual(["PUT 🔥", "DELETE 🔥", "PUT 🦄"]);
+  });
+
+  it("reacts to a comment too", async () => {
+    const said = commentBy(4, BEN, "Bold");
+    const inFeed: FeedItem = { ...POSTED, commentCount: 1, comments: [said] };
+    const after: FeedItem = {
+      ...inFeed,
+      comments: [{ ...said, reactions: [{ emoji: "🔥", count: 1, mine: true, names: ["Ana"] }] }],
+    };
+    const { user } = open("/leagues/7", {
+      ...base,
+      "GET /api/v1/leagues/7/feed": () => Response.json(feedOf([inFeed])),
+      [`PUT /api/v1/leagues/7/feed/comments/4/reactions/${fire}`]: () => Response.json(after),
+    });
+    const comment = within(
+      await screen.findByRole("list", { name: "Comments on the post by Ben" }),
+    );
+    await user.click(comment.getByRole("button", { name: "React" }));
+    await user.click(comment.getByRole("button", { name: "React with 🔥" }));
+    expect(await comment.findByRole("button", { name: "🔥 1: Ana" })).toBeDefined();
+  });
+
+  it("says why when a reaction is refused", async () => {
+    const { user } = open("/leagues/7", {
+      ...base,
+      "GET /api/v1/leagues/7/feed": () => Response.json(feedOf([POSTED])),
+      [`PUT /api/v1/leagues/7/feed/items/3/reactions/${fire}`]: () =>
+        Response.json(
+          {
+            error: {
+              code: "conflict",
+              message: "This already has 20 different reactions. Pick one of those.",
+            },
+          },
+          { status: 409 },
+        ),
+    });
+    await user.click(await screen.findByRole("button", { name: "React" }));
+    await user.click(screen.getByRole("button", { name: "React with 🔥" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "This already has 20 different reactions. Pick one of those.",
+    );
+  });
+
+  it("can only be read once the season is over", async () => {
+    const ended: League = { ...LEAGUE, endedAt: "2027-06-01T12:00:00.000Z" };
+    const old: FeedItem = {
+      ...POSTED,
+      reactions: [{ emoji: "👏", count: 1, mine: true, names: ["Ana"] }],
+      commentCount: 1,
+      comments: [commentBy(1, ANA, "Good season")],
+    };
+    open("/leagues/7/feed", {
+      ...base,
+      "GET /api/v1/leagues/7": () => Response.json(ended),
+      "GET /api/v1/leagues/7/feed": () => Response.json(feedOf([old], { canWrite: false })),
+    });
+    expect(await screen.findByText("Good season")).toBeDefined();
+    expect(screen.getByText(/This season is over, so its feed can only be read/)).toBeDefined();
+    expect(screen.getByRole("button", { name: "👏 1: Ana" })).toHaveProperty("disabled", true);
+    expect(screen.queryByRole("button", { name: "React" })).toBeNull();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Remove/ })).toBeNull();
+  });
+
+  it("shows its top on the league page and the rest, a page at a time, on its own", async () => {
+    const posts = (from: number, count: number): FeedItem[] =>
+      Array.from({ length: count }, (_, index) => ({
+        ...POSTED,
+        id: from - index,
+        post: { ...POSTED.post, body: `Post ${from - index}` },
+      }));
+    const { user } = open("/leagues/7", {
+      ...base,
+      "GET /api/v1/leagues/7/feed": () =>
+        Response.json(feedOf(posts(8, 6), { nextBefore: "1796500000000-3" })),
+      "GET /api/v1/leagues/7/feed?before=1796500000000-3": () => Response.json(feedOf(posts(2, 2))),
+    });
+    const bodies = () =>
+      [...screen.getByRole("list", { name: "League feed" }).children].map(
+        (item) => item.querySelector(".said")?.textContent,
+      );
+    await screen.findByText("Post 8");
+    expect(bodies()).toEqual(["Post 8", "Post 7", "Post 6", "Post 5", "Post 4"]);
+
+    await user.click(screen.getByRole("link", { name: "The whole feed" }));
+    expect(address()).toBe("/leagues/7/feed");
+    await screen.findByText("Post 3");
+    expect(bodies()).toHaveLength(6);
+    await user.click(screen.getByRole("button", { name: "Show older" }));
+    await screen.findByText("Post 1");
+    expect(bodies()).toHaveLength(8);
+    expect(screen.queryByRole("button", { name: "Show older" })).toBeNull();
+    expect(screen.getByRole("link", { name: "← Friday Night Hoops" }).getAttribute("href")).toBe(
+      "/leagues/7",
+    );
+  });
+
+  it("opens the box for the first comment when asked", async () => {
+    const after: FeedItem = { ...ADDED, commentCount: 1, comments: [commentBy(1, ANA, "Nice")] };
+    const { user } = open("/leagues/7", {
+      ...base,
+      "GET /api/v1/leagues/7/feed": () => Response.json(feedOf([ADDED])),
+      "POST /api/v1/leagues/7/feed/items/1/comments": () => Response.json(after, { status: 201 }),
+    });
+    const name = "Comment on Bricklayers's move for Sam Fixture";
+    await user.click(await screen.findByRole("button", { name: "Comment" }));
+    const box = screen.getByRole("textbox", { name });
+    expect(document.activeElement).toBe(box);
+    expect(screen.queryByRole("button", { name: "Comment" })).toBeNull();
+    await user.type(box, "Nice{Enter}");
+    expect(await screen.findByText("Nice")).toBeDefined();
+    // With a comment there, the box stays for the next one.
+    expect(screen.getByRole("textbox", { name })).toHaveProperty("value", "");
+  });
+
+  it("says so when nothing has happened yet", async () => {
+    open("/leagues/7", base);
+    expect(await screen.findByText(/Nothing has happened here yet/)).toBeDefined();
   });
 });

@@ -42,7 +42,7 @@ const PlayerSchema = z.object({
   nbaTeam: z.string().nullable(),
 });
 
-const SideSchema = z
+export const TradeSideSchema = z
   .object({
     team,
     players: z.array(PlayerSchema).openapi({ description: "The players it gives the other team." }),
@@ -81,8 +81,8 @@ const TradeSchema = z
         description:
           '"proposed": waiting for the other team. "accepted": agreed, and waiting for the commissioner or for the league\'s time to vote it down. "completed": the players and picks have moved. The rest ended without that: "declined" by the other team, "withdrawn" by the one that proposed it, "rejected" by the commissioner, "vetoed" by the league, or "void" because it could no longer be carried out.',
       }),
-    from: SideSchema.openapi({ description: "The team that proposed it." }),
-    to: SideSchema,
+    from: TradeSideSchema.openapi({ description: "The team that proposed it." }),
+    to: TradeSideSchema,
     review: TradeReviewSchema.nullable().openapi({
       description:
         "How it is reviewed, as the league had it when it was accepted. Null before that.",

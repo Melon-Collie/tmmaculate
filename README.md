@@ -11,7 +11,8 @@ snake or linear draft with a pick clock, queues, auto-pick and keepers, and
 start the next season when one ends. Teams trade players and draft picks,
 with the commissioner or a league vote reviewing trades if the league wants
 that. Waivers go by a rolling priority order or by blind bids, as the league
-sets them. The server can load and keep current NBA teams, players,
+sets them. Each league has a feed of its moves, trades, results and draft
+picks, where members post, comment and react with emoji. The server can load and keep current NBA teams, players,
 injuries, games and box scores. See the [roadmap](docs/roadmap.md).
 
 ## Run it locally

@@ -6,6 +6,7 @@ import { chooseMailer, createOutbox } from "./email/index.ts";
 import { loadEnv } from "./env.ts";
 import { startIngestion } from "./ingest/index.ts";
 import { createDraftService } from "./leagues/draft.ts";
+import { createFeedService } from "./leagues/feed.ts";
 import { createLineupService } from "./leagues/lineups.ts";
 import { createMatchupService } from "./leagues/matchups.ts";
 import { createRosterService } from "./leagues/rosters.ts";
@@ -46,6 +47,7 @@ const app = createApp({
   draft: createDraftService(database.db),
   trades: createTradeService(database.db),
   waivers: createWaiverService(database.db),
+  feed: createFeedService(database.db),
 });
 
 const server = serve({ fetch: app.fetch, port: env.PORT }, ({ port }) => {

@@ -122,8 +122,8 @@ browser ──▶ app container ──▶ Postgres
 - **The commissioner can add to and drop from any team**, which is how a
   league that drafted elsewhere gets its rosters in. Those moves are marked.
 - **Every add and drop is kept** in `roster_moves`, with the team's name as it
-  was, and members can read the league's recent moves. Nothing in that table
-  is changed or deleted afterwards.
+  was, and members see them in the league's feed (see Feed). Nothing in that
+  table is changed or deleted afterwards.
 - **A league sets how many players a team may hold** (13 unless changed). It
   cannot be set below what the fullest team already has.
 - **A team that leaves or is removed frees its players.**
@@ -415,6 +415,56 @@ browser ──▶ app container ──▶ Postgres
   them.
 - **Not built yet:** two-week rounds, a consolation bracket, and placing
   every team.
+
+## Feed
+
+- **Each league has a feed** of what happened in it, newest first, which its
+  members read, react to and comment on. Five kinds of thing are in it: a
+  post a member writes, a roster move (an add, a drop, or a claim with the
+  drop that made room and the bid), a trade, a matchup's result, and a round
+  of the draft.
+- **The feed is written down, not worked out.** Whatever makes a thing happen
+  adds a row to `feed_items` in the same transaction, through the helpers in
+  `leagues/feeditems.ts`. A row holds no text of its own except for a post:
+  it points at the trade, the matchup, or the draft round, and roster moves
+  point back at it (`roster_moves.feed_item_id`). Reading the feed
+  (`leagues/feed.ts`) looks the subject up as it is now, so a trade's item
+  says where the trade stands today.
+- **One item per thing, which moves.** A trade gets its item when the second
+  team accepts and not before: an offer is the two teams' own business, and
+  one that is declined or withdrawn never shows. When the trade ends (carried
+  out, stopped by the commissioner, voted down, or fallen through) the same
+  item goes back to the top with whatever was said under it. A draft round
+  is one item that moves up with each pick. A week's matchups each get an
+  item when the week closes, stamped with the moment it closed; the final's
+  names the champion.
+- **What the feed leaves out.** Players that change teams in a trade are in
+  the trade's item, not listed again as moves. Why a trade fell through is
+  for its two teams only; the feed just says that it did. Claims that lost
+  stay private, as before.
+- **Comments are flat** and are not edited: up to 1,000 characters, 500 to an
+  item. The feed shows the latest three under each item and the item alone
+  has them all. Whoever wrote a comment can remove it, and so can the
+  commissioner. There is no league setting to turn any of this off.
+- **A reaction is any one emoji**, on an item or on a comment, once per
+  person. The check (`leagues/emoji.ts`) asks whether the text is a single
+  emoji as Unicode defines one, not whether it is on a list, so emoji newer
+  than the server pass. An item or a comment takes 20 different emoji.
+  Everyone sees who reacted with what.
+- **A post** is up to 2,000 characters of plain text. Its writer or the
+  commissioner can remove it, with its comments. Nothing else in the feed
+  can be removed, since the rest is a record of what happened.
+- **Order and paging.** Items sort by `at`, then by id. The column keeps
+  milliseconds and no more, so the cursor a page hands out
+  (`"<milliseconds>-<id>"`) says exactly where the next one starts.
+- **Writing to the feed takes no league lock**, since nothing there changes a
+  roster. An ended season's feed can be read and no longer written to. The
+  next season starts with an empty one.
+- **Leagues from before the feed** got theirs filled in by the migration,
+  from the moves, trades, closed weeks and draft picks they already had.
+- **Not built yet:** editing, replies to a comment, mentions, pictures, an
+  email or a notification when someone comments, and league events beyond
+  these (keepers, a change of settings, a new commissioner).
 
 ## Scoring
 

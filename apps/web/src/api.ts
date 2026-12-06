@@ -11,12 +11,16 @@ import type {
   DraftTurn,
   ErrorBody,
   ErrorCode,
+  FeedComment,
+  FeedItem,
+  FeedReaction,
   FreeAgentRule,
   Instance,
   Invite,
   League,
   LeagueChanges,
   LeagueDraft,
+  LeagueFeed,
   LeaguePicks,
   LeaguePlayer,
   LeaguePlayerList,
@@ -43,7 +47,6 @@ import type {
   PickRef,
   Playoffs,
   Position,
-  RosterMove,
   ScheduleWeek,
   Standing,
   TeamLineup,
@@ -67,12 +70,16 @@ export type {
   DraftSettings,
   DraftStatus,
   DraftTurn,
+  FeedComment,
+  FeedItem,
+  FeedReaction,
   FreeAgentRule,
   Instance,
   Invite,
   League,
   LeagueChanges,
   LeagueDraft,
+  LeagueFeed,
   LeaguePicks,
   LeaguePlayer,
   LeaguePlayerList,
@@ -99,7 +106,6 @@ export type {
   PickRef,
   Playoffs,
   Position,
-  RosterMove,
   ScheduleWeek,
   Standing,
   TeamLineup,
@@ -124,6 +130,9 @@ export interface PlayerFilters {
 }
 
 export const PLAYER_PAGE_SIZE = 50;
+
+/** What a reaction is put on: an item of the feed, or a comment under one. */
+export type ReactionTarget = { itemId: number } | { commentId: number };
 
 /** A request that did not succeed. `message` is fit to show to the person. */
 export class ApiError extends Error {
@@ -257,8 +266,6 @@ export const api = {
     request<TeamRoster>("DELETE", `/leagues/${leagueId}/teams/${teamId}/players/${playerId}`),
   setKeepers: (leagueId: number, teamId: number, playerIds: number[]) =>
     request<TeamRoster>("PUT", `/leagues/${leagueId}/teams/${teamId}/keepers`, { playerIds }),
-  moves: async (leagueId: number) =>
-    (await request<{ moves: RosterMove[] }>("GET", `/leagues/${leagueId}/moves`)).moves,
 
   /** A team's lineup for a week, named by its Monday. Without one, the current week. */
   lineup: (leagueId: number, teamId: number, week?: string) =>
@@ -338,6 +345,32 @@ export const api = {
   /** Puts the viewer's pending claims in this order, the one wanted most first. */
   orderClaims: (leagueId: number, claimIds: number[]) =>
     request<LeagueWaivers>("PUT", `/leagues/${leagueId}/waivers/claims/order`, { claimIds }),
+
+  /** A page of the league's feed, newest first. `before` is the page before's `nextBefore`. */
+  feed: (leagueId: number, before?: string) =>
+    request<LeagueFeed>(
+      "GET",
+      `/leagues/${leagueId}/feed${before ? `?before=${encodeURIComponent(before)}` : ""}`,
+    ),
+  /** One item with all of its comments. So do the calls below answer. */
+  feedItem: (leagueId: number, itemId: number) =>
+    request<FeedItem>("GET", `/leagues/${leagueId}/feed/items/${itemId}`),
+  writePost: (leagueId: number, body: string) =>
+    request<FeedItem>("POST", `/leagues/${leagueId}/feed/posts`, { body }),
+  removePost: (leagueId: number, itemId: number) =>
+    request<void>("DELETE", `/leagues/${leagueId}/feed/items/${itemId}`),
+  writeComment: (leagueId: number, itemId: number, body: string) =>
+    request<FeedItem>("POST", `/leagues/${leagueId}/feed/items/${itemId}/comments`, { body }),
+  removeComment: (leagueId: number, commentId: number) =>
+    request<FeedItem>("DELETE", `/leagues/${leagueId}/feed/comments/${commentId}`),
+  /** Puts an emoji on an item or a comment, or takes the viewer's own off again. */
+  react: (leagueId: number, target: ReactionTarget, emoji: string, on: boolean) =>
+    request<FeedItem>(
+      on ? "PUT" : "DELETE",
+      `/leagues/${leagueId}/feed/${
+        "commentId" in target ? `comments/${target.commentId}` : `items/${target.itemId}`
+      }/reactions/${encodeURIComponent(emoji)}`,
+    ),
 
   invite: (code: string) => request<Invite>("GET", `/invites/${encodeURIComponent(code)}`),
   join: (code: string, teamName: string) =>

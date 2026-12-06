@@ -39,9 +39,11 @@ import {
   makeDuePicks,
   picksLeft,
   releaseAllButKeepers,
+  turnsOf,
   writePick,
 } from "./drafting.ts";
 import { MAX_PICK_SECONDS, MIN_PICK_SECONDS, roundOfPick } from "./draftpicks.ts";
+import { pickTakenBack } from "./feeditems.ts";
 import { allPlayers } from "./players.ts";
 import { toPosition } from "./positions.ts";
 import { voidBrokenTrades, voidOpenTrades } from "./trading.ts";
@@ -520,6 +522,7 @@ export function createDraftService(db: Db, now: () => Date = () => new Date()) {
 
           await writePick(tx, leagueId, {
             pick,
+            round: roundOfPick(pick, teams.length),
             teamId: team.id,
             playerId: choice.playerId,
             auto: false,
@@ -557,6 +560,8 @@ export function createDraftService(db: Db, now: () => Date = () => new Date()) {
         await tx
           .delete(draftPicks)
           .where(and(eq(draftPicks.leagueId, leagueId), eq(draftPicks.pick, last.pick)));
+        const teams = (await turnsOf(tx, leagueId)).length;
+        await pickTakenBack(tx, leagueId, roundOfPick(last.pick, teams), teams);
         await tx
           .delete(rosterPlayers)
           .where(

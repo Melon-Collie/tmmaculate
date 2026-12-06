@@ -30,6 +30,7 @@ import {
   type Viewer,
 } from "./access.ts";
 import { closeDueWeeks, settle } from "./closing.ts";
+import { tradeAgreed } from "./feeditems.ts";
 import { toPosition } from "./positions.ts";
 import {
   asPick,
@@ -81,6 +82,52 @@ const PUBLIC_STATES = ["accepted", "completed", "rejected", "vetoed"] as const;
 
 const unique = <T>(values: readonly T[] | undefined) => [...new Set(values ?? [])];
 
+/**
+ * What each team gives in these trades, looked up by trade and team. The
+ * league's feed shows agreed trades with it too.
+ */
+export async function tradeSides(tx: Db | Tx, league: LeagueRow, rows: readonly TradeRow[]) {
+  const ids = rows.map((row) => row.id);
+  const state = await tradeState(tx, league);
+  const items =
+    ids.length === 0
+      ? []
+      : await tx
+          .select({
+            item: tradeItems,
+            name: players.fullName,
+            position: players.position,
+            nbaTeam: nbaTeams.abbreviation,
+          })
+          .from(tradeItems)
+          .leftJoin(players, eq(players.id, tradeItems.playerId))
+          .leftJoin(nbaTeams, eq(nbaTeams.id, players.teamId))
+          .where(inArray(tradeItems.tradeId, ids))
+          .orderBy(asc(tradeItems.id));
+  const named = (teamId: number) => ({ id: teamId, name: state.teamName(teamId) });
+  const side = (tradeId: number, teamId: number): TradeSide => {
+    const mine = items.filter(({ item }) => item.tradeId === tradeId && item.teamId === teamId);
+    const people = (kind: "player" | "drop"): TradePlayer[] =>
+      mine.flatMap(({ item, name, position, nbaTeam }) =>
+        item.kind === kind && item.playerId !== null && name !== null
+          ? [{ id: item.playerId, name, position: toPosition(position), nbaTeam }]
+          : [],
+      );
+    return {
+      team: named(teamId),
+      players: people("player"),
+      picks: mine.flatMap(({ item }) => {
+        const pick = asPick(item);
+        return pick
+          ? [{ season: pick.season, round: pick.round, originalTeam: named(pick.originalTeamId) }]
+          : [];
+      }),
+      drops: people("drop"),
+    };
+  };
+  return { side, teams: state.teams.length };
+}
+
 export type TradeService = ReturnType<typeof createTradeService>;
 
 export function createTradeService(db: Db, now: () => Date = () => new Date()) {
@@ -93,57 +140,17 @@ export function createTradeService(db: Db, now: () => Date = () => new Date()) {
   ): Promise<Trade[]> {
     if (rows.length === 0) return [];
     const ids = rows.map((row) => row.id);
-    const state = await tradeState(tx, league);
-    const items = await tx
-      .select({
-        item: tradeItems,
-        name: players.fullName,
-        position: players.position,
-        nbaTeam: nbaTeams.abbreviation,
-      })
-      .from(tradeItems)
-      .leftJoin(players, eq(players.id, tradeItems.playerId))
-      .leftJoin(nbaTeams, eq(nbaTeams.id, players.teamId))
-      .where(inArray(tradeItems.tradeId, ids))
-      .orderBy(asc(tradeItems.id));
+    const { side, teams } = await tradeSides(tx, league, rows);
     const vetoes = await tx.select().from(tradeVetoes).where(inArray(tradeVetoes.tradeId, ids));
-    const named = (teamId: number) => ({ id: teamId, name: state.teamName(teamId) });
-
     return rows.map((row) => {
-      const side = (teamId: number): TradeSide => {
-        const mine = items.filter(({ item }) => item.tradeId === row.id && item.teamId === teamId);
-        const people = (kind: "player" | "drop"): TradePlayer[] =>
-          mine.flatMap(({ item, name, position, nbaTeam }) =>
-            item.kind === kind && item.playerId !== null && name !== null
-              ? [{ id: item.playerId, name, position: toPosition(position), nbaTeam }]
-              : [],
-          );
-        return {
-          team: named(teamId),
-          players: people("player"),
-          picks: mine.flatMap(({ item }) => {
-            const pick = asPick(item);
-            return pick
-              ? [
-                  {
-                    season: pick.season,
-                    round: pick.round,
-                    originalTeam: named(pick.originalTeamId),
-                  },
-                ]
-              : [];
-          }),
-          drops: people("drop"),
-        };
-      };
       const against = vetoes.filter((veto) => veto.tradeId === row.id);
       const inIt = myTeamId === row.fromTeamId || myTeamId === row.toTeamId;
       const live = league.endedAt === null;
       return {
         id: row.id,
         status: row.status,
-        from: side(row.fromTeamId),
-        to: side(row.toTeamId),
+        from: side(row.id, row.fromTeamId),
+        to: side(row.id, row.toTeamId),
         review: row.review,
         proposedAt: row.createdAt.toISOString(),
         acceptedAt: row.acceptedAt?.toISOString() ?? null,
@@ -154,7 +161,7 @@ export function createTradeService(db: Db, now: () => Date = () => new Date()) {
           row.review === "league"
             ? {
                 count: against.length,
-                needed: vetoesNeeded(state.teams.length),
+                needed: vetoesNeeded(teams),
                 mine: against.some((veto) => veto.teamId === myTeamId),
               }
             : null,
@@ -441,6 +448,7 @@ export function createTradeService(db: Db, now: () => Date = () => new Date()) {
               : null,
         };
         await tx.update(trades).set(accepted).where(eq(trades.id, tradeId));
+        await tradeAgreed(tx, leagueId, tradeId, at);
         if (review === "none") await carryOut(tx, league, { ...trade, ...accepted }, items, at);
         return tradeId;
       });

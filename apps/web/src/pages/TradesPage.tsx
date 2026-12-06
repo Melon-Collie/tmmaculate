@@ -1,8 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useParams } from "react-router";
-import { api, type League, type Trade, type TradeSide } from "../api.ts";
-import { pickLabel, plural, reviewRule } from "../trades.tsx";
+import { api, type League, type Trade } from "../api.ts";
+import { plural, reviewRule, TradeSides } from "../trades.tsx";
 import { ErrorNote, LoadFailed, Loading } from "../ui.tsx";
 import { useLeague } from "./LeaguePage.tsx";
 
@@ -40,39 +40,6 @@ function standing(trade: Trade, myTeamId: number): string {
     case "void":
       return `Called off ${closed}`;
   }
-}
-
-function Side({ side }: { side: TradeSide }) {
-  const given = [
-    ...side.players.map((player) => ({
-      key: `p${player.id}`,
-      name: player.name,
-      facts: [player.position, player.nbaTeam].filter(Boolean).join(" · "),
-    })),
-    ...side.picks.map((pick) => ({
-      key: `${pick.season}-${pick.round}-${pick.originalTeam.id}`,
-      name: pickLabel(pick, side.team.id),
-      facts: "",
-    })),
-  ];
-  return (
-    <div className="trade-side">
-      <h3>{side.team.name} gives</h3>
-      <ul>
-        {given.map((item) => (
-          <li key={item.key}>
-            <strong>{item.name}</strong>
-            {item.facts ? <span className="muted"> · {item.facts}</span> : null}
-          </li>
-        ))}
-      </ul>
-      {side.drops.length > 0 ? (
-        <p className="muted">
-          and drops {side.drops.map((player) => player.name).join(", ")} to make room
-        </p>
-      ) : null}
-    </div>
-  );
 }
 
 /**
@@ -184,10 +151,7 @@ function TradeCard({
           </span>
         ) : null}
       </p>
-      <div className="trade-sides">
-        <Side side={trade.from} />
-        <Side side={trade.to} />
-      </div>
+      <TradeSides from={trade.from} to={trade.to} />
       <ErrorNote error={act.error} />
       {choosingDrops ? (
         <AcceptWithDrops

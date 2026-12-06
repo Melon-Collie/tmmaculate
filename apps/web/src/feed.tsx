@@ -1,0 +1,564 @@
+// The league's feed: what happened in the league and what its members wrote,
+// each with comments and emoji reactions under it. The league page shows the
+// top of it and the feed page all of it.
+import {
+  type InfiniteData,
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import { type FormEvent, type ReactNode, useState } from "react";
+import { Link } from "react-router";
+import {
+  api,
+  type FeedComment,
+  type FeedItem,
+  type FeedReaction,
+  type LeagueFeed,
+  type ReactionTarget,
+} from "./api.ts";
+import { formatPoints } from "./lineups.ts";
+import { weekName } from "./matchups.tsx";
+import { TradeSides } from "./trades.tsx";
+import { ErrorNote, Loading } from "./ui.tsx";
+
+/** How many comments an item shows until it is asked for all of them. */
+const COMMENTS_SHOWN = 3;
+export const MAX_POST_LENGTH = 2000;
+export const MAX_COMMENT_LENGTH = 1000;
+
+/** The reactions that are one tap away. Any other emoji can be typed. */
+const QUICK_EMOJI = ["👍", "😂", "🔥", "😮", "😢", "🏀"];
+
+const moment = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+});
+
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+/** The first character of what was typed, as a person counts characters. */
+const firstCharacter = (text: string) => [...graphemes.segment(text.trim())][0]?.segment ?? "";
+
+const feedKey = (leagueId: number) => ["league", leagueId, "feed"] as const;
+const itemKey = (leagueId: number, itemId: number) =>
+  ["league", leagueId, "feed-item", itemId] as const;
+
+export function useFeed(leagueId: number) {
+  return useInfiniteQuery({
+    queryKey: feedKey(leagueId),
+    queryFn: ({ pageParam }) => api.feed(leagueId, pageParam),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.nextBefore ?? undefined,
+  });
+}
+
+/** Changes the feed as it is held here, without asking the server for it again. */
+function useFeedChange(leagueId: number) {
+  const queryClient = useQueryClient();
+  const inPages = (change: (items: FeedItem[], page: number) => FeedItem[]) =>
+    queryClient.setQueryData<InfiniteData<LeagueFeed>>(
+      feedKey(leagueId),
+      (feed) =>
+        feed && {
+          ...feed,
+          pages: feed.pages.map((page, index) => ({ ...page, items: change(page.items, index) })),
+        },
+    );
+  return {
+    /** An item as a change to it answered: it comes whole, with every comment. */
+    changed(item: FeedItem) {
+      queryClient.setQueryData(itemKey(leagueId, item.id), item);
+      inPages((items) => items.map((one) => (one.id === item.id ? item : one)));
+    },
+    added(item: FeedItem) {
+      inPages((items, page) => (page === 0 ? [item, ...items] : items));
+    },
+    removed(itemId: number) {
+      inPages((items) => items.filter((one) => one.id !== itemId));
+    },
+  };
+}
+
+function Reactions({
+  leagueId,
+  target,
+  reactions,
+  canWrite,
+  children,
+}: {
+  leagueId: number;
+  target: ReactionTarget;
+  reactions: FeedReaction[];
+  canWrite: boolean;
+  /** What else goes on the same line. */
+  children?: ReactNode;
+}) {
+  const { changed } = useFeedChange(leagueId);
+  const [open, setOpen] = useState(false);
+  const [typed, setTyped] = useState("");
+  const react = useMutation({
+    mutationFn: ({ emoji, on }: { emoji: string; on: boolean }) =>
+      api.react(leagueId, target, emoji, on),
+    onSuccess: (item) => {
+      changed(item);
+      setOpen(false);
+      setTyped("");
+    },
+  });
+
+  function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    const emoji = firstCharacter(typed);
+    if (emoji) react.mutate({ emoji, on: true });
+  }
+
+  return (
+    <>
+      <div className="reactions">
+        {reactions.map((reaction) => (
+          <button
+            key={reaction.emoji}
+            type="button"
+            className="reaction"
+            aria-pressed={reaction.mine}
+            aria-label={`${reaction.emoji} ${reaction.count}: ${reaction.names.join(", ")}`}
+            title={reaction.names.join(", ")}
+            disabled={!canWrite || react.isPending}
+            onClick={() => react.mutate({ emoji: reaction.emoji, on: !reaction.mine })}
+          >
+            {reaction.emoji} {reaction.count}
+          </button>
+        ))}
+        {canWrite ? (
+          <button
+            type="button"
+            className="reaction"
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+          >
+            {open ? "Close" : "React"}
+          </button>
+        ) : null}
+        {children}
+      </div>
+      {open ? (
+        <form className="emoji-tray" onSubmit={onSubmit}>
+          {QUICK_EMOJI.map((emoji) => (
+            <button
+              key={emoji}
+              type="button"
+              className="reaction"
+              aria-label={`React with ${emoji}`}
+              disabled={react.isPending}
+              onClick={() => react.mutate({ emoji, on: true })}
+            >
+              {emoji}
+            </button>
+          ))}
+          <input
+            aria-label="Any other emoji"
+            className="emoji-input"
+            placeholder="Any emoji"
+            value={typed}
+            onChange={(event) => setTyped(event.target.value)}
+          />
+          <button
+            className="reaction"
+            type="submit"
+            disabled={!firstCharacter(typed) || react.isPending}
+          >
+            Add
+          </button>
+        </form>
+      ) : null}
+      <ErrorNote error={react.error} />
+    </>
+  );
+}
+
+function Comment({
+  leagueId,
+  comment,
+  canWrite,
+}: {
+  leagueId: number;
+  comment: FeedComment;
+  canWrite: boolean;
+}) {
+  const { changed } = useFeedChange(leagueId);
+  const remove = useMutation({
+    mutationFn: () => api.removeComment(leagueId, comment.id),
+    onSuccess: changed,
+  });
+  return (
+    <li>
+      <p className="byline">
+        <strong>{comment.author.name}</strong>{" "}
+        <span className="muted">
+          {comment.author.team ? `${comment.author.team.name} · ` : ""}
+          <time dateTime={comment.at}>{moment.format(new Date(comment.at))}</time>
+        </span>
+      </p>
+      <p className="said">{comment.body}</p>
+      <Reactions
+        leagueId={leagueId}
+        target={{ commentId: comment.id }}
+        reactions={comment.reactions}
+        canWrite={canWrite}
+      >
+        {comment.canRemove ? (
+          <button
+            type="button"
+            className="reaction danger"
+            aria-label={`Remove the comment by ${comment.author.name}`}
+            disabled={remove.isPending}
+            onClick={() => {
+              if (window.confirm("Remove this comment?")) remove.mutate();
+            }}
+          >
+            Remove
+          </button>
+        ) : null}
+      </Reactions>
+      <ErrorNote error={remove.error} />
+    </li>
+  );
+}
+
+const TRADE_HEADLINES = {
+  accepted: (teams: string) => `${teams} agreed on a trade`,
+  completed: (teams: string) => `${teams} made a trade`,
+  rejected: (teams: string) => `The commissioner stopped a trade between ${teams}`,
+  vetoed: (teams: string) => `The league voted down a trade between ${teams}`,
+  void: (teams: string) => `A trade between ${teams} fell through`,
+} as const;
+
+const MOVE_VERBS = { add: "added", drop: "dropped", claim: "claimed" } as const;
+
+/** What the item is about: the post itself, or what happened in words. */
+function Subject({ leagueId, item }: { leagueId: number; item: FeedItem }) {
+  const league = `/leagues/${leagueId}`;
+  switch (item.kind) {
+    case "post":
+      return (
+        <>
+          <p className="byline">
+            <strong>{item.post.author.name}</strong>{" "}
+            <span className="muted">{item.post.author.team?.name}</span>
+          </p>
+          <p className="said">{item.post.body}</p>
+        </>
+      );
+    case "move": {
+      const { team, kind, player, dropped, bid, byCommissioner } = item.move;
+      return (
+        <p className="headline">
+          {team.id === null ? (
+            <strong>{team.name}</strong>
+          ) : (
+            <Link to={`${league}/teams/${team.id}`}>{team.name}</Link>
+          )}{" "}
+          {MOVE_VERBS[kind]} <strong>{player.name}</strong>
+          {bid === null ? "" : ` for $${bid}`}
+          {dropped ? (
+            <>
+              {" and dropped "}
+              <strong>{dropped.name}</strong>
+            </>
+          ) : null}
+          {byCommissioner ? <span className="muted"> · by the commissioner</span> : null}
+        </p>
+      );
+    }
+    case "trade": {
+      const { status, from, to, review, reviewEndsAt } = item.trade;
+      const waiting =
+        status !== "accepted"
+          ? null
+          : review === "league" && reviewEndsAt
+            ? `It goes through ${moment.format(new Date(reviewEndsAt))} unless the league votes it down.`
+            : "It waits for the commissioner.";
+      return (
+        <>
+          <p className="headline">
+            {TRADE_HEADLINES[status](`${from.team.name} and ${to.team.name}`)}
+          </p>
+          <TradeSides from={from} to={to} />
+          <p className="muted">
+            {waiting ? `${waiting} ` : ""}
+            <Link to={`${league}/trades`}>The league's trades</Link>
+          </p>
+        </>
+      );
+    }
+    case "matchup": {
+      const { id, kind, home, away, winner, tiebreak, week } = item.matchup;
+      const [won, lost] = winner === "away" ? [away, home] : [home, away];
+      const score = (side: typeof home) => formatPoints(side.score ?? 0);
+      const final = kind === "playoff" && week.playoff?.round === week.playoff?.rounds;
+      return (
+        <>
+          <p className="headline">
+            <span className="muted">
+              {kind === "third_place" ? "Third place" : weekName(week)}
+              {" · "}
+            </span>
+            <Link to={`${league}/matchups/${id}`}>
+              {winner === "tie"
+                ? `${home.team.name} and ${away.team.name} tied, ${score(home)} each`
+                : `${won.team.name} beat ${lost.team.name}, ${score(won)} to ${score(lost)}`}
+            </Link>
+          </p>
+          {tiebreak ? (
+            <p className="muted">
+              {tiebreak === "best_game"
+                ? "Level on points: it went to the team with the best single game."
+                : "Level on points and on best game: it went to the better seed."}
+            </p>
+          ) : null}
+          {final && winner !== "tie" ? (
+            <p>
+              <strong>Champion: {won.team.name}</strong>
+            </p>
+          ) : null}
+        </>
+      );
+    }
+    case "draft_round": {
+      const { round, rounds, picks } = item.draftRound;
+      return (
+        <>
+          <p className="headline">
+            <Link to={`${league}/draft`}>
+              Draft, round {round} of {rounds}
+            </Link>
+          </p>
+          <ol className="feed-picks">
+            {picks.map((pick) => (
+              <li key={pick.pick} value={pick.pick}>
+                {pick.team.name}: <strong>{pick.player.name}</strong>
+                {pick.auto ? <span className="muted"> · auto</span> : null}
+              </li>
+            ))}
+          </ol>
+        </>
+      );
+    }
+  }
+}
+
+/** What an item is called where a control has to say what it belongs to. */
+function nameOf(item: FeedItem): string {
+  switch (item.kind) {
+    case "post":
+      return `the post by ${item.post.author.name}`;
+    case "move":
+      return `${item.move.team.name}'s move for ${item.move.player.name}`;
+    case "trade":
+      return `the trade between ${item.trade.from.team.name} and ${item.trade.to.team.name}`;
+    case "matchup":
+      return `${item.matchup.home.team.name} against ${item.matchup.away.team.name}`;
+    case "draft_round":
+      return `round ${item.draftRound.round} of the draft`;
+  }
+}
+
+function FeedEntry({
+  leagueId,
+  item,
+  canWrite,
+}: {
+  leagueId: number;
+  item: FeedItem;
+  canWrite: boolean;
+}) {
+  const { changed, removed } = useFeedChange(leagueId);
+  const [expanded, setExpanded] = useState(false);
+  const [draft, setDraft] = useState("");
+  // The box to comment in is there once someone has commented, or asks for it.
+  const [writing, setWriting] = useState(false);
+  // The feed has an item's latest comments; all of them are asked for when wanted.
+  const whole = useQuery({
+    queryKey: itemKey(leagueId, item.id),
+    queryFn: () => api.feedItem(leagueId, item.id),
+    enabled: expanded,
+    staleTime: 10_000,
+  });
+  const shown = expanded && whole.data ? whole.data : item;
+  const comments = expanded ? shown.comments : shown.comments.slice(-COMMENTS_SHOWN);
+  const more = shown.commentCount - comments.length;
+
+  const comment = useMutation({
+    mutationFn: () => api.writeComment(leagueId, item.id, draft),
+    onSuccess: (updated) => {
+      changed(updated);
+      setDraft("");
+      setExpanded(true);
+    },
+  });
+  const removePost = useMutation({
+    mutationFn: () => api.removePost(leagueId, item.id),
+    onSuccess: () => removed(item.id),
+  });
+
+  function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    if (draft.trim()) comment.mutate();
+  }
+
+  return (
+    <li aria-label={nameOf(item)}>
+      <Subject leagueId={leagueId} item={shown} />
+      <Reactions
+        leagueId={leagueId}
+        target={{ itemId: item.id }}
+        reactions={shown.reactions}
+        canWrite={canWrite}
+      >
+        {canWrite && !writing && shown.commentCount === 0 ? (
+          <button type="button" className="reaction" onClick={() => setWriting(true)}>
+            Comment
+          </button>
+        ) : null}
+        <time className="muted" dateTime={shown.at}>
+          {moment.format(new Date(shown.at))}
+        </time>
+        {shown.kind === "post" && shown.post.canRemove ? (
+          <button
+            type="button"
+            className="reaction danger"
+            aria-label={`Remove ${nameOf(shown)}`}
+            disabled={removePost.isPending}
+            onClick={() => {
+              if (window.confirm("Remove this post, and everything written under it?")) {
+                removePost.mutate();
+              }
+            }}
+          >
+            Remove
+          </button>
+        ) : null}
+      </Reactions>
+      <ErrorNote error={removePost.error} />
+
+      {more > 0 ? (
+        <button type="button" className="reaction" onClick={() => setExpanded(true)}>
+          {whole.isFetching ? "Loading…" : `Show all ${shown.commentCount} comments`}
+        </button>
+      ) : null}
+      <ErrorNote error={whole.error} />
+      {comments.length > 0 ? (
+        <ul className="comments" aria-label={`Comments on ${nameOf(item)}`}>
+          {comments.map((one) => (
+            <Comment key={one.id} leagueId={leagueId} comment={one} canWrite={canWrite} />
+          ))}
+        </ul>
+      ) : null}
+      {canWrite && (writing || shown.commentCount > 0) ? (
+        <form className="comment-form" onSubmit={onSubmit}>
+          <input
+            aria-label={`Comment on ${nameOf(item)}`}
+            placeholder="Write a comment"
+            // biome-ignore lint/a11y/noAutofocus: the box opens because the person asked to write in it.
+            autoFocus={writing && shown.commentCount === 0}
+            value={draft}
+            maxLength={MAX_COMMENT_LENGTH}
+            onChange={(event) => setDraft(event.target.value)}
+          />
+          <button className="button" type="submit" disabled={!draft.trim() || comment.isPending}>
+            Send
+          </button>
+        </form>
+      ) : null}
+      <ErrorNote error={comment.error} />
+    </li>
+  );
+}
+
+function PostForm({ leagueId }: { leagueId: number }) {
+  const { added } = useFeedChange(leagueId);
+  const [body, setBody] = useState("");
+  const post = useMutation({
+    mutationFn: () => api.writePost(leagueId, body),
+    onSuccess: (item) => {
+      added(item);
+      setBody("");
+    },
+  });
+
+  function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    if (body.trim()) post.mutate();
+  }
+
+  return (
+    <form className="post-form" onSubmit={onSubmit}>
+      <textarea
+        aria-label="Write to the league"
+        placeholder="Write something for the league"
+        rows={2}
+        value={body}
+        maxLength={MAX_POST_LENGTH}
+        onChange={(event) => setBody(event.target.value)}
+      />
+      <ErrorNote error={post.error} />
+      <button className="button primary" type="submit" disabled={!body.trim() || post.isPending}>
+        Post
+      </button>
+    </form>
+  );
+}
+
+/**
+ * The league's feed, newest first, with the box to write in it. With `top`
+ * only that many items are shown, and a link leads to the rest.
+ */
+export function Feed({ leagueId, top }: { leagueId: number; top?: number }) {
+  const feed = useFeed(leagueId);
+  if (feed.error) return <ErrorNote error={feed.error} />;
+  if (!feed.data) return <Loading />;
+  const canWrite = feed.data.pages[0]?.canWrite ?? false;
+  const all = feed.data.pages.flatMap((page) => page.items);
+  const items = top === undefined ? all : all.slice(0, top);
+
+  return (
+    <>
+      {canWrite ? <PostForm leagueId={leagueId} /> : null}
+      {items.length === 0 ? (
+        <p className="muted">
+          Nothing has happened here yet.
+          {canWrite ? " Be the first to write something." : ""}
+        </p>
+      ) : (
+        <ul className="cards feed" aria-label="League feed">
+          {items.map((item) => (
+            <FeedEntry key={item.id} leagueId={leagueId} item={item} canWrite={canWrite} />
+          ))}
+        </ul>
+      )}
+      {top !== undefined ? (
+        all.length > top || feed.hasNextPage ? (
+          <p className="actions">
+            <Link className="button" to={`/leagues/${leagueId}/feed`}>
+              The whole feed
+            </Link>
+          </p>
+        ) : null
+      ) : feed.hasNextPage ? (
+        <p className="actions">
+          <button
+            className="button"
+            type="button"
+            disabled={feed.isFetchingNextPage}
+            onClick={() => feed.fetchNextPage()}
+          >
+            {feed.isFetchingNextPage ? "Loading…" : "Show older"}
+          </button>
+        </p>
+      ) : null}
+    </>
+  );
+}

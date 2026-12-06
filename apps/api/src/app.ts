@@ -12,6 +12,7 @@ import {
 import { type ApiError, type AppEnv, ErrorSchema, errorBody, STATUS_OF } from "./http.ts";
 import { LeagueError } from "./leagues/service.ts";
 import { type DraftRouteDeps, registerDraftRoutes } from "./routes/draft.ts";
+import { type FeedRouteDeps, registerFeedRoutes } from "./routes/feed.ts";
 import { type LeagueRouteDeps, registerLeagueRoutes } from "./routes/leagues.ts";
 import { type LineupRouteDeps, registerLineupRoutes } from "./routes/lineups.ts";
 import { type MatchupRouteDeps, registerMatchupRoutes } from "./routes/matchups.ts";
@@ -26,7 +27,8 @@ export interface AppDeps
     MatchupRouteDeps,
     DraftRouteDeps,
     TradeRouteDeps,
-    WaiverRouteDeps {
+    WaiverRouteDeps,
+    FeedRouteDeps {
   /** Rejects when the database cannot be reached. */
   pingDb: () => Promise<void>;
   /** Directory holding the built web app. When set, it is served at `/`. */
@@ -147,6 +149,7 @@ export function createApp({
   draft,
   trades,
   waivers,
+  feed,
 }: AppDeps) {
   const app = new OpenAPIHono<AppEnv>({
     defaultHook: (result, c) => {
@@ -225,6 +228,7 @@ export function createApp({
   registerDraftRoutes(app, { getUser, draft });
   registerTradeRoutes(app, { getUser, trades });
   registerWaiverRoutes(app, { getUser, waivers });
+  registerFeedRoutes(app, { getUser, feed });
 
   app.doc("/api/openapi.json", {
     openapi: "3.1.0",
