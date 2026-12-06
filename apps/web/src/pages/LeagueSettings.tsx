@@ -1,12 +1,13 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router";
-import { api, type League, type LineupSlot } from "../api.ts";
+import { api, type League, type LineupSlot, type TradeReview } from "../api.ts";
 import { SLOT_ORDER } from "../lineups.ts";
 import { draftOf, problemIn, rulesOf, ScoringEditor } from "../scoring.tsx";
 import { seasonName } from "../seasons.ts";
 import { useMe } from "../session.ts";
-import { ErrorNote, Field, LoadFailed, Loading } from "../ui.tsx";
+import { REVIEW_OPTIONS } from "../trades.tsx";
+import { Choice, ErrorNote, Field, LoadFailed, Loading } from "../ui.tsx";
 import { useLeague } from "./LeaguePage.tsx";
 
 const SLOT_FIELDS: Record<LineupSlot, string> = {
@@ -23,6 +24,8 @@ function SettingsForm({ league }: { league: League }) {
   const [maxTeams, setMaxTeams] = useState(String(league.maxTeams));
   const [rosterSize, setRosterSize] = useState(String(league.rosterSize));
   const [keepers, setKeepers] = useState(String(league.keepers));
+  const [tradeReview, setTradeReview] = useState<TradeReview>(league.tradeReview);
+  const [reviewHours, setReviewHours] = useState(String(league.tradeReviewHours));
   const [slots, setSlots] = useState(
     () =>
       Object.fromEntries(
@@ -39,6 +42,8 @@ function SettingsForm({ league }: { league: League }) {
         maxTeams: Number(maxTeams),
         rosterSize: Number(rosterSize),
         keepers: Number(keepers),
+        tradeReview,
+        ...(tradeReview === "league" ? { tradeReviewHours: Number(reviewHours) } : {}),
         lineupSlots: {
           G: Number(slots.G),
           F: Number(slots.F),
@@ -121,6 +126,24 @@ function SettingsForm({ league }: { league: League }) {
           onChange={(event) => setKeepers(event.target.value)}
           required
         />
+        <Choice
+          label="Who reviews trades"
+          value={tradeReview}
+          options={REVIEW_OPTIONS}
+          onChange={setTradeReview}
+        />
+        {tradeReview === "league" ? (
+          <Field
+            label="Hours to vote on a trade"
+            hint="How long an agreed trade waits. It is stopped when half of the teams that are not in it vote against it, and goes through otherwise."
+            type="number"
+            min={1}
+            max={168}
+            value={reviewHours}
+            onChange={(event) => setReviewHours(event.target.value)}
+            required
+          />
+        ) : null}
         <fieldset className="scoring weights">
           <legend>Lineup</legend>
           <p className="muted">

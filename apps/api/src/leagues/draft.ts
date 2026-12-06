@@ -41,9 +41,10 @@ import {
   releaseAllButKeepers,
   writePick,
 } from "./drafting.ts";
-import { MAX_PICK_SECONDS, MIN_PICK_SECONDS, roundOfPick, turnOfPick } from "./draftpicks.ts";
+import { MAX_PICK_SECONDS, MIN_PICK_SECONDS, roundOfPick } from "./draftpicks.ts";
 import { allPlayers } from "./players.ts";
 import { toPosition } from "./positions.ts";
+import { voidBrokenTrades, voidOpenTrades } from "./trading.ts";
 
 export { MAX_PICK_SECONDS, MIN_PICK_SECONDS } from "./draftpicks.ts";
 
@@ -116,16 +117,21 @@ export function createDraftService(db: Db, now: () => Date = () => new Date()) {
       .leftJoin(nbaTeams, eq(nbaTeams.id, players.teamId))
       .where(and(eq(rosterPlayers.leagueId, leagueId), rosterPlayers.keeper))
       .orderBy(asc(players.fullName));
-    const { turns, toCome } = await picksLeft(tx, league, row);
+    const { turns, toCome, teamOf, originalOf } = await picksLeft(tx, league, row);
 
+    const named = (teamId: number) => {
+      const team = teams.find((one) => one.id === teamId);
+      if (!team) throw new Error(`Draft of league ${leagueId} has no team ${teamId}`);
+      return { id: team.id, name: team.name };
+    };
+    /** The team a pick started out with, when that is not the one making it. */
+    const from = (pick: number, teamId: number) => {
+      const original = originalOf(pick).teamId;
+      return original === teamId ? null : named(original);
+    };
     const turn = (pick: number): DraftTurn => {
-      const team = teams[turnOfPick(pick, teams.length, row.order)];
-      if (!team) throw new Error(`Draft of league ${leagueId} has no team for pick ${pick}`);
-      return {
-        pick,
-        round: roundOfPick(pick, teams.length),
-        team: { id: team.id, name: team.name },
-      };
+      const team = named(teamOf(pick).teamId);
+      return { pick, round: roundOfPick(pick, teams.length), team, from: from(pick, team.id) };
     };
     const [next, ...later] = toCome;
     const waiting = row.status === "active" || row.status === "paused";
@@ -165,6 +171,7 @@ export function createDraftService(db: Db, now: () => Date = () => new Date()) {
         pick: pick.pick,
         round: roundOfPick(pick.pick, teams.length),
         team: { id: pick.teamId, name: pick.teamName },
+        from: from(pick.pick, pick.teamId),
         player: {
           id: pick.playerId,
           name: pick.playerName,
@@ -340,6 +347,7 @@ export function createDraftService(db: Db, now: () => Date = () => new Date()) {
         }
         if (held > 0 && settings.clearRosters) {
           await tx.delete(rosterPlayers).where(eq(rosterPlayers.leagueId, leagueId));
+          await voidBrokenTrades(tx, league, now());
         }
 
         const values = { rounds, pickSeconds, order: settings.order ?? existing?.order ?? "snake" };
@@ -386,6 +394,9 @@ export function createDraftService(db: Db, now: () => Date = () => new Date()) {
         if (teams.length < 2) {
           throw new LeagueError("conflict", "A draft needs at least two teams.");
         }
+        // From here the draft has the rosters and this season's picks to
+        // itself, so whatever was still being traded is off.
+        await voidOpenTrades(tx, leagueId, "The league's draft started.", at);
         await releaseAllButKeepers(tx, league);
         const [pool] = await tx.select({ players: count() }).from(players);
         const free = (pool?.players ?? 0) - (await rostered(tx, leagueId));
@@ -464,7 +475,7 @@ export function createDraftService(db: Db, now: () => Date = () => new Date()) {
               }[draft.status],
             );
           }
-          const { turns, after, toCome } = await picksLeft(tx, league, draft);
+          const { after, toCome, teamOf } = await picksLeft(tx, league, draft);
           const pick = toCome[0];
           if (pick === undefined) throw new Error(`Draft of league ${leagueId} has no pick left`);
           if (choice.pick !== pick) {
@@ -475,8 +486,7 @@ export function createDraftService(db: Db, now: () => Date = () => new Date()) {
                 : `Pick ${pick} is up now, not pick ${choice.pick}.`,
             );
           }
-          const turn = turns[turnOfPick(pick, turns.length, draft.order)];
-          const team = teams.find((candidate) => candidate.id === turn?.teamId);
+          const team = teams.find((candidate) => candidate.id === teamOf(pick).teamId);
           if (!team) throw new Error(`Draft of league ${leagueId} has no team for pick ${pick}`);
           const own = team.ownerId === viewer.id;
           if (!own && !isCommissioner) {

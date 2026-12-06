@@ -5,6 +5,7 @@ import type { LineupService } from "./leagues/lineups.ts";
 import type { MatchupService } from "./leagues/matchups.ts";
 import type { RosterService } from "./leagues/rosters.ts";
 import type { LeagueService } from "./leagues/service.ts";
+import type { TradeService } from "./leagues/trades.ts";
 
 export const TEST_ORIGIN = "http://localhost:3000";
 
@@ -32,6 +33,7 @@ export function signedOutDeps(): Omit<AppDeps, "pingDb"> {
     lineups: refusing<LineupService>("lineups"),
     matchups: refusing<MatchupService>("matchups"),
     draft: refusing<DraftService>("draft"),
+    trades: refusing<TradeService>("trades"),
   };
 }
 

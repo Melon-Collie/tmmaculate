@@ -36,6 +36,12 @@ import { draftOf, isDrafting } from "./drafting.ts";
 import { hasSchedule } from "./matchups.ts";
 import { DEFAULT_LINEUP_SLOTS, lineupSize, SLOT_NAMES, SLOT_ORDER } from "./positions.ts";
 import { hasWeeksLeft, seasonAt, seasonsOf } from "./seasons.ts";
+import {
+  carryPicksOver,
+  DEFAULT_REVIEW_HOURS,
+  voidOpenTrades,
+  voidTradesOfPicksFrom,
+} from "./trading.ts";
 import { currentWeek } from "./weeks.ts";
 
 export { LeagueError, type LeagueErrorCode, type Viewer } from "./access.ts";
@@ -102,6 +108,8 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
       endedAt: league.endedAt?.toISOString() ?? null,
       seasons: await seasonsOf(tx, leagueId, viewer.id),
       keepers: league.keepers,
+      tradeReview: league.tradeReview,
+      tradeReviewHours: league.tradeReviewHours,
       maxTeams: league.maxTeams,
       rosterSize: league.rosterSize,
       lineupSlots: league.lineupSlots,
@@ -144,6 +152,8 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
             maxTeams: input.maxTeams ?? DEFAULT_MAX_TEAMS,
             rosterSize,
             keepers: input.keepers ?? 0,
+            tradeReview: input.tradeReview ?? "none",
+            tradeReviewHours: input.tradeReviewHours ?? DEFAULT_REVIEW_HOURS,
             lineupSlots,
             scoringRules: input.scoringRules ?? DEFAULT_NBA_RULES,
             commissionerId: viewer.id,
@@ -278,6 +288,11 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
           ...(changes.maxTeams !== undefined ? { maxTeams: changes.maxTeams } : {}),
           ...(changes.rosterSize !== undefined ? { rosterSize: changes.rosterSize } : {}),
           ...(changes.keepers !== undefined ? { keepers: changes.keepers } : {}),
+          // A trade already agreed on keeps the review it was accepted under.
+          ...(changes.tradeReview !== undefined ? { tradeReview: changes.tradeReview } : {}),
+          ...(changes.tradeReviewHours !== undefined
+            ? { tradeReviewHours: changes.tradeReviewHours }
+            : {}),
           ...(changes.lineupSlots !== undefined ? { lineupSlots: changes.lineupSlots } : {}),
           ...(changes.scoringRules !== undefined ? { scoringRules: changes.scoringRules } : {}),
         };
@@ -347,6 +362,8 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
           );
         }
 
+        await voidOpenTrades(tx, leagueId, "The season ended before it went through.", at);
+
         // The invite code moves on with the league, so links people already
         // have lead to the season that can be joined.
         await tx
@@ -361,6 +378,8 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
             maxTeams: league.maxTeams,
             rosterSize: league.rosterSize,
             keepers: league.keepers,
+            tradeReview: league.tradeReview,
+            tradeReviewHours: league.tradeReviewHours,
             lineupSlots: league.lineupSlots,
             scoringRules: league.scoringRules,
             commissionerId: league.commissionerId,
@@ -385,8 +404,10 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
               })),
           )
           .returning({ id: fantasyTeams.id, previousTeamId: fantasyTeams.previousTeamId });
+        const newTeamOf = new Map(carried.map((team) => [team.previousTeamId, team.id]));
+        // Picks of the new season's draft that were traded ahead of time.
+        await carryPicksOver(tx, league, next.id, newTeamOf);
         if (league.keepers > 0) {
-          const newTeamOf = new Map(carried.map((team) => [team.previousTeamId, team.id]));
           const held = await tx
             .select({ teamId: rosterPlayers.teamId, playerId: rosterPlayers.playerId })
             .from(rosterPlayers)
@@ -566,6 +587,7 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
           await tx.delete(draftQueue).where(eq(draftQueue.leagueId, leagueId));
           await tx.delete(drafts).where(eq(drafts.leagueId, leagueId));
         }
+        await voidTradesOfPicksFrom(tx, teamId, now());
         await tx.delete(fantasyTeams).where(eq(fantasyTeams.id, teamId));
       });
     },

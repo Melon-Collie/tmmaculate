@@ -60,6 +60,11 @@ export function TeamPage() {
         <Link className="button" to={`/leagues/${leagueId}/teams/${teamId}/lineup`}>
           This week's lineup
         </Link>
+        {mine || ended || draftStatus === "active" || draftStatus === "paused" ? null : (
+          <Link className="button" to={`/leagues/${leagueId}/trades/new?with=${teamId}`}>
+            Propose a trade
+          </Link>
+        )}
       </p>
 
       {keepersOpen && players.length > 0 ? (

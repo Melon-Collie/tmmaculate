@@ -254,7 +254,7 @@ export function registerRosterRoutes(
       tags: ["rosters"],
       summary: "Drop a player from a team",
       description:
-        "He becomes a free agent at once. Your own team, or any team if you are the commissioner.",
+        "He becomes a free agent at once. Your own team, or any team if you are the commissioner. A player in a trade that is agreed and has not gone through yet cannot be dropped; an offer with him in it that has no answer yet ends as void.",
       security: signedIn,
       middleware: [requireUser] as const,
       request: { params: z.object({ leagueId, teamId, playerId }) },
@@ -276,7 +276,7 @@ export function registerRosterRoutes(
       method: "get",
       path: "/api/v1/leagues/{leagueId}/moves",
       tags: ["rosters"],
-      summary: "The league's latest adds and drops",
+      summary: "The league's latest adds, drops and traded players",
       security: signedIn,
       middleware: [requireUser] as const,
       request: {
@@ -297,9 +297,13 @@ export function registerRosterRoutes(
                   z
                     .object({
                       id: z.number().int(),
-                      kind: z.enum(["add", "drop"]),
+                      kind: z.enum(["add", "drop", "trade"]),
                       teamName: z.string().openapi({
-                        description: "The team's name when the move was made.",
+                        description:
+                          "The team's name when the move was made. For a trade, the team he went to.",
+                      }),
+                      fromTeamName: z.string().nullable().openapi({
+                        description: "For a trade: the team he came from. Null otherwise.",
                       }),
                       player: z.object({ id: z.number().int(), name: z.string() }),
                       byCommissioner: z.boolean().openapi({

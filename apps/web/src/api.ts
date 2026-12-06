@@ -15,12 +15,14 @@ import type {
   League,
   LeagueChanges,
   LeagueDraft,
+  LeaguePicks,
   LeaguePlayer,
   LeaguePlayerList,
   LeagueSchedule,
   LeagueScores,
   LeagueStandings,
   LeagueSummary,
+  LeagueTrades,
   LineupCandidate,
   LineupGame,
   LineupLock,
@@ -33,6 +35,8 @@ import type {
   Me,
   NewLeague,
   NewSchedule,
+  NewTrade,
+  PickRef,
   Playoffs,
   Position,
   RosterMove,
@@ -40,6 +44,10 @@ import type {
   Standing,
   TeamLineup,
   TeamRoster,
+  Trade,
+  TradePick,
+  TradeReview,
+  TradeSide,
   WeekState,
 } from "@tmmaculate/api/contract";
 
@@ -56,12 +64,14 @@ export type {
   League,
   LeagueChanges,
   LeagueDraft,
+  LeaguePicks,
   LeaguePlayer,
   LeaguePlayerList,
   LeagueSchedule,
   LeagueScores,
   LeagueStandings,
   LeagueSummary,
+  LeagueTrades,
   LineupCandidate,
   LineupGame,
   LineupLock,
@@ -74,6 +84,8 @@ export type {
   Me,
   NewLeague,
   NewSchedule,
+  NewTrade,
+  PickRef,
   Playoffs,
   Position,
   RosterMove,
@@ -81,6 +93,10 @@ export type {
   Standing,
   TeamLineup,
   TeamRoster,
+  Trade,
+  TradePick,
+  TradeReview,
+  TradeSide,
   WeekState,
 };
 
@@ -276,6 +292,26 @@ export const api = {
     request<DraftQueue>("GET", `/leagues/${leagueId}/teams/${teamId}/draft/queue`),
   setDraftQueue: (leagueId: number, teamId: number, playerIds: number[]) =>
     request<DraftQueue>("PUT", `/leagues/${leagueId}/teams/${teamId}/draft/queue`, { playerIds }),
+
+  /** The trades the viewer may see: their own team's offers and every agreed trade. */
+  trades: (leagueId: number) => request<LeagueTrades>("GET", `/leagues/${leagueId}/trades`),
+  /** Who owns each draft pick that can be traded now. */
+  picks: async (leagueId: number) =>
+    (await request<LeaguePicks>("GET", `/leagues/${leagueId}/picks`)).seasons,
+  proposeTrade: (leagueId: number, trade: NewTrade) =>
+    request<Trade>("POST", `/leagues/${leagueId}/trades`, trade),
+  acceptTrade: (leagueId: number, tradeId: number, dropPlayerIds: number[]) =>
+    request<Trade>("POST", `/leagues/${leagueId}/trades/${tradeId}/accept`, { dropPlayerIds }),
+  declineTrade: (leagueId: number, tradeId: number) =>
+    request<Trade>("POST", `/leagues/${leagueId}/trades/${tradeId}/decline`),
+  withdrawTrade: (leagueId: number, tradeId: number) =>
+    request<Trade>("DELETE", `/leagues/${leagueId}/trades/${tradeId}`),
+  /** The commissioner's answer to a trade that waits for it. */
+  decideTrade: (leagueId: number, tradeId: number, answer: "approve" | "reject") =>
+    request<Trade>("POST", `/leagues/${leagueId}/trades/${tradeId}/${answer}`),
+  /** Votes against a trade the league reviews, or takes the vote back. */
+  vetoTrade: (leagueId: number, tradeId: number, veto: boolean) =>
+    request<Trade>("PUT", `/leagues/${leagueId}/trades/${tradeId}/veto`, { veto }),
 
   invite: (code: string) => request<Invite>("GET", `/invites/${encodeURIComponent(code)}`),
   join: (code: string, teamName: string) =>

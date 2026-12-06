@@ -336,6 +336,12 @@ export const instanceSecrets = pgTable("instance_secrets", {
 
 export const sport = pgEnum("sport", ["nba"]);
 
+/**
+ * Who has to let an accepted trade through: nobody, the commissioner, or the
+ * rest of the league, which can vote it down.
+ */
+export const tradeReview = pgEnum("trade_review", ["none", "commissioner", "league"]);
+
 export const leagues = pgTable("leagues", {
   id: integer().primaryKey().generatedAlwaysAsIdentity(),
   name: text().notNull(),
@@ -368,6 +374,9 @@ export const leagues = pgTable("leagues", {
   endedAt: timestamp({ withTimezone: true }),
   /** How many players a team may keep going into a draft. 0 for a fresh draft every time. */
   keepers: integer().notNull().default(0),
+  tradeReview: tradeReview().notNull().default("none"),
+  /** How long the league has to vote an accepted trade down, when it reviews them. */
+  tradeReviewHours: integer().notNull().default(24),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 });
@@ -434,7 +443,7 @@ export const rosterPlayers = pgTable(
   ],
 );
 
-export const rosterMoveKind = pgEnum("roster_move_kind", ["add", "drop"]);
+export const rosterMoveKind = pgEnum("roster_move_kind", ["add", "drop", "trade"]);
 
 /**
  * Append-only history of adds and drops in a league, for everyone in it to
@@ -449,6 +458,8 @@ export const rosterMoves = pgTable(
       .references(() => leagues.id, { onDelete: "cascade" }),
     teamId: integer().references(() => fantasyTeams.id, { onDelete: "set null" }),
     teamName: text().notNull(),
+    /** For a trade: the team the player came from, as it was called then. */
+    fromTeamName: text(),
     playerId: integer()
       .notNull()
       .references(() => players.id),
@@ -721,4 +732,148 @@ export const draftQueue = pgTable(
       foreignColumns: [fantasyTeams.id, fantasyTeams.leagueId],
     }).onDelete("cascade"),
   ],
+);
+
+/**
+ * Draft picks that have changed hands. A pick is a round of a season's draft
+ * that started out as some team's; with no row here it is still that team's.
+ *
+ * `season` is this league's own for the draft it has not held yet, or a later
+ * one. Rows for a later season move to that season's league when it starts.
+ */
+export const draftPickOwners = pgTable(
+  "draft_pick_owners",
+  {
+    leagueId: integer()
+      .notNull()
+      .references(() => leagues.id, { onDelete: "cascade" }),
+    season: integer().notNull(),
+    round: integer().notNull(),
+    /** Whose pick it was to begin with: its place in the order is this team's. */
+    originalTeamId: integer().notNull(),
+    ownerTeamId: integer().notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.leagueId, t.season, t.round, t.originalTeamId] }),
+    foreignKey({
+      name: "draft_pick_owners_original_fk",
+      columns: [t.originalTeamId, t.leagueId],
+      foreignColumns: [fantasyTeams.id, fantasyTeams.leagueId],
+    }).onDelete("cascade"),
+    // If its owner leaves, the pick goes back to the team it started with.
+    foreignKey({
+      name: "draft_pick_owners_owner_fk",
+      columns: [t.ownerTeamId, t.leagueId],
+      foreignColumns: [fantasyTeams.id, fantasyTeams.leagueId],
+    }).onDelete("cascade"),
+  ],
+);
+
+/**
+ * Where a trade stands. "proposed": waiting for the other team. "accepted":
+ * agreed, and waiting for the commissioner or for the league's time to vote
+ * it down. "completed": the players and picks have moved. The rest are ways
+ * it ended without that: the other team said no ("declined"), the proposer
+ * took it back ("withdrawn"), the commissioner said no ("rejected"), the
+ * league voted it down ("vetoed"), or it could no longer be carried out
+ * ("void").
+ */
+export const tradeStatus = pgEnum("trade_status", [
+  "proposed",
+  "accepted",
+  "completed",
+  "declined",
+  "withdrawn",
+  "rejected",
+  "vetoed",
+  "void",
+]);
+
+/** A trade between two teams of a league. What each gives is in `trade_items`. */
+export const trades = pgTable(
+  "trades",
+  {
+    id: integer().primaryKey().generatedAlwaysAsIdentity(),
+    leagueId: integer()
+      .notNull()
+      .references(() => leagues.id, { onDelete: "cascade" }),
+    /** The team that proposed it. */
+    fromTeamId: integer().notNull(),
+    toTeamId: integer().notNull(),
+    status: tradeStatus().notNull().default("proposed"),
+    /** How it is reviewed, as the league had it when the trade was accepted. */
+    review: tradeReview(),
+    proposedBy: text()
+      .notNull()
+      .references(() => users.id),
+    acceptedBy: text().references(() => users.id),
+    acceptedAt: timestamp({ withTimezone: true }),
+    /**
+     * When a trade the league reviews goes through if it has not been voted
+     * down. Nothing happens at that moment; the next request to the league
+     * carries it out as of then.
+     */
+    reviewEndsAt: timestamp({ withTimezone: true }),
+    /** When it was completed or ended some other way. */
+    closedAt: timestamp({ withTimezone: true }),
+    /** Why it is void, for the two teams to read. */
+    reason: text(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    foreignKey({
+      name: "trades_from_team_fk",
+      columns: [t.fromTeamId, t.leagueId],
+      foreignColumns: [fantasyTeams.id, fantasyTeams.leagueId],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "trades_to_team_fk",
+      columns: [t.toTeamId, t.leagueId],
+      foreignColumns: [fantasyTeams.id, fantasyTeams.leagueId],
+    }).onDelete("cascade"),
+    index().on(t.leagueId, t.status),
+  ],
+);
+
+export const tradeItemKind = pgEnum("trade_item_kind", ["player", "pick", "drop"]);
+
+/**
+ * One thing in a trade: a player or a draft pick a team gives the other, or
+ * a player it drops to make room for what it gets.
+ */
+export const tradeItems = pgTable(
+  "trade_items",
+  {
+    id: integer().primaryKey().generatedAlwaysAsIdentity(),
+    tradeId: integer()
+      .notNull()
+      .references(() => trades.id, { onDelete: "cascade" }),
+    /** The team that gives it up. */
+    teamId: integer()
+      .notNull()
+      .references(() => fantasyTeams.id, { onDelete: "cascade" }),
+    kind: tradeItemKind().notNull(),
+    /** For a player or a drop. */
+    playerId: integer().references(() => players.id),
+    /** For a pick: which draft, which round, and whose pick it was to begin with. */
+    season: integer(),
+    round: integer(),
+    originalTeamId: integer().references(() => fantasyTeams.id, { onDelete: "cascade" }),
+  },
+  (t) => [index().on(t.tradeId)],
+);
+
+/** A team's vote against a trade the league is reviewing. */
+export const tradeVetoes = pgTable(
+  "trade_vetoes",
+  {
+    tradeId: integer()
+      .notNull()
+      .references(() => trades.id, { onDelete: "cascade" }),
+    teamId: integer()
+      .notNull()
+      .references(() => fantasyTeams.id, { onDelete: "cascade" }),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.tradeId, t.teamId] })],
 );

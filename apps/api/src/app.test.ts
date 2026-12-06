@@ -106,6 +106,7 @@ describe("routing", () => {
       "/api/v1/leagues/{leagueId}/matchups/{matchupId}",
       "/api/v1/leagues/{leagueId}/moves",
       "/api/v1/leagues/{leagueId}/next-season",
+      "/api/v1/leagues/{leagueId}/picks",
       "/api/v1/leagues/{leagueId}/players",
       "/api/v1/leagues/{leagueId}/schedule",
       "/api/v1/leagues/{leagueId}/scores",
@@ -118,6 +119,13 @@ describe("routing", () => {
       "/api/v1/leagues/{leagueId}/teams/{teamId}/lineup/locks",
       "/api/v1/leagues/{leagueId}/teams/{teamId}/players",
       "/api/v1/leagues/{leagueId}/teams/{teamId}/players/{playerId}",
+      "/api/v1/leagues/{leagueId}/trades",
+      "/api/v1/leagues/{leagueId}/trades/{tradeId}",
+      "/api/v1/leagues/{leagueId}/trades/{tradeId}/accept",
+      "/api/v1/leagues/{leagueId}/trades/{tradeId}/approve",
+      "/api/v1/leagues/{leagueId}/trades/{tradeId}/decline",
+      "/api/v1/leagues/{leagueId}/trades/{tradeId}/reject",
+      "/api/v1/leagues/{leagueId}/trades/{tradeId}/veto",
       "/api/v1/me",
       "/api/v1/scoring/preview",
     ]);
@@ -180,6 +188,15 @@ describe("signed out", () => {
     ["PUT", "/api/v1/leagues/1/teams/1/draft/autopick", { on: true }],
     ["GET", "/api/v1/leagues/1/teams/1/draft/queue"],
     ["PUT", "/api/v1/leagues/1/teams/1/draft/queue", { playerIds: [1] }],
+    ["GET", "/api/v1/leagues/1/trades"],
+    ["POST", "/api/v1/leagues/1/trades", { toTeamId: 2, give: {}, get: {} }],
+    ["POST", "/api/v1/leagues/1/trades/1/accept", {}],
+    ["POST", "/api/v1/leagues/1/trades/1/decline"],
+    ["DELETE", "/api/v1/leagues/1/trades/1"],
+    ["POST", "/api/v1/leagues/1/trades/1/approve"],
+    ["POST", "/api/v1/leagues/1/trades/1/reject"],
+    ["PUT", "/api/v1/leagues/1/trades/1/veto", { veto: true }],
+    ["GET", "/api/v1/leagues/1/picks"],
   ];
 
   it.each(requests)("%s %s answers 401", async (method, path, body) => {

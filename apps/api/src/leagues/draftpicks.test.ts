@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Position } from "../contract.ts";
 import {
   automaticPick,
+  pickOfTurn,
   picksToCome,
   project,
   rankProspects,
@@ -58,6 +59,33 @@ describe("picksToCome", () => {
   it("has nothing left when every roster is full or the rounds are used up", () => {
     expect(picksToCome(0, 3, "snake", [0, 0])).toEqual([]);
     expect(picksToCome(6, 3, "snake", [5, 5])).toEqual([]);
+  });
+});
+
+describe("traded picks", () => {
+  it("finds the pick a place in the order has in a round", () => {
+    for (const order of ["snake", "linear"] as const) {
+      for (let pick = 1; pick <= 21; pick++) {
+        const round = roundOfPick(pick, 7);
+        expect(pickOfTurn(round, turnOfPick(pick, 7, order), 7, order)).toBe(pick);
+      }
+    }
+    expect(pickOfTurn(2, 0, 3, "snake")).toBe(6);
+    expect(pickOfTurn(2, 0, 3, "linear")).toBe(4);
+  });
+
+  it("uses the room of the team that owns a pick now", () => {
+    // The first team gave its first pick to the second, which fills up a
+    // pick sooner and so is passed over at its own last one.
+    expect(picksToCome(0, 2, "linear", [2, 2, 2], new Map([[1, 1]]))).toEqual([1, 2, 3, 4, 6]);
+    // With room for three, the second team makes all three of its picks.
+    expect(picksToCome(0, 2, "linear", [2, 3, 2], new Map([[1, 1]]))).toEqual([1, 2, 3, 4, 5, 6]);
+  });
+
+  it("lets a pick go unused when its owner has no room left", () => {
+    // The third team owns the first team's second-round pick but keeps a
+    // full roster.
+    expect(picksToCome(0, 2, "linear", [2, 2, 0], new Map([[4, 2]]))).toEqual([1, 2, 5]);
   });
 });
 

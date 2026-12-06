@@ -135,7 +135,7 @@ browser ──▶ app container ──▶ Postgres
   stats and counts the games that earned each bonus, and `scoreTotals` turns
   that into points. It takes tens of milliseconds for a full season, so
   nothing is cached.
-- **Not built yet:** waivers and trades.
+- **Not built yet:** waivers.
 
 ## Draft
 
@@ -155,8 +155,9 @@ browser ──▶ app container ──▶ Postgres
 - **A team stops picking when its roster is full.** Picks keep their numbers
   and the full team's are passed over (`picksToCome` in
   `leagues/draftpicks.ts`), so each keeper costs a team its last pick. The
-  same rule will let a team hold more or fewer picks than rounds once picks
-  can be traded.
+  same rule covers traded picks: a pick keeps its place in the order and is
+  made by the team that owns it now, using that team's room, so a team can
+  hold more or fewer picks than rounds.
 - **Snake or linear, in a drawn order.** The order is random and the
   commissioner can rearrange or redraw it until the draft starts. A team that
   joins before the start goes to the end of it. Once the draft is active or
@@ -200,8 +201,8 @@ browser ──▶ app container ──▶ Postgres
   cannot use a game that began before it.
 - **Not built yet:** a rookie has no earlier season, so before his first
   game there is nothing to rank him by and he comes last. Also missing: an
-  email when a team is on the clock, which a slow draft wants; trading
-  picks; a keeper costing the round he was drafted in; auction drafts.
+  email when a team is on the clock, which a slow draft wants; a keeper
+  costing the round he was drafted in; auction drafts.
 
 ## Seasons
 
@@ -225,9 +226,52 @@ browser ──▶ app container ──▶ Postgres
   the one before it again, which is how starting a season is undone.
 - **A league's `seasons`** are the ones the person asking has a team in, so
   someone who joined this year is not shown last year's.
-- **Not built yet:** standings and records across seasons, ordering a draft
-  by last season's finish, and picks of future seasons (which come with
-  trades).
+- **Not built yet:** standings and records across seasons, and ordering a
+  draft by last season's finish.
+
+## Trades
+
+- **Two teams, players and draft picks.** One team's owner offers
+  (`leagues/trades.ts`), the other's accepts or declines, and the offer can
+  be withdrawn until then. Both sides must give something. Only owners trade:
+  the commissioner cannot do it for someone else's team. An offer is private
+  to its two teams; once accepted, the whole league sees it.
+- **Review is a league setting** (`leagues.trade_review`). "none": an
+  accepted trade happens at once. "commissioner": it waits until the
+  commissioner approves or rejects it. "league": it waits
+  `trade_review_hours` and goes through unless half of the teams that are
+  not in it, rounded up, vote against it first. A trade keeps the review it
+  was accepted under if the setting changes later.
+- **No timer here either.** A trade the league reviews is carried out by the
+  next request that touches the league, stamped with the moment its review
+  ended (`closeDueWeeks` calls `tradesDue` in `leagues/trading.ts`), in
+  order with the weeks that closed in between.
+- **A trade is checked again when it is carried out.** Rosters may have
+  changed since it was offered or accepted. If a team no longer has what the
+  trade says, or would end up over the roster size, the trade ends as "void"
+  with the reason. A team that would be over names the players it drops as
+  part of the trade: the proposer when offering, the other team when
+  accepting.
+- **What is agreed is held.** A player or pick in a trade that is accepted
+  and waiting cannot be dropped or put into a second accepted trade. Offers
+  are not held: the same player can be offered to several teams, and when one
+  trade goes through the others with him in it end as void.
+- **A traded player is his new team's from the moment of the trade**
+  (`acquired_at`), so it cannot use a game that began before it, and he is no
+  longer marked as a keeper. Lineup games already locked stay with the team
+  that locked them.
+- **Picks are rounds of a season's draft, named by the team they started
+  with.** `draft_pick_owners` holds only picks that have changed hands. This
+  season's can be traded until the draft starts, and next season's at any
+  time (`FUTURE_PICK_SEASONS`); when the next season starts, its traded
+  picks move to the new league and its new team ids. In the draft a traded
+  pick keeps its place in the order and the team that owns it makes it.
+- **Trades stop for a draft.** Starting one ends every open trade, and none
+  can be offered or accepted until it is over. Starting the next season ends
+  the old season's open trades too.
+- **Not built yet:** a trade deadline, counter-offers, offers that expire,
+  picks more than one season ahead, trades among three teams, and an email
+  when a team gets an offer.
 
 ## Lineups and weeks
 

@@ -19,6 +19,7 @@ import { closeDueWeeks, settle } from "./closing.ts";
 import { draftOf, isDrafting, keepersOpen } from "./drafting.ts";
 import { rankProspects } from "./draftpicks.ts";
 import { allPlayers } from "./players.ts";
+import { isPromised, voidBrokenTrades } from "./trading.ts";
 
 export { toPosition } from "./positions.ts";
 
@@ -202,7 +203,13 @@ export function createRosterService(db: Db, now: () => Date = () => new Date()) 
       playerId: number,
     ): Promise<TeamRoster> {
       return db.transaction(async (tx) => {
-        const { team, byCommissioner } = await lockTeam(tx, leagueId, teamId, viewer);
+        const { league, team, byCommissioner } = await lockTeam(tx, leagueId, teamId, viewer);
+        if (await isPromised(tx, leagueId, playerId)) {
+          throw new LeagueError(
+            "conflict",
+            "That player is in a trade that is agreed and has not gone through yet.",
+          );
+        }
         const dropped = await tx
           .delete(rosterPlayers)
           .where(
@@ -226,6 +233,8 @@ export function createRosterService(db: Db, now: () => Date = () => new Date()) 
           byCommissioner,
           createdAt: now(),
         });
+        // An offer with him in it cannot be carried out any more.
+        await voidBrokenTrades(tx, league, now());
         return rosterOf(tx, leagueId, teamId);
       });
     },
@@ -279,14 +288,17 @@ export function createRosterService(db: Db, now: () => Date = () => new Date()) 
       });
     },
 
-    /** The league's latest adds and drops, newest first. */
+    /** The league's latest adds, drops and traded players, newest first. */
     async moves(viewer: Viewer, leagueId: number, limit = 20): Promise<RosterMove[]> {
-      await requireMember(db, leagueId, viewer);
+      const { league } = await requireMember(db, leagueId, viewer);
+      // A trade whose review has run out moves players as of then.
+      await settle(db, league, now());
       const rows = await db
         .select({
           id: rosterMoves.id,
           kind: rosterMoves.kind,
           teamName: rosterMoves.teamName,
+          fromTeamName: rosterMoves.fromTeamName,
           playerId: players.id,
           playerName: players.fullName,
           byCommissioner: rosterMoves.byCommissioner,
@@ -301,6 +313,7 @@ export function createRosterService(db: Db, now: () => Date = () => new Date()) 
         id: row.id,
         kind: row.kind,
         teamName: row.teamName,
+        fromTeamName: row.fromTeamName,
         player: { id: row.playerId, name: row.playerName },
         byCommissioner: row.byCommissioner,
         at: row.at.toISOString(),

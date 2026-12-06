@@ -14,6 +14,7 @@ import { createLineupService } from "./leagues/lineups.ts";
 import { createMatchupService } from "./leagues/matchups.ts";
 import { createRosterService, toPosition } from "./leagues/rosters.ts";
 import { createLeagueService } from "./leagues/service.ts";
+import { createTradeService } from "./leagues/trades.ts";
 import { MIGRATIONS_DIR } from "./paths.ts";
 import { TEST_ORIGIN, testBrowser } from "./testing.ts";
 
@@ -37,6 +38,7 @@ const app = createApp({
   lineups: createLineupService(db),
   matchups: createMatchupService(db),
   draft: createDraftService(db),
+  trades: createTradeService(db),
 });
 
 /** Ids of the made-up players, by first name. */

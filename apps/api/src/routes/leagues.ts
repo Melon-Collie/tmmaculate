@@ -14,6 +14,8 @@ import {
   leagueId,
   noLeague,
   signedIn,
+  TradeReviewHours,
+  TradeReviewSchema,
   teamId,
   unauthenticated,
 } from "./shared.ts";
@@ -77,6 +79,10 @@ const LeagueSchema = z
     keepers: z.number().int().openapi({
       description:
         "How many players a team may keep going into a draft. 0 for a fresh draft every time.",
+    }),
+    tradeReview: TradeReviewSchema,
+    tradeReviewHours: z.number().int().openapi({
+      description: 'How long the league has to vote a trade down, when `tradeReview` is "league".',
     }),
     maxTeams: z.number().int(),
     rosterSize: z.number().int().openapi({ description: "The most players one team can hold." }),
@@ -212,6 +218,12 @@ export function registerLeagueRoutes(
                 description:
                   "How many players a team may keep going into a draft, at most the roster size. Defaults to 0.",
               }),
+              tradeReview: TradeReviewSchema.optional().openapi({
+                description: 'Defaults to "none".',
+              }),
+              tradeReviewHours: TradeReviewHours.optional().openapi({
+                description: "Defaults to 24.",
+              }),
               lineupSlots: LineupSlots.optional().openapi({
                 description: "Defaults to 2 guards, 2 forwards, 1 center and 2 utility.",
               }),
@@ -268,6 +280,10 @@ export function registerLeagueRoutes(
               maxTeams: MaxTeams.optional(),
               rosterSize: RosterSize.optional(),
               keepers: Keepers.optional(),
+              tradeReview: TradeReviewSchema.optional().openapi({
+                description: "A trade already agreed on keeps the review it was accepted under.",
+              }),
+              tradeReviewHours: TradeReviewHours.optional(),
               lineupSlots: LineupSlots.optional(),
               scoringRules: ScoringRulesSchema.optional(),
             })

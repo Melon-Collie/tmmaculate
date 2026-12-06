@@ -32,7 +32,9 @@ and `CONTRIBUTING.md` for conventions.
   `players.ts` (every NBA player as a league sees him), `draft.ts` (the
   draft's rules), `drafting.ts` (its clock: making the picks that are due),
   `draftpicks.ts` (whose turn a pick is and what an automatic pick takes),
-  `seasons.ts` (which season a league is, and its other seasons).
+  `seasons.ts` (which season a league is, and its other seasons),
+  `trades.ts` (offering, accepting and reviewing trades), `trading.ts`
+  (what a trade needs to go through, and carrying one out).
   Services take a `now` clock as their last argument so tests can move time.
   `src/routes/` only translates HTTP; shared route pieces are in
   `routes/shared.ts`. `src/contract.ts` has the response types the web app imports as
@@ -78,8 +80,15 @@ and `CONTRIBUTING.md` for conventions.
   The same call makes the draft picks that are due, so anything that reads
   rosters or who is free calls it too.
 - A draft has no timer. `drafts.deadline` is when the pick being waited for
-  is made, and `makeDuePicks` makes it on the next request. While a draft is
-  not `done`, rosters change only through `writePick`.
+  is made, and `makeDuePicks` makes it on the next request. Once a draft has
+  started and until it is `done`, rosters change only through `writePick`;
+  before it starts, trades can still move players.
+- A trade the league reviews has no timer either: `closeDueWeeks` carries it
+  out as of `trades.review_ends_at`. Whatever takes players off a roster
+  outside a trade must call `voidBrokenTrades` afterwards, and starting a
+  draft calls `voidOpenTrades`.
+- A draft pick is made by `picksLeft(...).teamOf(pick)`, the team that owns
+  it, not by the team whose turn `turnOfPick` says it is.
 - `allPlayers` fills `projection` (three seasons, what the draft ranks by)
   only when asked with `{ projected: true }`; it reads three times the rows.
   Earlier seasons are loaded by the catch-up job (`HISTORY_SEASONS`).

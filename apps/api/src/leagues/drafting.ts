@@ -9,6 +9,7 @@ import { and, asc, eq, inArray, max, notInArray, sql } from "drizzle-orm";
 import type { Position } from "../contract.ts";
 import type { Tx } from "../db/client.ts";
 import {
+  draftPickOwners,
   draftPicks,
   draftQueue,
   drafts,
@@ -16,7 +17,7 @@ import {
   type leagues,
   rosterPlayers,
 } from "../db/schema.ts";
-import { automaticPick, picksToCome, rankProspects, turnOfPick } from "./draftpicks.ts";
+import { automaticPick, pickOfTurn, picksToCome, rankProspects, turnOfPick } from "./draftpicks.ts";
 import { allPlayers } from "./players.ts";
 
 type LeagueRow = typeof leagues.$inferSelect;
@@ -87,18 +88,65 @@ export async function lastPickOf(tx: Pick<Tx, "select">, leagueId: number): Prom
 }
 
 /**
+ * The draft's picks that were traded: the number of each, and the place in
+ * the order of the team that owns it now.
+ */
+async function tradedPicks(
+  tx: Pick<Tx, "select">,
+  league: LeagueRow,
+  draft: DraftRow,
+  turns: readonly Turn[],
+): Promise<Map<number, number>> {
+  const rows = await tx
+    .select({
+      round: draftPickOwners.round,
+      originalTeamId: draftPickOwners.originalTeamId,
+      ownerTeamId: draftPickOwners.ownerTeamId,
+    })
+    .from(draftPickOwners)
+    .where(and(eq(draftPickOwners.leagueId, league.id), eq(draftPickOwners.season, league.season)));
+  const placeOf = new Map(turns.map((turn, index) => [turn.teamId, index]));
+  const owners = new Map<number, number>();
+  for (const row of rows) {
+    const original = placeOf.get(row.originalTeamId);
+    const owner = placeOf.get(row.ownerTeamId);
+    if (original === undefined || owner === undefined || row.round > draft.rounds) continue;
+    owners.set(pickOfTurn(row.round, original, turns.length, draft.order), owner);
+  }
+  return owners;
+}
+
+/**
  * The draft's teams and the picks it still has to make, soonest first. A
  * team stops picking when its roster is full.
+ *
+ * `teamOf` is the team that makes a pick, and `originalOf` the team whose
+ * place in the order it is. They differ for a pick that was traded.
  */
 export async function picksLeft(tx: Pick<Tx, "select">, league: LeagueRow, draft: DraftRow) {
   const turns = await turnsOf(tx, league.id);
   const after = await lastPickOf(tx, league.id);
-  if (draft.status === "done") return { turns, after, toCome: [] };
+  const owners = await tradedPicks(tx, league, draft, turns);
+  const at = (place: number, pick: number) => {
+    const turn = turns[place];
+    if (!turn) throw new Error(`Draft of league ${league.id} has no team for pick ${pick}`);
+    return turn;
+  };
+  const originalOf = (pick: number) => at(turnOfPick(pick, turns.length, draft.order), pick);
+  const teamOf = (pick: number) =>
+    at(owners.get(pick) ?? turnOfPick(pick, turns.length, draft.order), pick);
+  if (draft.status === "done") return { turns, after, toCome: [], teamOf, originalOf };
   const room = turns.map(
     (turn) =>
       league.rosterSize - (draft.status === "setup" ? keptBy(turn, league.keepers) : turn.held),
   );
-  return { turns, after, toCome: picksToCome(after, draft.rounds, draft.order, room) };
+  return {
+    turns,
+    after,
+    toCome: picksToCome(after, draft.rounds, draft.order, room, owners),
+    teamOf,
+    originalOf,
+  };
 }
 
 /**
@@ -214,15 +262,14 @@ export async function makeDuePicks(
 ): Promise<void> {
   const draft = await draftOf(tx, league.id);
   if (draft?.status !== "active" || draft.deadline === null) return;
-  const { turns, toCome } = await picksLeft(tx, league, draft);
+  const { toCome, teamOf } = await picksLeft(tx, league, draft);
 
   let left = toCome.length;
   let deadline = draft.deadline;
   let latest = from ?? null;
   let board: Awaited<ReturnType<typeof loadBoard>> | null = null;
   for (const pick of toCome) {
-    const turn = turns[turnOfPick(pick, turns.length, draft.order)];
-    if (!turn) throw new Error(`Draft of league ${league.id} has no team for pick ${pick}`);
+    const turn = teamOf(pick);
     let at: Date;
     if (turn.autopick) at = latest ?? (now < deadline ? now : deadline);
     else if (deadline <= now) at = deadline;

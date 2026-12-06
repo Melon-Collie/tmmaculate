@@ -41,7 +41,14 @@ const OrderSchema = z.enum(["snake", "linear"]).openapi("DraftOrder", {
 const team = z.object({ id: z.number().int(), name: z.string() });
 const pick = z.number().int().openapi({ description: "Counted through the whole draft, from 1." });
 
-const TurnSchema = z.object({ pick, round: z.number().int(), team });
+const TurnSchema = z.object({
+  pick,
+  round: z.number().int(),
+  team,
+  from: team.nullable().openapi({
+    description: "The team the pick started out with, when it was traded. Null otherwise.",
+  }),
+});
 
 const DraftSchema = z
   .object({

@@ -8,9 +8,11 @@ by link, set its scoring rules and bonuses, add and drop NBA players, and lock
 their games into your lineup each week. A commissioner can schedule a season
 of weekly head-to-head matchups, with standings and playoffs, run a
 snake or linear draft with a pick clock, queues, auto-pick and keepers, and
-start the next season when one ends. The
-server can load and keep current NBA teams, players, injuries, games and box
-scores. There are no trades or waivers yet. See the [roadmap](docs/roadmap.md).
+start the next season when one ends. Teams trade players and draft picks,
+with the commissioner or a league vote reviewing trades if the league wants
+that. The server can load and keep current NBA teams, players, injuries,
+games and box scores. There are no waivers yet. See the
+[roadmap](docs/roadmap.md).
 
 ## Run it locally
 

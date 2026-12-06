@@ -307,6 +307,7 @@ function Clock({
   if (!clock) return null;
   const mine = clock.team.id === myTeamId;
   const next = draft.upcoming.slice(0, 5).map((turn) => turn.team.name);
+  const traded = clock.from ? ` with ${clock.from.name}'s pick` : "";
   return (
     <section className={mine ? "clock mine" : "clock"}>
       <p className="muted">
@@ -314,6 +315,7 @@ function Clock({
       </p>
       <p className="week-total" role="status">
         <strong>{mine ? "Your pick" : `${clock.team.name} is on the clock`}</strong>
+        {traded ? <span className="muted">{traded}</span> : null}
       </p>
       <p>
         <span className="time" role="timer" aria-label="Time left">
@@ -666,6 +668,7 @@ function Picks({ draft }: { draft: Draft }) {
           <li key={pick.pick}>
             <span className="muted">
               {pick.round}.{pick.pick - (pick.round - 1) * draft.teams.length} · {pick.team.name}
+              {pick.from ? ` (from ${pick.from.name})` : ""}
             </span>{" "}
             <strong>{pick.player.name}</strong>
             <span className="muted">

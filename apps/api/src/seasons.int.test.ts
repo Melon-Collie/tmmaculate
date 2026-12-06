@@ -14,6 +14,7 @@ import { createLineupService } from "./leagues/lineups.ts";
 import { createMatchupService } from "./leagues/matchups.ts";
 import { createRosterService } from "./leagues/rosters.ts";
 import { createLeagueService } from "./leagues/service.ts";
+import { createTradeService } from "./leagues/trades.ts";
 import { MIGRATIONS_DIR } from "./paths.ts";
 import { TEST_ORIGIN, testBrowser } from "./testing.ts";
 
@@ -45,6 +46,7 @@ const app = createApp({
   lineups: createLineupService(db, now),
   matchups: createMatchupService(db, now),
   draft: createDraftService(db, now),
+  trades: createTradeService(db, now),
 });
 
 /** Ten made-up players, best first: what each scored in the one game so far. */

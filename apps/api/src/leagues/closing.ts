@@ -22,7 +22,8 @@ import {
 import { hasPicksDue, makeDuePicks } from "./drafting.ts";
 import { advancePlayoffs } from "./playoffs.ts";
 import { fillOpenSlots, SLOT_ORDER, toPosition } from "./positions.ts";
-import { addDays, lastClosedWeek, lastDayOf, weekOf } from "./weeks.ts";
+import { hasTradesDue, tradesDue } from "./trading.ts";
+import { addDays, closesAt, lastClosedWeek, lastDayOf, weekOf } from "./weeks.ts";
 
 const EASTERN_DAY = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" });
 
@@ -53,10 +54,15 @@ export async function hasWeeksToClose(
 
 /**
  * Brings the league up to date before anything is read from it: closes its
- * due weeks and makes its due draft picks.
+ * due weeks, makes its due draft picks and carries out the trades whose
+ * review has run out.
  */
 export async function settle(db: Db, league: LeagueRow, now: Date): Promise<void> {
-  if (!(await hasWeeksToClose(db, league, now)) && !(await hasPicksDue(db, league.id, now))) {
+  if (
+    !(await hasWeeksToClose(db, league, now)) &&
+    !(await hasPicksDue(db, league.id, now)) &&
+    !(league.endedAt === null && (await hasTradesDue(db, league.id, now)))
+  ) {
     return;
   }
   await db.transaction(async (tx) => {
@@ -72,6 +78,10 @@ export async function settle(db: Db, league: LeagueRow, now: Date): Promise<void
  * Draft picks that are due are made first. A pick puts a player on a roster
  * as of its own deadline, and a close only counts games a player was on the
  * team for, so the two come out right in whichever order they fell.
+ *
+ * Trades whose review has run out are carried out in between: one that was
+ * due before a week closed moves its players first, so the week's empty
+ * slots are filled from the rosters as they stood.
  */
 export async function closeDueWeeks(tx: Tx, league: LeagueRow, now: Date): Promise<void> {
   // A league whose next season has started is history: its weeks were closed
@@ -86,9 +96,12 @@ export async function closeDueWeeks(tx: Tx, league: LeagueRow, now: Date): Promi
   let week = latest?.week ? addDays(latest.week, 7) : firstWeekOf(league);
   const earliest = addDays(due, -7 * (MAX_WEEKS_AT_ONCE - 1));
   if (week < earliest) week = earliest;
+  const trades = await tradesDue(tx, league, now);
   for (; week <= due; week = addDays(week, 7)) {
+    await trades.carryOutUntil(closesAt(week));
     await closeWeek(tx, league, week);
   }
+  await trades.carryOutUntil(now);
 }
 
 async function closeWeek(tx: Tx, league: LeagueRow, week: string): Promise<void> {
