@@ -1,0 +1,561 @@
+// A league's feed: reading it, and what its members add to it, which is
+// posts, comments and reactions. What happens in the league is written into
+// it where it happens (see feeditems.ts).
+//
+// Nothing here changes a roster or a score, so it takes no lock: a comment
+// and a trade can go on side by side. A season that is over can still be
+// read, and nothing more can be written in it.
+import { and, asc, desc, eq, inArray, isNull, lt, or } from "drizzle-orm";
+import type {
+  FeedAuthor,
+  FeedComment,
+  FeedDraftRound,
+  FeedItem,
+  FeedMatchup,
+  FeedMove,
+  FeedReaction,
+  FeedTrade,
+  LeagueFeed,
+} from "../contract.ts";
+import type { Db } from "../db/client.ts";
+import {
+  draftPicks,
+  drafts,
+  draftTeams,
+  fantasyTeams,
+  feedComments,
+  feedItems,
+  feedReactions,
+  type leagues,
+  matchups,
+  players,
+  rosterMoves,
+  schedules,
+  trades,
+  users,
+} from "../db/schema.ts";
+import { LeagueError, requireMember, seasonOver, type Viewer } from "./access.ts";
+import { roundsFor } from "./bracket.ts";
+import { settle } from "./closing.ts";
+import { roundOfPick } from "./draftpicks.ts";
+import { decided, frozenScores } from "./playoffs.ts";
+import { tradeSides } from "./trades.ts";
+
+type LeagueRow = typeof leagues.$inferSelect;
+type ItemRow = typeof feedItems.$inferSelect;
+
+export const MAX_POST_LENGTH = 2000;
+export const MAX_COMMENT_LENGTH = 1000;
+export const FEED_PAGE = 20;
+export const MAX_FEED_PAGE = 50;
+/** How many of an item's comments the feed shows; the item on its own has them all. */
+export const COMMENTS_SHOWN = 3;
+/** An item takes no more comments than this. */
+export const MAX_COMMENTS = 500;
+/** How many different emoji one item or comment can have on it. */
+export const MAX_EMOJI = 20;
+
+/** What everyone may know of a trade's end. An offer nobody accepted never gets here. */
+const TRADE_STATES = ["accepted", "completed", "rejected", "vetoed", "void"] as const;
+
+const DAY = 24 * 60 * 60 * 1000;
+
+/** Where a page of the feed ends: the time and id of its last item. */
+const CURSOR = /^(\d{1,15})-(\d{1,10})$/;
+export const isCursor = (text: string) => CURSOR.test(text);
+const cursorOf = (row: ItemRow) => `${row.at.getTime()}-${row.id}`;
+
+const noSuchItem = () => new LeagueError("not_found", "No such item in this league's feed.");
+const noSuchComment = () => new LeagueError("not_found", "No such comment in this league's feed.");
+
+/** What a reaction is put on. */
+export type ReactionTarget = { itemId: number } | { commentId: number };
+
+export type FeedService = ReturnType<typeof createFeedService>;
+
+export function createFeedService(db: Db, now: () => Date = () => new Date()) {
+  /** The league, for a member who is about to write in its feed. */
+  async function forWriting(leagueId: number, viewer: Viewer) {
+    const member = await requireMember(db, leagueId, viewer);
+    if (member.league.endedAt) throw seasonOver();
+    return member;
+  }
+
+  async function itemRow(leagueId: number, itemId: number): Promise<ItemRow> {
+    const [row] = await db
+      .select()
+      .from(feedItems)
+      .where(and(eq(feedItems.id, itemId), eq(feedItems.leagueId, leagueId)));
+    if (!row) throw noSuchItem();
+    return row;
+  }
+
+  /** A comment and the item it is under, if that item is in this league's feed. */
+  async function commentRow(leagueId: number, commentId: number) {
+    const [row] = await db
+      .select({ comment: feedComments, item: feedItems })
+      .from(feedComments)
+      .innerJoin(feedItems, eq(feedItems.id, feedComments.itemId))
+      .where(and(eq(feedComments.id, commentId), eq(feedItems.leagueId, leagueId)));
+    if (!row) throw noSuchComment();
+    return row;
+  }
+
+  /**
+   * Feed items as the API gives them, in the order of `rows`. With
+   * `commentsShown` each has only its latest comments; without, all of them.
+   */
+  async function describe(
+    league: LeagueRow,
+    viewer: Viewer,
+    rows: readonly ItemRow[],
+    commentsShown?: number,
+  ): Promise<FeedItem[]> {
+    if (rows.length === 0) return [];
+    const ids = rows.map((row) => row.id);
+    const live = league.endedAt === null;
+    const isCommissioner = league.commissionerId === viewer.id;
+    const idsOf = (pick: (row: ItemRow) => number | null) => rows.flatMap((row) => pick(row) ?? []);
+
+    const teams = await db
+      .select({ id: fantasyTeams.id, name: fantasyTeams.name, ownerId: fantasyTeams.ownerId })
+      .from(fantasyTeams)
+      .where(eq(fantasyTeams.leagueId, league.id));
+    const named = (teamId: number) => ({
+      id: teamId,
+      name: teams.find((team) => team.id === teamId)?.name ?? "",
+    });
+
+    // Comments: every id first, which gives the counts, then the ones to show in full.
+    const everyComment = await db
+      .select({ id: feedComments.id, itemId: feedComments.itemId })
+      .from(feedComments)
+      .where(inArray(feedComments.itemId, ids))
+      .orderBy(asc(feedComments.id));
+    const commentIdsOf = (itemId: number) =>
+      everyComment.filter((comment) => comment.itemId === itemId).map((comment) => comment.id);
+    const shownIds = ids.flatMap((itemId) => {
+      const all = commentIdsOf(itemId);
+      return commentsShown === undefined ? all : all.slice(-commentsShown);
+    });
+    const comments =
+      shownIds.length === 0
+        ? []
+        : await db
+            .select()
+            .from(feedComments)
+            .where(inArray(feedComments.id, shownIds))
+            .orderBy(asc(feedComments.id));
+
+    const reactions = await db
+      .select({
+        itemId: feedReactions.itemId,
+        commentId: feedReactions.commentId,
+        userId: feedReactions.userId,
+        emoji: feedReactions.emoji,
+      })
+      .from(feedReactions)
+      .where(inArray(feedReactions.itemId, ids))
+      .orderBy(asc(feedReactions.id));
+
+    const people = new Set([
+      ...rows.flatMap((row) => row.authorId ?? []),
+      ...comments.map((comment) => comment.authorId),
+      ...reactions.map((reaction) => reaction.userId),
+    ]);
+    const names =
+      people.size === 0
+        ? []
+        : await db
+            .select({ id: users.id, name: users.name })
+            .from(users)
+            .where(inArray(users.id, [...people]));
+    const nameOf = (userId: string) => names.find((user) => user.id === userId)?.name ?? "";
+    const author = (userId: string): FeedAuthor => {
+      const team = teams.find((candidate) => candidate.ownerId === userId);
+      return {
+        id: userId,
+        name: nameOf(userId),
+        team: team ? { id: team.id, name: team.name } : null,
+      };
+    };
+    const canRemove = (authorId: string | null) =>
+      live && (isCommissioner || authorId === viewer.id);
+
+    /** The emoji on an item (`commentId` null) or on one of its comments, first used first. */
+    const reactionsOn = (itemId: number, commentId: number | null): FeedReaction[] => {
+      const byEmoji = new Map<string, FeedReaction>();
+      for (const reaction of reactions) {
+        if (reaction.itemId !== itemId || reaction.commentId !== commentId) continue;
+        const so = byEmoji.get(reaction.emoji) ?? {
+          emoji: reaction.emoji,
+          count: 0,
+          mine: false,
+          names: [],
+        };
+        so.count += 1;
+        so.mine ||= reaction.userId === viewer.id;
+        so.names.push(nameOf(reaction.userId));
+        byEmoji.set(reaction.emoji, so);
+      }
+      return [...byEmoji.values()];
+    };
+    const commentsOn = (itemId: number): FeedComment[] =>
+      comments
+        .filter((comment) => comment.itemId === itemId)
+        .map((comment) => ({
+          id: comment.id,
+          author: author(comment.authorId),
+          body: comment.body,
+          at: comment.createdAt.toISOString(),
+          reactions: reactionsOn(itemId, comment.id),
+          canRemove: canRemove(comment.authorId),
+        }));
+
+    // Moves: the rows that point at an item. A claim's drop shares its item.
+    const moveItems = rows.filter((row) => row.kind === "move").map((row) => row.id);
+    const moves =
+      moveItems.length === 0
+        ? []
+        : await db
+            .select({
+              itemId: rosterMoves.feedItemId,
+              kind: rosterMoves.kind,
+              teamId: rosterMoves.teamId,
+              teamName: rosterMoves.teamName,
+              bid: rosterMoves.bid,
+              byCommissioner: rosterMoves.byCommissioner,
+              playerId: players.id,
+              playerName: players.fullName,
+            })
+            .from(rosterMoves)
+            .innerJoin(players, eq(players.id, rosterMoves.playerId))
+            .where(inArray(rosterMoves.feedItemId, moveItems))
+            .orderBy(asc(rosterMoves.id));
+    const moveOf = (itemId: number): FeedMove | null => {
+      const mine = moves.filter((move) => move.itemId === itemId);
+      const drop = mine.find((move) => move.kind === "drop");
+      const main = mine.find((move) => move.kind !== "drop") ?? drop;
+      if (!main || main.kind === "trade") return null;
+      return {
+        kind: main.kind,
+        team: { id: main.teamId, name: main.teamName },
+        player: { id: main.playerId, name: main.playerName },
+        dropped: drop && drop !== main ? { id: drop.playerId, name: drop.playerName } : null,
+        bid: main.bid,
+        byCommissioner: main.byCommissioner,
+      };
+    };
+
+    const tradeIds = idsOf((row) => row.tradeId);
+    const tradeRows =
+      tradeIds.length === 0
+        ? []
+        : await db.select().from(trades).where(inArray(trades.id, tradeIds));
+    const sides = tradeRows.length === 0 ? null : await tradeSides(db, league, tradeRows);
+    const tradeOf = (tradeId: number): FeedTrade | null => {
+      const row = tradeRows.find((trade) => trade.id === tradeId);
+      const status = TRADE_STATES.find((state) => state === row?.status);
+      if (!row || !sides || !status) return null;
+      return {
+        id: row.id,
+        status,
+        from: sides.side(row.id, row.fromTeamId),
+        to: sides.side(row.id, row.toTeamId),
+        review: row.review,
+        reviewEndsAt: row.reviewEndsAt?.toISOString() ?? null,
+      };
+    };
+
+    // Matchups: only ones whose week has closed are in the feed, so every
+    // score is a frozen one.
+    const matchupIds = idsOf((row) => row.matchupId);
+    const matchupRows =
+      matchupIds.length === 0
+        ? []
+        : await db.select().from(matchups).where(inArray(matchups.id, matchupIds));
+    const [schedule] =
+      matchupRows.length === 0
+        ? []
+        : await db.select().from(schedules).where(eq(schedules.leagueId, league.id));
+    const scoreOf = matchupRows.length === 0 ? null : await frozenScores(db, league.id);
+    const matchupOf = (matchupId: number): FeedMatchup | null => {
+      const row = matchupRows.find((matchup) => matchup.id === matchupId);
+      if (!row || !schedule || !scoreOf) return null;
+      const side = (teamId: number, seed: number | null) => ({
+        team: named(teamId),
+        score: scoreOf(teamId, row.week).total / 100,
+        seed,
+      });
+      const lead =
+        scoreOf(row.homeTeamId, row.week).total - scoreOf(row.awayTeamId, row.week).total;
+      return {
+        id: row.id,
+        kind: row.kind,
+        home: side(row.homeTeamId, row.homeSeed),
+        away: side(row.awayTeamId, row.awaySeed),
+        ...(row.kind === "regular"
+          ? { winner: lead > 0 ? "home" : lead < 0 ? "away" : "tie", tiebreak: null }
+          : decided(row, scoreOf)),
+        week: {
+          number:
+            Math.round((Date.parse(row.week) - Date.parse(schedule.firstWeek)) / (7 * DAY)) + 1,
+          start: row.week,
+          playoff:
+            row.round === null
+              ? null
+              : { round: row.round, rounds: roundsFor(schedule.playoffTeams) },
+        },
+      };
+    };
+
+    const hasRounds = rows.some((row) => row.kind === "draft_round");
+    const [draft] = hasRounds
+      ? await db.select().from(drafts).where(eq(drafts.leagueId, league.id))
+      : [];
+    const drafting = hasRounds
+      ? await db
+          .select({ teamId: draftTeams.teamId })
+          .from(draftTeams)
+          .where(eq(draftTeams.leagueId, league.id))
+      : [];
+    const picks = hasRounds
+      ? await db
+          .select({
+            pick: draftPicks.pick,
+            teamId: draftPicks.teamId,
+            auto: draftPicks.auto,
+            playerId: players.id,
+            playerName: players.fullName,
+          })
+          .from(draftPicks)
+          .innerJoin(players, eq(players.id, draftPicks.playerId))
+          .where(eq(draftPicks.leagueId, league.id))
+          .orderBy(asc(draftPicks.pick))
+      : [];
+    const roundOf = (round: number): FeedDraftRound | null => {
+      if (!draft) return null;
+      return {
+        round,
+        rounds: draft.rounds,
+        picks: picks
+          .filter((pick) => roundOfPick(pick.pick, drafting.length) === round)
+          .map((pick) => ({
+            pick: pick.pick,
+            team: named(pick.teamId),
+            player: { id: pick.playerId, name: pick.playerName },
+            auto: pick.auto,
+          })),
+      };
+    };
+
+    // An item whose subject cannot be found says nothing, so it is left out.
+    const itemOf = (row: ItemRow): FeedItem | null => {
+      const base = {
+        id: row.id,
+        at: row.at.toISOString(),
+        reactions: reactionsOn(row.id, null),
+        commentCount: commentIdsOf(row.id).length,
+        comments: commentsOn(row.id),
+      };
+      switch (row.kind) {
+        case "post": {
+          if (row.authorId === null || row.body === null) return null;
+          const post = {
+            author: author(row.authorId),
+            body: row.body,
+            canRemove: canRemove(row.authorId),
+          };
+          return { ...base, kind: "post", post };
+        }
+        case "move": {
+          const move = moveOf(row.id);
+          return move && { ...base, kind: "move", move };
+        }
+        case "trade": {
+          const trade = row.tradeId === null ? null : tradeOf(row.tradeId);
+          return trade && { ...base, kind: "trade", trade };
+        }
+        case "matchup": {
+          const matchup = row.matchupId === null ? null : matchupOf(row.matchupId);
+          return matchup && { ...base, kind: "matchup", matchup };
+        }
+        case "draft_round": {
+          const draftRound = row.round === null ? null : roundOf(row.round);
+          return draftRound && { ...base, kind: "draft_round", draftRound };
+        }
+      }
+    };
+    return rows.flatMap((row) => itemOf(row) ?? []);
+  }
+
+  /** One item with every comment, as the answer to a change made to it. */
+  async function whole(league: LeagueRow, viewer: Viewer, itemId: number): Promise<FeedItem> {
+    const [item] = await describe(league, viewer, [await itemRow(league.id, itemId)]);
+    if (!item) throw noSuchItem();
+    return item;
+  }
+
+  return {
+    /**
+     * A page of the league's feed, newest first. `before` is the `nextBefore`
+     * of the page that came before it.
+     */
+    async list(
+      viewer: Viewer,
+      leagueId: number,
+      {
+        before,
+        limit = FEED_PAGE,
+      }: { before?: string | undefined; limit?: number | undefined } = {},
+    ): Promise<LeagueFeed> {
+      const { league } = await requireMember(db, leagueId, viewer);
+      // What was due by now belongs in the feed: a week that closed, a trade
+      // whose review ran out, a claim that was settled.
+      await settle(db, league, now());
+      const [, time, id] = (before && CURSOR.exec(before)) || [];
+      const from = time && id ? { at: new Date(Number(time)), id: Number(id) } : null;
+      const size = Math.min(Math.max(limit, 1), MAX_FEED_PAGE);
+      const rows = await db
+        .select()
+        .from(feedItems)
+        .where(
+          and(
+            eq(feedItems.leagueId, leagueId),
+            from
+              ? or(
+                  lt(feedItems.at, from.at),
+                  and(eq(feedItems.at, from.at), lt(feedItems.id, from.id)),
+                )
+              : undefined,
+          ),
+        )
+        .orderBy(desc(feedItems.at), desc(feedItems.id))
+        .limit(size + 1);
+      const page = rows.slice(0, size);
+      const last = page.at(-1);
+      return {
+        items: await describe(league, viewer, page, COMMENTS_SHOWN),
+        nextBefore: rows.length > size && last ? cursorOf(last) : null,
+        canWrite: league.endedAt === null,
+      };
+    },
+
+    /** One item of the feed with all of its comments. */
+    async item(viewer: Viewer, leagueId: number, itemId: number): Promise<FeedItem> {
+      const { league } = await requireMember(db, leagueId, viewer);
+      await settle(db, league, now());
+      return whole(league, viewer, itemId);
+    },
+
+    /** Writes something for the whole league to read. */
+    async post(viewer: Viewer, leagueId: number, body: string): Promise<FeedItem> {
+      const { league } = await forWriting(leagueId, viewer);
+      const [row] = await db
+        .insert(feedItems)
+        .values({ leagueId, kind: "post", at: now(), authorId: viewer.id, body })
+        .returning();
+      if (!row) throw new Error("The post was not written");
+      return whole(league, viewer, row.id);
+    },
+
+    /**
+     * Takes a post away, with everything under it: whoever wrote it can, and
+     * the commissioner. What happened in the league cannot be removed.
+     */
+    async removePost(viewer: Viewer, leagueId: number, itemId: number): Promise<void> {
+      const { isCommissioner } = await forWriting(leagueId, viewer);
+      const row = await itemRow(leagueId, itemId);
+      if (row.kind !== "post") {
+        throw new LeagueError("conflict", "Only a post can be removed from the feed.");
+      }
+      if (row.authorId !== viewer.id && !isCommissioner) {
+        throw new LeagueError(
+          "forbidden",
+          "Only whoever wrote a post, or the commissioner, can remove it.",
+        );
+      }
+      await db.delete(feedItems).where(eq(feedItems.id, itemId));
+    },
+
+    /** Writes a comment under an item. */
+    async comment(
+      viewer: Viewer,
+      leagueId: number,
+      itemId: number,
+      body: string,
+    ): Promise<FeedItem> {
+      const { league } = await forWriting(leagueId, viewer);
+      await itemRow(leagueId, itemId);
+      const written = await db.$count(feedComments, eq(feedComments.itemId, itemId));
+      if (written >= MAX_COMMENTS) {
+        throw new LeagueError(
+          "conflict",
+          `This already has ${MAX_COMMENTS} comments, the most one item takes.`,
+        );
+      }
+      await db.insert(feedComments).values({ itemId, authorId: viewer.id, body, createdAt: now() });
+      return whole(league, viewer, itemId);
+    },
+
+    /** Takes a comment away: whoever wrote it can, and the commissioner. */
+    async removeComment(viewer: Viewer, leagueId: number, commentId: number): Promise<FeedItem> {
+      const { league, isCommissioner } = await forWriting(leagueId, viewer);
+      const { comment } = await commentRow(leagueId, commentId);
+      if (comment.authorId !== viewer.id && !isCommissioner) {
+        throw new LeagueError(
+          "forbidden",
+          "Only whoever wrote a comment, or the commissioner, can remove it.",
+        );
+      }
+      await db.delete(feedComments).where(eq(feedComments.id, commentId));
+      return whole(league, viewer, comment.itemId);
+    },
+
+    /**
+     * Puts an emoji on an item or a comment, or takes the viewer's own one
+     * off again. Doing either twice changes nothing more.
+     */
+    async react(
+      viewer: Viewer,
+      leagueId: number,
+      target: ReactionTarget,
+      emoji: string,
+      on: boolean,
+    ): Promise<FeedItem> {
+      const { league } = await forWriting(leagueId, viewer);
+      const commentId = "commentId" in target ? target.commentId : null;
+      const itemId =
+        "commentId" in target
+          ? (await commentRow(leagueId, target.commentId)).comment.itemId
+          : (await itemRow(leagueId, target.itemId)).id;
+      const there = and(
+        eq(feedReactions.itemId, itemId),
+        commentId === null
+          ? isNull(feedReactions.commentId)
+          : eq(feedReactions.commentId, commentId),
+      );
+      if (on) {
+        const used = await db
+          .selectDistinct({ emoji: feedReactions.emoji })
+          .from(feedReactions)
+          .where(there);
+        if (used.length >= MAX_EMOJI && !used.some((one) => one.emoji === emoji)) {
+          throw new LeagueError(
+            "conflict",
+            `This already has ${MAX_EMOJI} different reactions. Pick one of those.`,
+          );
+        }
+        await db
+          .insert(feedReactions)
+          .values({ itemId, commentId, userId: viewer.id, emoji, createdAt: now() })
+          .onConflictDoNothing();
+      } else {
+        await db
+          .delete(feedReactions)
+          .where(and(there, eq(feedReactions.userId, viewer.id), eq(feedReactions.emoji, emoji)));
+      }
+      return whole(league, viewer, itemId);
+    },
+  };
+}

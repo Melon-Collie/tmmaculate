@@ -110,6 +110,16 @@ Left for when they are needed:
   the league into it.
 - Left: records across seasons, and a draft order from last season's finish.
 
+## 5b. League feed (started)
+
+- Done: a feed per league of roster moves, trades, matchup results and draft
+  rounds, with posts any member can write.
+- Done: comments on anything in the feed, and reactions with any emoji on
+  items and on comments. The commissioner can remove a comment or a post.
+- Left: replies to a comment, editing, mentions and pictures.
+- Left: an email or a notification when someone comments on your move or
+  answers you.
+
 ## 6. Public API
 
 - Personal API tokens and rate limits.

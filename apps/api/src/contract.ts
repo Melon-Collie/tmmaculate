@@ -856,3 +856,129 @@ export interface ClaimChanges {
   dropPlayerId?: number | null | undefined;
   bid?: number | undefined;
 }
+
+/** Someone who wrote in a league's feed. */
+export interface FeedAuthor {
+  id: string;
+  name: string;
+  /** Their team in the league. Null when they no longer have one. */
+  team: { id: number; name: string } | null;
+}
+
+/** One emoji on a feed item or a comment, and who put it there. */
+export interface FeedReaction {
+  emoji: string;
+  count: number;
+  /** Whether the person asking is one of them. */
+  mine: boolean;
+  /** The people who reacted with it, the first to do so first. */
+  names: string[];
+}
+
+export interface FeedComment {
+  id: number;
+  author: FeedAuthor;
+  body: string;
+  at: string;
+  reactions: FeedReaction[];
+  /** Whether the person asking may remove it: they wrote it, or they are the commissioner. */
+  canRemove: boolean;
+}
+
+/** Something a member wrote for the whole league. */
+export interface FeedPost {
+  author: FeedAuthor;
+  body: string;
+  /** Whether the person asking may remove it: they wrote it, or they are the commissioner. */
+  canRemove: boolean;
+}
+
+/** A team adding, dropping or claiming a player. */
+export interface FeedMove {
+  kind: "add" | "drop" | "claim";
+  /** The team, as it was called then. Its id is null once it has left the league. */
+  team: { id: number | null; name: string };
+  player: { id: number; name: string };
+  /** For a claim that named one: the player released to make room. */
+  dropped: { id: number; name: string } | null;
+  /** For a claim won with a bid: what the team paid. */
+  bid: number | null;
+  /** True when the commissioner made the move for someone else's team. */
+  byCommissioner: boolean;
+}
+
+/** A trade two teams agreed on. An offer nobody has accepted is not in the feed. */
+export interface FeedTrade {
+  id: number;
+  /**
+   * "accepted" while it waits for its review. "void" means it could not be
+   * carried out in the end; why is for its two teams only.
+   */
+  status: "accepted" | "completed" | "rejected" | "vetoed" | "void";
+  /** The team that proposed it. */
+  from: TradeSide;
+  to: TradeSide;
+  review: TradeReview | null;
+  /** For a trade the league reviews: when it goes through unless it is voted down first. */
+  reviewEndsAt: string | null;
+}
+
+/** The result of a matchup whose week has closed. */
+export interface FeedMatchup extends Matchup {
+  /** The week it was played in. */
+  week: {
+    /** 1 for the season's first week. */
+    number: number;
+    /** The Monday, `YYYY-MM-DD`. */
+    start: string;
+    /** Which playoff round the week is, of how many. Null in the regular season. */
+    playoff: { round: number; rounds: number } | null;
+  };
+}
+
+/** A round of the draft, as far as it has been picked. */
+export interface FeedDraftRound {
+  round: number;
+  /** How many rounds the draft has. */
+  rounds: number;
+  picks: {
+    /** Counted through the whole draft, from 1. */
+    pick: number;
+    team: { id: number; name: string };
+    player: { id: number; name: string };
+    /** Made for the team: its time ran out, or it has auto-pick on. */
+    auto: boolean;
+  }[];
+}
+
+export type FeedKind = "post" | "move" | "trade" | "matchup" | "draft_round";
+
+/**
+ * One entry in a league's feed: something that happened, or something a
+ * member wrote. Everyone in the league can comment on it and react to it.
+ */
+export type FeedItem = {
+  id: number;
+  /** When it happened. A trade moves up when it ends, and a draft round with every pick. */
+  at: string;
+  reactions: FeedReaction[];
+  /** How many comments it has in all. */
+  commentCount: number;
+  /** Oldest first. In the feed only the latest few; the item on its own has them all. */
+  comments: FeedComment[];
+} & (
+  | { kind: "post"; post: FeedPost }
+  | { kind: "move"; move: FeedMove }
+  | { kind: "trade"; trade: FeedTrade }
+  | { kind: "matchup"; matchup: FeedMatchup }
+  | { kind: "draft_round"; draftRound: FeedDraftRound }
+);
+
+export interface LeagueFeed {
+  /** Newest first. */
+  items: FeedItem[];
+  /** What to ask for as `before` to get the items after these. Null when there are no more. */
+  nextBefore: string | null;
+  /** Whether the person asking can post, comment and react. False once the season is over. */
+  canWrite: boolean;
+}

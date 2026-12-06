@@ -15,6 +15,7 @@ import {
   rosterPlayers,
   waiverClaims,
 } from "../db/schema.ts";
+import { moveItem } from "./feeditems.ts";
 import { isPromised, voidBrokenTrades } from "./trading.ts";
 import { putOnWaivers, runAtOrBefore, takeOffWaivers, waiverClock } from "./waiverwire.ts";
 
@@ -201,6 +202,7 @@ export async function settleClaims(tx: Tx, league: LeagueRow, at: Date): Promise
       actorId: claim.createdBy,
       byCommissioner: false,
       createdAt: at,
+      feedItemId: await moveItem(tx, league.id, at),
     };
     if (claim.dropPlayerId !== null) {
       await tx

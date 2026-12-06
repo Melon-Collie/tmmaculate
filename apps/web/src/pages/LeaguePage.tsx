@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { api, type League } from "../api.ts";
+import { Feed } from "../feed.tsx";
 import { describeWeek, formatPoints } from "../lineups.ts";
 import { MatchupList, useSchedule, weekName } from "../matchups.tsx";
 import { ScoringTable } from "../scoring.tsx";
@@ -111,7 +112,8 @@ function InviteLink({ league, canReset }: { league: League; canReset: boolean })
   );
 }
 
-const when = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
+/** How much of the feed the league page shows before sending the reader to the rest. */
+const FEED_TOP = 5;
 
 /** The way to the league's trades, saying how many of them wait for the viewer. */
 function TradesLink({ leagueId }: { leagueId: number }) {
@@ -141,36 +143,6 @@ function WaiversLink({ leagueId }: { leagueId: number }) {
     <Link className="button" to={`/leagues/${leagueId}/waivers`}>
       Waivers{waiting > 0 ? ` (${waiting})` : ""}
     </Link>
-  );
-}
-
-const MOVE_VERBS = { add: "added", drop: "dropped", trade: "got", claim: "claimed" } as const;
-
-/** The league's latest adds, drops, claims and traded players. Nothing at all before the first one. */
-function RecentMoves({ leagueId }: { leagueId: number }) {
-  const moves = useQuery({
-    queryKey: ["league", leagueId, "moves"],
-    queryFn: () => api.moves(leagueId),
-  });
-  if (!moves.data || moves.data.length === 0) return null;
-  return (
-    <section>
-      <h2>Recent moves</h2>
-      <ul className="moves">
-        {moves.data.slice(0, 10).map((move) => (
-          <li key={move.id}>
-            <strong>{move.teamName}</strong> {MOVE_VERBS[move.kind]} {move.player.name}
-            {move.kind === "trade" ? ` from ${move.fromTeamName ?? "another team"} in a trade` : ""}
-            {move.kind === "claim" && move.bid !== null ? ` for $${move.bid}` : ""}
-            <span className="muted">
-              {" · "}
-              {when.format(new Date(move.at))}
-              {move.byCommissioner ? " · by the commissioner" : ""}
-            </span>
-          </li>
-        ))}
-      </ul>
-    </section>
   );
 }
 
@@ -480,7 +452,10 @@ export function LeaguePage() {
 
       {ended ? null : <ThisWeek leagueId={leagueId} isCommissioner={isCommissioner} />}
 
-      <RecentMoves leagueId={leagueId} />
+      <section>
+        <h2>League feed</h2>
+        <Feed leagueId={leagueId} top={FEED_TOP} />
+      </section>
 
       {hasSchedule || ended ? null : <InviteLink league={league.data} canReset={isCommissioner} />}
 

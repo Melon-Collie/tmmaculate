@@ -17,7 +17,15 @@ import {
   type leagues,
   rosterPlayers,
 } from "../db/schema.ts";
-import { automaticPick, pickOfTurn, picksToCome, rankProspects, turnOfPick } from "./draftpicks.ts";
+import {
+  automaticPick,
+  pickOfTurn,
+  picksToCome,
+  rankProspects,
+  roundOfPick,
+  turnOfPick,
+} from "./draftpicks.ts";
+import { pickMade } from "./feeditems.ts";
 import { allPlayers } from "./players.ts";
 import { setWaiverOrder } from "./waiverwire.ts";
 
@@ -197,6 +205,8 @@ export async function releaseAllButKeepers(tx: Tx, league: LeagueRow): Promise<v
 
 export interface NewPick {
   pick: number;
+  /** The round it is in, which is where the league's feed tells of it. */
+  round: number;
   teamId: number;
   playerId: number;
   auto: boolean;
@@ -207,8 +217,9 @@ export interface NewPick {
 
 /** Records a pick: the player joins the team and leaves every wish list. */
 export async function writePick(tx: Tx, leagueId: number, pick: NewPick): Promise<void> {
-  const { at, ...row } = pick;
+  const { at, round, ...row } = pick;
   await tx.insert(draftPicks).values({ leagueId, ...row, pickedAt: at });
+  await pickMade(tx, leagueId, round, at);
   await tx
     .insert(rosterPlayers)
     .values({ leagueId, teamId: pick.teamId, playerId: pick.playerId, acquiredAt: at });
@@ -286,6 +297,7 @@ export async function makeDuePicks(
     }
     await writePick(tx, league.id, {
       pick,
+      round: roundOfPick(pick, turns.length),
       teamId: turn.teamId,
       playerId: choice.id,
       auto: true,

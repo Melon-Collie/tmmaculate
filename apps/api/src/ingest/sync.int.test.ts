@@ -271,6 +271,34 @@ describe("syncBoxScore", () => {
     expect(rows.every((row) => row.isFinal)).toBe(true);
   });
 
+  it("settles a line the provider took out of the box score before the game ended", async () => {
+    const { provider, state } = fakeProvider();
+    const gameId = await syncedGame(provider);
+    // At tip-off the box score lists Devon, who is not playing tonight.
+    const inactive = { ...line("p-dev", "Devon Sample", "t-bos", {}), starter: false };
+    state.box.status = "live";
+    state.box.players.push({ ...inactive, didNotPlay: true, minutes: null });
+    expect(await syncBoxScore(db, provider, gameId)).toMatchObject({ lines: 3, changed: 3 });
+
+    // By the end he is gone from it. His line stays as it was, and is final like the others.
+    state.box.status = "final";
+    state.box.players.pop();
+    expect(await syncBoxScore(db, provider, gameId)).toMatchObject({
+      lines: 2,
+      changed: 0,
+      corrections: 0,
+    });
+    const devon = await playerNamed("Devon Sample");
+    const rows = await db.select().from(playerGameStats);
+    expect(rows).toHaveLength(3);
+    expect(rows.every((row) => row.isFinal)).toBe(true);
+    expect(rows.find((row) => row.playerId === devon.id)).toMatchObject({
+      didNotPlay: true,
+      stats: {},
+    });
+    expect(await db.select().from(statCorrections)).toHaveLength(0);
+  });
+
   it("logs a correction when a final line changes, with the values before and after", async () => {
     const { provider, state } = fakeProvider();
     const gameId = await syncedGame(provider);

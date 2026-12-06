@@ -1,6 +1,7 @@
 // Shared by tests. Not used by the app.
 import type { AppDeps } from "./app.ts";
 import type { DraftService } from "./leagues/draft.ts";
+import type { FeedService } from "./leagues/feed.ts";
 import type { LineupService } from "./leagues/lineups.ts";
 import type { MatchupService } from "./leagues/matchups.ts";
 import type { RosterService } from "./leagues/rosters.ts";
@@ -36,6 +37,7 @@ export function signedOutDeps(): Omit<AppDeps, "pingDb"> {
     draft: refusing<DraftService>("draft"),
     trades: refusing<TradeService>("trades"),
     waivers: refusing<WaiverService>("waivers"),
+    feed: refusing<FeedService>("feed"),
   };
 }
 

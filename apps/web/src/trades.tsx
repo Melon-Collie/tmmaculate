@@ -1,5 +1,5 @@
 // How trades and draft picks are worded, wherever they appear.
-import type { TradePick, TradeReview } from "./api.ts";
+import type { TradePick, TradeReview, TradeSide } from "./api.ts";
 import { seasonName } from "./seasons.ts";
 
 /** "2027-28 round 1 pick", with whose it was when that is not who has it. */
@@ -27,3 +27,46 @@ export function reviewRule(review: TradeReview, hours: number): string {
 }
 
 export const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
+
+function Side({ side }: { side: TradeSide }) {
+  const given = [
+    ...side.players.map((player) => ({
+      key: `p${player.id}`,
+      name: player.name,
+      facts: [player.position, player.nbaTeam].filter(Boolean).join(" · "),
+    })),
+    ...side.picks.map((pick) => ({
+      key: `${pick.season}-${pick.round}-${pick.originalTeam.id}`,
+      name: pickLabel(pick, side.team.id),
+      facts: "",
+    })),
+  ];
+  return (
+    <div className="trade-side">
+      <h3>{side.team.name} gives</h3>
+      <ul>
+        {given.map((item) => (
+          <li key={item.key}>
+            <strong>{item.name}</strong>
+            {item.facts ? <span className="muted"> · {item.facts}</span> : null}
+          </li>
+        ))}
+      </ul>
+      {side.drops.length > 0 ? (
+        <p className="muted">
+          and drops {side.drops.map((player) => player.name).join(", ")} to make room
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/** What each team gives in a trade, side by side when there is room. */
+export function TradeSides({ from, to }: { from: TradeSide; to: TradeSide }) {
+  return (
+    <div className="trade-sides">
+      <Side side={from} />
+      <Side side={to} />
+    </div>
+  );
+}

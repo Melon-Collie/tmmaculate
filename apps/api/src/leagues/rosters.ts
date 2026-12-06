@@ -18,6 +18,7 @@ import {
 import { closeDueWeeks, settle } from "./closing.ts";
 import { draftOf, isDrafting, keepersOpen } from "./drafting.ts";
 import { rankProspects } from "./draftpicks.ts";
+import { moveItem } from "./feeditems.ts";
 import { allPlayers } from "./players.ts";
 import { isPromised, voidBrokenTrades } from "./trading.ts";
 import { putOnWaivers, takeOffWaivers, waiverClock } from "./waiverwire.ts";
@@ -221,6 +222,7 @@ export function createRosterService(db: Db, now: () => Date = () => new Date()) 
           actorId: viewer.id,
           byCommissioner,
           createdAt: now(),
+          feedItemId: await moveItem(tx, leagueId, now()),
         });
         return rosterOf(tx, leagueId, teamId);
       });
@@ -266,6 +268,7 @@ export function createRosterService(db: Db, now: () => Date = () => new Date()) 
           actorId: viewer.id,
           byCommissioner,
           createdAt: now(),
+          feedItemId: await moveItem(tx, leagueId, now()),
         });
         await putOnWaivers(tx, league, [playerId], now());
         // An offer with him in it cannot be carried out any more.

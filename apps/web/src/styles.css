@@ -631,3 +631,118 @@ label.check input {
   margin: 0;
   padding-left: 1.5rem;
 }
+
+textarea {
+  width: 100%;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: Canvas;
+  color: CanvasText;
+  font: inherit;
+  font-size: 1rem;
+  resize: vertical;
+}
+
+/* The league's feed: an item, the reactions under it, then its comments. */
+.post-form {
+  max-width: none;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+
+.feed > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem;
+  overflow-wrap: anywhere;
+}
+
+.feed p {
+  margin: 0;
+}
+
+/* What someone wrote keeps its line breaks. */
+.said {
+  white-space: pre-wrap;
+}
+
+.feed-picks {
+  display: grid;
+  gap: 0.15rem;
+  margin: 0;
+  padding-left: 2rem;
+}
+
+.reactions,
+.emoji-tray {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.reactions time {
+  margin-left: auto;
+  font-size: 0.9rem;
+}
+
+/* A small button: an emoji with its count, or a word. */
+.reaction {
+  min-height: 2.25rem;
+  min-width: 2.25rem;
+  padding: 0 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 1.2rem;
+  background: Canvas;
+  color: CanvasText;
+  font: inherit;
+  font-size: 0.95rem;
+  cursor: pointer;
+}
+
+.reaction[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, Canvas);
+  font-weight: 600;
+}
+
+.reaction.danger {
+  color: var(--danger);
+}
+
+.reaction:disabled {
+  cursor: default;
+}
+
+.emoji-tray,
+.comment-form {
+  max-width: none;
+}
+
+.emoji-input {
+  flex: 1 1 6rem;
+  min-width: 6rem;
+  width: auto;
+  min-height: 2.25rem;
+}
+
+.comments {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0.75rem 0 0 0.75rem;
+  border-top: 1px solid var(--border);
+  list-style: none;
+}
+
+.comments > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.3rem;
+}
+
+.comment-form {
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.5rem;
+}

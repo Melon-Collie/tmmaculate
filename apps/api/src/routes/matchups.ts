@@ -34,26 +34,31 @@ const StateSchema = z.enum(["upcoming", "open", "final"]).openapi("WeekState", {
     '"upcoming": the week has not begun. "open": it is being played and scores still move. "final": it has closed and its scores are frozen.',
 });
 
-const KindSchema = z.enum(["regular", "playoff", "third_place"]).openapi("MatchupKind", {
-  description:
-    '"regular" is a regular season week. "playoff" is a bracket game, which knocks its loser out. "third_place" is the game between the semifinal losers.',
-});
+export const MatchupKindSchema = z
+  .enum(["regular", "playoff", "third_place"])
+  .openapi("MatchupKind", {
+    description:
+      '"regular" is a regular season week. "playoff" is a bracket game, which knocks its loser out. "third_place" is the game between the semifinal losers.',
+  });
 
-const winner = z.enum(["home", "away", "tie"]).nullable().openapi({
+export const winner = z.enum(["home", "away", "tie"]).nullable().openapi({
   description:
     "Null until the week has closed. Only a regular season matchup can be a tie: a playoff matchup with equal scores goes to the best single game, then to the better seed.",
 });
-const tiebreak = z.enum(["best_game", "seed"]).nullable().openapi({
+export const tiebreak = z.enum(["best_game", "seed"]).nullable().openapi({
   description: "How a playoff matchup with equal scores was decided.",
 });
 const seed = z.number().int().nullable().openapi({
   description: "The team's playoff seed. Null in the regular season.",
 });
-const playoff = z.object({ round: z.number().int(), rounds: z.number().int() }).nullable().openapi({
-  description: "Which playoff round this is, of how many. Null in the regular season.",
-});
+export const playoff = z
+  .object({ round: z.number().int(), rounds: z.number().int() })
+  .nullable()
+  .openapi({
+    description: "Which playoff round this is, of how many. Null in the regular season.",
+  });
 
-const SideSchema = z.object({
+export const MatchupSideSchema = z.object({
   team: z.object({ id: z.number().int(), name: z.string() }),
   score: z.number().nullable().openapi({
     description: "The team's lineup points for the week. Null until the week begins.",
@@ -75,9 +80,9 @@ const ScheduleSchema = z
             .array(
               z.object({
                 id: z.number().int(),
-                kind: KindSchema,
-                home: SideSchema,
-                away: SideSchema,
+                kind: MatchupKindSchema,
+                home: MatchupSideSchema,
+                away: MatchupSideSchema,
                 winner,
                 tiebreak,
               }),
@@ -150,7 +155,7 @@ const MatchupSchema = z
   .object({
     id: z.number().int(),
     leagueId: z.number().int(),
-    kind: KindSchema,
+    kind: MatchupKindSchema,
     number: z.number().int().openapi({ description: "Which week of the season it is, from 1." }),
     playoff,
     week: z.object({

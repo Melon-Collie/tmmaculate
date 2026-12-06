@@ -3,6 +3,7 @@ import { Link, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from 
 import { api } from "./api.ts";
 import { Account } from "./pages/Account.tsx";
 import { DraftPage } from "./pages/DraftPage.tsx";
+import { FeedPage } from "./pages/FeedPage.tsx";
 import { ForgotPassword } from "./pages/ForgotPassword.tsx";
 import { Home } from "./pages/Home.tsx";
 import { Join } from "./pages/Join.tsx";
@@ -116,6 +117,7 @@ export function App() {
           <Route path="leagues/:leagueId/trades" element={<TradesPage />} />
           <Route path="leagues/:leagueId/trades/new" element={<NewTrade />} />
           <Route path="leagues/:leagueId/waivers" element={<WaiversPage />} />
+          <Route path="leagues/:leagueId/feed" element={<FeedPage />} />
           <Route path="leagues/:leagueId/matchups/:matchupId" element={<MatchupPage />} />
           <Route path="leagues/:leagueId/teams/:teamId" element={<TeamPage />} />
           <Route path="leagues/:leagueId/teams/:teamId/lineup" element={<LineupPage />} />

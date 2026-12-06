@@ -492,6 +492,12 @@ export const rosterMoves = pgTable(
     kind: rosterMoveKind().notNull(),
     /** For a claim won with a bid: what it cost. */
     bid: integer(),
+    /**
+     * The feed item that tells of this move. A claim and the drop that made
+     * room for it share one. A move that is part of a trade has none: the
+     * trade's own item covers it.
+     */
+    feedItemId: integer().references((): AnyPgColumn => feedItems.id, { onDelete: "set null" }),
     /** Who made the move: the team's owner, or the commissioner on their behalf. */
     actorId: text()
       .notNull()
@@ -499,7 +505,7 @@ export const rosterMoves = pgTable(
     byCommissioner: boolean().notNull(),
     createdAt: createdAt(),
   },
-  (t) => [index().on(t.leagueId, t.id)],
+  (t) => [index().on(t.leagueId, t.id), index().on(t.feedItemId)],
 );
 
 export const lineupSlot = pgEnum("lineup_slot", ["G", "F", "C", "UTIL"]);
@@ -967,5 +973,96 @@ export const waiverClaims = pgTable(
     }).onDelete("cascade"),
     index().on(t.leagueId, t.status),
     index().on(t.teamId, t.status),
+  ],
+);
+
+export const feedKind = pgEnum("feed_kind", ["post", "move", "trade", "matchup", "draft_round"]);
+
+/**
+ * The league's feed: what happened in it and what its members wrote, for
+ * everyone in it to read, comment on and react to.
+ *
+ * An item says little itself. What it is about is in the rows it points at:
+ * a post has its text here, a move has `roster_moves` rows pointing back at
+ * it, and the rest name a trade, a matchup or a round of the draft.
+ */
+export const feedItems = pgTable(
+  "feed_items",
+  {
+    id: integer().primaryKey().generatedAlwaysAsIdentity(),
+    leagueId: integer()
+      .notNull()
+      .references(() => leagues.id, { onDelete: "cascade" }),
+    kind: feedKind().notNull(),
+    /**
+     * When it happened, which is what the feed is ordered by. A trade moves
+     * up when it ends and a draft round with every pick. Kept to the
+     * millisecond: the feed's paging compares it with a time that went
+     * through JSON.
+     */
+    at: timestamp({ withTimezone: true, precision: 3 }).notNull(),
+    /** For a post: who wrote it, and what. */
+    authorId: text().references(() => users.id),
+    body: text(),
+    /** For a trade, from the moment two teams agree on it. */
+    tradeId: integer().references(() => trades.id, { onDelete: "cascade" }),
+    /** For a matchup's result, once its week has closed. */
+    matchupId: integer().references(() => matchups.id, { onDelete: "cascade" }),
+    /** For a round of the draft: the draft (it has its league's id) and the round, from 1. */
+    draftId: integer().references(() => drafts.leagueId, { onDelete: "cascade" }),
+    round: integer(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index().on(t.leagueId, t.at, t.id),
+    unique("feed_items_trade_unique").on(t.tradeId),
+    unique("feed_items_matchup_unique").on(t.matchupId),
+    unique("feed_items_draft_round_unique").on(t.draftId, t.round),
+  ],
+);
+
+/** What someone in the league wrote under a feed item. */
+export const feedComments = pgTable(
+  "feed_comments",
+  {
+    id: integer().primaryKey().generatedAlwaysAsIdentity(),
+    itemId: integer()
+      .notNull()
+      .references(() => feedItems.id, { onDelete: "cascade" }),
+    authorId: text()
+      .notNull()
+      .references(() => users.id),
+    body: text().notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index().on(t.itemId, t.id)],
+);
+
+/**
+ * An emoji someone put on a feed item or on a comment. A person can put
+ * several different ones on the same thing, each once.
+ */
+export const feedReactions = pgTable(
+  "feed_reactions",
+  {
+    id: integer().primaryKey().generatedAlwaysAsIdentity(),
+    /** The item reacted to, or the item the comment is under. */
+    itemId: integer()
+      .notNull()
+      .references(() => feedItems.id, { onDelete: "cascade" }),
+    /** Set when the reaction is to a comment. */
+    commentId: integer().references(() => feedComments.id, { onDelete: "cascade" }),
+    userId: text()
+      .notNull()
+      .references(() => users.id),
+    emoji: text().notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index().on(t.itemId),
+    uniqueIndex("feed_reactions_item_unique")
+      .on(t.itemId, t.userId, t.emoji)
+      .where(sql`${t.commentId} is null`),
+    uniqueIndex("feed_reactions_comment_unique").on(t.commentId, t.userId, t.emoji),
   ],
 );

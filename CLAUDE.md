@@ -37,7 +37,10 @@ and `CONTRIBUTING.md` for conventions.
   (what a trade needs to go through, and carrying one out), `waivers.ts`
   (making and changing claims), `waiving.ts` (settling them at a run),
   `waiverwire.ts` (the run clock and who is on waivers; it imports nothing
-  but the schema and `weeks.ts`, so anything can call it).
+  but the schema and `weeks.ts`, so anything can call it), `feed.ts` (the
+  league's feed: reading it, posts, comments and reactions), `feeditems.ts`
+  (writing down what happens for the feed; it imports nothing but the
+  schema), `emoji.ts` (what counts as one emoji).
   Services take a `now` clock as their last argument so tests can move time.
   `src/routes/` only translates HTTP; shared route pieces are in
   `routes/shared.ts`. `src/contract.ts` has the response types the web app imports as
@@ -59,7 +62,8 @@ and `CONTRIBUTING.md` for conventions.
   the database in `.env` (same proxy prefix in a cloud session).
 - `apps/web`: React and Vite single-page app. React Router (declarative) and
   TanStack Query; `src/api.ts` is the only place that calls `fetch`, and
-  `src/pages/` has one file per screen.
+  `src/pages/` has one file per screen. `src/feed.tsx` is the feed as both
+  the league page and its own page show it.
 - `packages/scoring`: pure scoring rules and math, used by both apps. The
   season query in `apps/api/src/leagues/players.ts` repeats the bonus test in
   SQL; change the two together (an integration test compares them).
@@ -77,6 +81,10 @@ and `CONTRIBUTING.md` for conventions.
 - drizzle-kit can write a foreign key before the unique constraint it points
   at (`0002_rosters.sql` was reordered by hand). Read a generated migration
   and run `pnpm --filter @tmmaculate/api db:migrate` before committing it.
+- A new database runs every migration in one transaction, and Postgres
+  refuses to use an enum value in the transaction that added it. Data a
+  migration writes by hand compares such a column as text (`0011_feed.sql`),
+  and is worth one run against an empty database.
 - Anything that changes a roster or the scoring rules, or reads a lineup, a
   matchup or the standings, must call `closeDueWeeks` (or `settle`) first;
   weeks close lazily, and the close must see rosters and rules as they were.
@@ -95,6 +103,13 @@ and `CONTRIBUTING.md` for conventions.
   `putOnWaivers`, and whatever puts one on calls `takeOffWaivers` (a draft
   pick does not: starting a draft calls `clearWaivers`). A claim made on
   the stroke of a run waits for the next one (`runAfter`).
+- The feed is rows, not a query over what happened. Whatever records an add,
+  a drop or a claim gives the move a `moveItem` (a claim and its drop share
+  one; a trade's moves have none), accepting a trade calls `tradeAgreed`,
+  ending one goes through `close` or `tradesEnded`, closing a week calls
+  `weekClosed`, and `writePick` needs the pick's `round`.
+- Feed writes (posts, comments, reactions) take no league lock; they check
+  `endedAt` themselves, so a new kind of feed write must too.
 - New leagues default to rolling waivers, where a dropped player cannot be
   added straight back. A test that moves players by dropping and adding
   them makes its league with `waivers: "none"`.
