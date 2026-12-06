@@ -101,9 +101,14 @@ APP_URL=$APP_URL
 # that only people who come from a league's invite link. "open": anyone.
 SIGNUPS=invite
 
-# Where NBA data comes from. "espn" keeps it current from ESPN's unofficial
-# API; "none" loads nothing. See "NBA data" in docs/architecture.md.
-STATS_PROVIDER=espn
+# Where NBA data comes from. Until this is set there are no players.
+#   balldontlie  a paid service whose terms allow fantasy apps. Put your own
+#                key from balldontlie.io below; its ALL-STAR plan has what a
+#                league needs
+#   espn         ESPN's unofficial API: free, and it refuses many rented servers
+#   none         loads nothing
+STATS_PROVIDER=none
+# BALLDONTLIE_API_KEY=
 
 # Email, for confirming addresses and resetting forgotten passwords. Without
 # it nobody can reset a password. These are the settings for Resend; the
@@ -194,7 +199,8 @@ tmmaculate is running at $RUNNING_AT
   1. Open it and create your account. The first account needs no invite;
      everyone after that signs up from a league's invite link.
   2. When your domain's DNS points at this server:   tmmaculate domain NAME
-  3. For email, fill in the SMTP lines in $DIR/.env, then:   tmmaculate restart
+  3. For NBA players and scores, and for email, fill in their lines in
+     $DIR/.env, then:   tmmaculate restart
 ${ADDRESS_NOTE:+
 $ADDRESS_NOTE
 }

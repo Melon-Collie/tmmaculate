@@ -8,6 +8,8 @@ export interface HttpOptions {
   timeoutMs?: number;
   /** Start requests at least this far apart, queueing any that come sooner. */
   minIntervalMs?: number;
+  /** Sent with every request: a provider's key, for one that needs it. */
+  headers?: Record<string, string>;
 }
 
 /**
@@ -19,6 +21,7 @@ export function createGetJson({
   fetch = globalThis.fetch,
   timeoutMs = 10_000,
   minIntervalMs = 0,
+  headers = {},
 }: HttpOptions = {}): GetJson {
   let nextStart = 0;
 
@@ -32,13 +35,20 @@ export function createGetJson({
     let res: Response;
     try {
       res = await fetch(url, {
-        headers: { accept: "application/json" },
+        headers: { accept: "application/json", ...headers },
         signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (cause) {
       throw new ProviderError("unavailable", `Request failed: ${url}`, { cause });
     }
 
+    if (res.status === 401) {
+      // Trying again soon would not help: someone has to change the key or the plan.
+      throw new ProviderError(
+        "blocked",
+        `Refused with HTTP 401 (is the key right, and does its plan include this?): ${url}`,
+      );
+    }
     if (res.status === 403 || res.status === 429) {
       throw new ProviderError("blocked", `Refused with HTTP ${res.status}: ${url}`);
     }

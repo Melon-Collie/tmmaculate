@@ -41,6 +41,10 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    # Every setting in .env reaches the app, so a setting a newer version of
+    # the app understands needs no newer copy of this file. The ones below
+    # are those this file has a say in.
+    env_file: .env
     environment:
       DATABASE_URL: postgres://tmmaculate:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/tmmaculate
       APP_URL: ${APP_URL:?Set APP_URL in .env}

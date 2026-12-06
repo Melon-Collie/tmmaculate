@@ -24,9 +24,11 @@ Left for when they are needed:
 - Handing a league to another commissioner.
 - A visual design.
 
-## 2. NBA data (done, on ESPN)
+## 2. NBA data (done, on ESPN and balldontlie)
 
 - Done: provider research, the `StatsProvider` interface and an ESPN adapter.
+- Done: a balldontlie adapter, for servers, which ESPN refuses. Each
+  operator brings a key.
 - Done: tables with our own ids and provider-id mappings, and a log of stat
   corrections.
 - Done: the server keeps the data current by itself (`STATS_PROVIDER`):
@@ -39,11 +41,10 @@ Left for when they are needed:
 
 Left for when they are needed:
 
-- A balldontlie adapter, and matching its players to the ones we have. Needs
-  a paid key to build against, and the decision of which provider the public
-  instance runs on (see [architecture.md](architecture.md)).
-- Normalized positions. ESPN's labels are stored as they come; roster slots
-  (milestone 4) will say what is needed.
+- Matching one provider's players to another's, so an installation can
+  change provider without starting over.
+- Measuring, on a game night, how far behind the broadcast balldontlie's
+  stat lines run.
 
 ## 3. Scoring
 

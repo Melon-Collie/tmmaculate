@@ -34,6 +34,28 @@ describe("createGetJson", () => {
     expect(await kindOf(getJson("https://example.test/a"))).toBe("blocked");
   });
 
+  it("reports a refused key as blocked, and says what to look at", async () => {
+    const getJson = getJsonAnswering(() => Response.json({}, { status: 401 }));
+    const error = await getJson("https://example.test/a").catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ProviderError);
+    expect((error as ProviderError).kind).toBe("blocked");
+    expect((error as ProviderError).message).toContain("is the key right");
+  });
+
+  it("sends the headers it was given with every request", async () => {
+    const seen: (string | null)[] = [];
+    const getJson = createGetJson({
+      headers: { authorization: "a-key" },
+      fetch: async (_url, init) => {
+        const headers = new Headers(init?.headers);
+        seen.push(headers.get("authorization"), headers.get("accept"));
+        return Response.json({});
+      },
+    });
+    await getJson("https://example.test/a");
+    expect(seen).toEqual(["a-key", "application/json"]);
+  });
+
   it("reports 404 as not_found", async () => {
     const getJson = getJsonAnswering(() => Response.json({}, { status: 404 }));
     expect(await kindOf(getJson("https://example.test/a"))).toBe("not_found");

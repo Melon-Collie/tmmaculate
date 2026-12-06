@@ -101,7 +101,37 @@ The web server fetches the certificate by itself within a minute, and from
 then on the app is at `https://fantasy.example.com` only. Sign in again
 there; accounts and leagues are untouched.
 
-## 5. Turn on email
+## 5. Turn on NBA data
+
+Until you do, the app has no players. Data comes from
+[balldontlie](https://www.balldontlie.io), a paid service whose terms allow
+fantasy apps. (ESPN's unofficial API, which development uses, refuses rented
+servers.)
+
+1. Create a balldontlie account and subscribe to its **ALL-STAR** plan for the
+   NBA ($9.99 a month in December 2026). The free plan has no players or
+   stats. Copy your API key from its dashboard.
+2. On the server, open `/opt/tmmaculate/.env` and set:
+
+   ```bash
+   STATS_PROVIDER=balldontlie
+   BALLDONTLIE_API_KEY=your key
+   ```
+
+3. `tmmaculate restart`.
+
+Teams and players show within a couple of minutes. This season's games and
+stats follow, and then the two seasons before, which the draft's rankings
+are worked out from: a bit over an hour in all. To watch it:
+
+```bash
+docker logs tmmaculate-app-1 2>&1 | grep -E "NBA data|ingest" | tail -20
+```
+
+A line saying `Refused with HTTP 401` means the key is wrong or its plan
+does not include what was asked for.
+
+## 6. Turn on email
 
 Without email nobody can reset a forgotten password, and addresses are not
 confirmed. Any provider's SMTP settings work; these are the steps for
@@ -129,16 +159,13 @@ confirmed. Any provider's SMTP settings work; these are the steps for
 The key stays in that file on your server. It is never in the repository or
 on GitHub.
 
-## 6. Invite your league
+## 7. Invite your league
 
 Create a league and send its invite link. Whoever opens it can make an
 account and gets a team. Someone who comes to the front page without a link
 is told that accounts are by invitation.
 
 To let anyone sign up, set `SIGNUPS=open` in `.env` and `tmmaculate restart`.
-Read ["NBA data"](architecture.md#nba-data) before you do: ESPN's API is
-unofficial, which is fine for a league of friends and not for a public
-service.
 
 ## Looking after it
 
