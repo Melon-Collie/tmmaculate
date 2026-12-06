@@ -22,6 +22,7 @@ import { createMatchupService } from "./leagues/matchups.ts";
 import { createRosterService } from "./leagues/rosters.ts";
 import { createLeagueService } from "./leagues/service.ts";
 import { createTradeService } from "./leagues/trades.ts";
+import { createWaiverService } from "./leagues/waivers.ts";
 import { MIGRATIONS_DIR } from "./paths.ts";
 import { TEST_ORIGIN, testBrowser } from "./testing.ts";
 
@@ -56,6 +57,7 @@ const app = createApp({
   matchups: createMatchupService(db, now),
   draft: createDraftService(db, now),
   trades: createTradeService(db, now),
+  waivers: createWaiverService(db, now),
 });
 
 /**
@@ -208,6 +210,8 @@ async function leagueOf(size = 3) {
     teamName: "Team Ana",
     rosterSize: 3,
     lineupSlots: { G: 1, F: 1, C: 1, UTIL: 0 },
+    // Waivers after a draft have tests of their own.
+    waivers: "none",
   });
   expect(created.status).toBe(201);
   let league = (await created.json()) as League;

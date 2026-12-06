@@ -34,7 +34,10 @@ and `CONTRIBUTING.md` for conventions.
   `draftpicks.ts` (whose turn a pick is and what an automatic pick takes),
   `seasons.ts` (which season a league is, and its other seasons),
   `trades.ts` (offering, accepting and reviewing trades), `trading.ts`
-  (what a trade needs to go through, and carrying one out).
+  (what a trade needs to go through, and carrying one out), `waivers.ts`
+  (making and changing claims), `waiving.ts` (settling them at a run),
+  `waiverwire.ts` (the run clock and who is on waivers; it imports nothing
+  but the schema and `weeks.ts`, so anything can call it).
   Services take a `now` clock as their last argument so tests can move time.
   `src/routes/` only translates HTTP; shared route pieces are in
   `routes/shared.ts`. `src/contract.ts` has the response types the web app imports as
@@ -87,6 +90,14 @@ and `CONTRIBUTING.md` for conventions.
   out as of `trades.review_ends_at`. Whatever takes players off a roster
   outside a trade must call `voidBrokenTrades` afterwards, and starting a
   draft calls `voidOpenTrades`.
+- Waiver claims have no timer either: `closeDueWeeks` settles each run that
+  was due, as of that run. Whatever takes a player off a roster calls
+  `putOnWaivers`, and whatever puts one on calls `takeOffWaivers` (a draft
+  pick does not: starting a draft calls `clearWaivers`). A claim made on
+  the stroke of a run waits for the next one (`runAfter`).
+- New leagues default to rolling waivers, where a dropped player cannot be
+  added straight back. A test that moves players by dropping and adding
+  them makes its league with `waivers: "none"`.
 - A draft pick is made by `picksLeft(...).teamOf(pick)`, the team that owns
   it, not by the team whose turn `turnOfPick` says it is.
 - `allPlayers` fills `projection` (three seasons, what the draft ranks by)

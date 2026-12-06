@@ -25,6 +25,7 @@ import { createMatchupService } from "./leagues/matchups.ts";
 import { createRosterService } from "./leagues/rosters.ts";
 import { createLeagueService } from "./leagues/service.ts";
 import { createTradeService } from "./leagues/trades.ts";
+import { createWaiverService } from "./leagues/waivers.ts";
 import { MIGRATIONS_DIR } from "./paths.ts";
 import { TEST_ORIGIN, testBrowser } from "./testing.ts";
 
@@ -57,6 +58,7 @@ const app = createApp({
   matchups: createMatchupService(db, now),
   draft: createDraftService(db, now),
   trades: createTradeService(db, now),
+  waivers: createWaiverService(db, now),
 });
 
 /** Ten made-up players, best first: what each scored in the one game so far. */
@@ -376,7 +378,7 @@ describe("offering a trade", () => {
   });
 
   it("makes a team that would be too full say whom it drops", async () => {
-    const { ana, ben, base, anaTeam, benTeam, offer } = await made({}, [
+    const { ana, ben, cat, base, anaTeam, benTeam, catTeam, offer } = await made({}, [
       ["Ace Guard", "Di Guard", "Gus Guard"],
       ["Bo Forward", "Ed Forward", "Hal Forward"],
       [],
@@ -430,11 +432,13 @@ describe("offering a trade", () => {
       "Di Guard: Team Ana to Team Ben",
       "Hal Forward: drop Team Ben",
     ]);
-    // Hal is a free agent again.
+    // Hal is on waivers, like anyone a team lets go.
     expect(
-      (await ana.post(`${base}/teams/${anaTeam}/players`, { playerId: idOf["Hal Forward"] }))
-        .status,
-    ).toBe(201);
+      await messageOf(
+        await cat.post(`${base}/teams/${catTeam}/players`, { playerId: idOf["Hal Forward"] }),
+        409,
+      ),
+    ).toBe("Hal Forward is on waivers. Put in a claim for him.");
   });
 
   it("ends as void when a team no longer has what it offered", async () => {

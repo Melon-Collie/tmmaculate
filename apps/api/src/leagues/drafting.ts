@@ -19,6 +19,7 @@ import {
 } from "../db/schema.ts";
 import { automaticPick, pickOfTurn, picksToCome, rankProspects, turnOfPick } from "./draftpicks.ts";
 import { allPlayers } from "./players.ts";
+import { setWaiverOrder } from "./waiverwire.ts";
 
 type LeagueRow = typeof leagues.$inferSelect;
 export type DraftRow = typeof drafts.$inferSelect;
@@ -262,7 +263,7 @@ export async function makeDuePicks(
 ): Promise<void> {
   const draft = await draftOf(tx, league.id);
   if (draft?.status !== "active" || draft.deadline === null) return;
-  const { toCome, teamOf } = await picksLeft(tx, league, draft);
+  const { turns, toCome, teamOf } = await picksLeft(tx, league, draft);
 
   let left = toCome.length;
   let deadline = draft.deadline;
@@ -302,6 +303,11 @@ export async function makeDuePicks(
       .update(drafts)
       .set({ status: "done", deadline: null, finishedAt: latest ?? now })
       .where(eq(drafts.leagueId, league.id));
+    // Waivers start over in the reverse of the order the teams drafted in.
+    await setWaiverOrder(
+      tx,
+      [...turns].reverse().map((turn) => turn.teamId),
+    );
   } else if (deadline.getTime() !== draft.deadline.getTime()) {
     await tx.update(drafts).set({ deadline }).where(eq(drafts.leagueId, league.id));
   }

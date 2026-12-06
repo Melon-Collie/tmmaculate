@@ -126,6 +126,10 @@ describe("routing", () => {
       "/api/v1/leagues/{leagueId}/trades/{tradeId}/decline",
       "/api/v1/leagues/{leagueId}/trades/{tradeId}/reject",
       "/api/v1/leagues/{leagueId}/trades/{tradeId}/veto",
+      "/api/v1/leagues/{leagueId}/waivers",
+      "/api/v1/leagues/{leagueId}/waivers/claims",
+      "/api/v1/leagues/{leagueId}/waivers/claims/order",
+      "/api/v1/leagues/{leagueId}/waivers/claims/{claimId}",
       "/api/v1/me",
       "/api/v1/scoring/preview",
     ]);
@@ -196,6 +200,11 @@ describe("signed out", () => {
     ["POST", "/api/v1/leagues/1/trades/1/approve"],
     ["POST", "/api/v1/leagues/1/trades/1/reject"],
     ["PUT", "/api/v1/leagues/1/trades/1/veto", { veto: true }],
+    ["GET", "/api/v1/leagues/1/waivers"],
+    ["POST", "/api/v1/leagues/1/waivers/claims", { playerId: 1 }],
+    ["PUT", "/api/v1/leagues/1/waivers/claims/order", { claimIds: [1] }],
+    ["PATCH", "/api/v1/leagues/1/waivers/claims/1", { bid: 1 }],
+    ["DELETE", "/api/v1/leagues/1/waivers/claims/1"],
     ["GET", "/api/v1/leagues/1/picks"],
   ];
 

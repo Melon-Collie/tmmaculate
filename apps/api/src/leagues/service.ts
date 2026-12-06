@@ -42,6 +42,8 @@ import {
   voidOpenTrades,
   voidTradesOfPicksFrom,
 } from "./trading.ts";
+import { clearWaivers, DEFAULT_FAAB_BUDGET, DEFAULT_WAIVER_DAYS } from "./waiverwire.ts";
+import { failPendingClaims } from "./waiving.ts";
 import { currentWeek } from "./weeks.ts";
 
 export { LeagueError, type LeagueErrorCode, type Viewer } from "./access.ts";
@@ -110,6 +112,10 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
       keepers: league.keepers,
       tradeReview: league.tradeReview,
       tradeReviewHours: league.tradeReviewHours,
+      waivers: league.waivers,
+      freeAgents: league.freeAgents,
+      waiverDays: league.waiverDays,
+      faabBudget: league.faabBudget,
       maxTeams: league.maxTeams,
       rosterSize: league.rosterSize,
       lineupSlots: league.lineupSlots,
@@ -154,6 +160,10 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
             keepers: input.keepers ?? 0,
             tradeReview: input.tradeReview ?? "none",
             tradeReviewHours: input.tradeReviewHours ?? DEFAULT_REVIEW_HOURS,
+            waivers: input.waivers ?? "rolling",
+            freeAgents: input.freeAgents ?? "open",
+            waiverDays: input.waiverDays ?? DEFAULT_WAIVER_DAYS,
+            faabBudget: input.faabBudget ?? DEFAULT_FAAB_BUDGET,
             lineupSlots,
             scoringRules: input.scoringRules ?? DEFAULT_NBA_RULES,
             commissionerId: viewer.id,
@@ -163,9 +173,12 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
           })
           .returning({ id: leagues.id });
         if (!league) throw new Error("Insert returned no league");
-        await tx
-          .insert(fantasyTeams)
-          .values({ leagueId: league.id, ownerId: viewer.id, name: input.teamName });
+        await tx.insert(fantasyTeams).values({
+          leagueId: league.id,
+          ownerId: viewer.id,
+          name: input.teamName,
+          waiverPriority: 1,
+        });
         return detail(tx, league.id, viewer);
       });
     },
@@ -257,9 +270,23 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
             changes.rosterSize ?? league.rosterSize,
           );
         }
-        if (changes.lineupSlots !== undefined || changes.scoringRules !== undefined) {
-          // Weeks that are due close under the old lineup and the old rules.
+        const waiversChange =
+          changes.waivers !== undefined ||
+          changes.freeAgents !== undefined ||
+          changes.waiverDays !== undefined ||
+          changes.faabBudget !== undefined;
+        if (
+          changes.lineupSlots !== undefined ||
+          changes.scoringRules !== undefined ||
+          waiversChange
+        ) {
+          // Weeks that are due close under the old lineup and the old rules,
+          // and claims that are due are settled the way they were made.
           await closeDueWeeks(tx, league, now());
+        }
+        if (changes.waivers === "none" && league.waivers !== "none") {
+          await failPendingClaims(tx, leagueId, "The league turned waivers off.", now());
+          await clearWaivers(tx, leagueId);
         }
         if (changes.lineupSlots !== undefined) {
           // A slot holding a locked game this week cannot be taken away.
@@ -293,6 +320,11 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
           ...(changes.tradeReviewHours !== undefined
             ? { tradeReviewHours: changes.tradeReviewHours }
             : {}),
+          // A player already on waivers stays there for as long as he was put there for.
+          ...(changes.waivers !== undefined ? { waivers: changes.waivers } : {}),
+          ...(changes.freeAgents !== undefined ? { freeAgents: changes.freeAgents } : {}),
+          ...(changes.waiverDays !== undefined ? { waiverDays: changes.waiverDays } : {}),
+          ...(changes.faabBudget !== undefined ? { faabBudget: changes.faabBudget } : {}),
           ...(changes.lineupSlots !== undefined ? { lineupSlots: changes.lineupSlots } : {}),
           ...(changes.scoringRules !== undefined ? { scoringRules: changes.scoringRules } : {}),
         };
@@ -363,6 +395,7 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
         }
 
         await voidOpenTrades(tx, leagueId, "The season ended before it went through.", at);
+        await failPendingClaims(tx, leagueId, "The season ended before it was settled.", at);
 
         // The invite code moves on with the league, so links people already
         // have lead to the season that can be joined.
@@ -380,6 +413,10 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
             keepers: league.keepers,
             tradeReview: league.tradeReview,
             tradeReviewHours: league.tradeReviewHours,
+            waivers: league.waivers,
+            freeAgents: league.freeAgents,
+            waiverDays: league.waiverDays,
+            faabBudget: league.faabBudget,
             lineupSlots: league.lineupSlots,
             scoringRules: league.scoringRules,
             commissionerId: league.commissionerId,
@@ -401,6 +438,8 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
                 ownerId: team.ownerId,
                 name: team.name,
                 previousTeamId: team.id,
+                // The waiver order carries over; every budget starts full again.
+                waiverPriority: team.waiverPriority,
               })),
           )
           .returning({ id: fantasyTeams.id, previousTeamId: fantasyTeams.previousTeamId });
@@ -502,7 +541,13 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
 
         const [team] = await tx
           .insert(fantasyTeams)
-          .values({ leagueId: league.id, ownerId: viewer.id, name: teamName })
+          .values({
+            leagueId: league.id,
+            ownerId: viewer.id,
+            name: teamName,
+            // A new team goes to the back of the waiver order.
+            waiverPriority: Math.max(0, ...teams.map((other) => other.waiverPriority)) + 1,
+          })
           .returning({ id: fantasyTeams.id });
         if (!team) throw new Error("Insert returned no team");
         if (draft?.status === "setup") {

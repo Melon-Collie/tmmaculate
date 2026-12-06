@@ -1,13 +1,21 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router";
-import { api, type League, type LineupSlot, type TradeReview } from "../api.ts";
+import {
+  api,
+  type FreeAgentRule,
+  type League,
+  type LineupSlot,
+  type TradeReview,
+  type WaiverType,
+} from "../api.ts";
 import { SLOT_ORDER } from "../lineups.ts";
 import { draftOf, problemIn, rulesOf, ScoringEditor } from "../scoring.tsx";
 import { seasonName } from "../seasons.ts";
 import { useMe } from "../session.ts";
 import { REVIEW_OPTIONS } from "../trades.tsx";
 import { Choice, ErrorNote, Field, LoadFailed, Loading } from "../ui.tsx";
+import { FREE_AGENT_OPTIONS, WAIVER_OPTIONS } from "../waivers.tsx";
 import { useLeague } from "./LeaguePage.tsx";
 
 const SLOT_FIELDS: Record<LineupSlot, string> = {
@@ -26,6 +34,10 @@ function SettingsForm({ league }: { league: League }) {
   const [keepers, setKeepers] = useState(String(league.keepers));
   const [tradeReview, setTradeReview] = useState<TradeReview>(league.tradeReview);
   const [reviewHours, setReviewHours] = useState(String(league.tradeReviewHours));
+  const [waivers, setWaivers] = useState<WaiverType>(league.waivers);
+  const [freeAgents, setFreeAgents] = useState<FreeAgentRule>(league.freeAgents);
+  const [waiverDays, setWaiverDays] = useState(String(league.waiverDays));
+  const [faabBudget, setFaabBudget] = useState(String(league.faabBudget));
   const [slots, setSlots] = useState(
     () =>
       Object.fromEntries(
@@ -44,6 +56,9 @@ function SettingsForm({ league }: { league: League }) {
         keepers: Number(keepers),
         tradeReview,
         ...(tradeReview === "league" ? { tradeReviewHours: Number(reviewHours) } : {}),
+        waivers,
+        ...(waivers === "none" ? {} : { freeAgents, waiverDays: Number(waiverDays) }),
+        ...(waivers === "faab" ? { faabBudget: Number(faabBudget) } : {}),
         lineupSlots: {
           G: Number(slots.G),
           F: Number(slots.F),
@@ -141,6 +156,39 @@ function SettingsForm({ league }: { league: League }) {
             max={168}
             value={reviewHours}
             onChange={(event) => setReviewHours(event.target.value)}
+            required
+          />
+        ) : null}
+        <Choice label="Waivers" value={waivers} options={WAIVER_OPTIONS} onChange={setWaivers} />
+        {waivers === "none" ? null : (
+          <>
+            <Field
+              label="Days on waivers"
+              hint="How long a player a team drops, and everyone a draft leaves over, can only be claimed. Claims are settled every morning at 8 Eastern. 0 to hold nobody."
+              type="number"
+              min={0}
+              max={7}
+              value={waiverDays}
+              onChange={(event) => setWaiverDays(event.target.value)}
+              required
+            />
+            <Choice
+              label="Other free agents are picked up"
+              value={freeAgents}
+              options={FREE_AGENT_OPTIONS}
+              onChange={setFreeAgents}
+            />
+          </>
+        )}
+        {waivers === "faab" ? (
+          <Field
+            label="Bidding budget per team, in dollars"
+            hint="What each team has to bid with over the whole season. What a team has already spent still counts."
+            type="number"
+            min={0}
+            max={10000}
+            value={faabBudget}
+            onChange={(event) => setFaabBudget(event.target.value)}
             required
           />
         ) : null}

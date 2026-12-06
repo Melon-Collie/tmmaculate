@@ -603,3 +603,31 @@ label.check input {
 .trade-form {
   max-width: none;
 }
+
+/* A free player who has to be claimed: when, and the way to claim him. */
+.claimable {
+  display: grid;
+  justify-items: end;
+  gap: 0.25rem;
+  flex-shrink: 0;
+  max-width: 50%;
+  text-align: right;
+}
+
+/* The claim form that opens under a player's row. */
+.cards form.claim {
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+}
+
+.claim p {
+  margin: 0;
+}
+
+.waiver-order {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0;
+  padding-left: 1.5rem;
+}

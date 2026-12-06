@@ -342,6 +342,19 @@ export const sport = pgEnum("sport", ["nba"]);
  */
 export const tradeReview = pgEnum("trade_review", ["none", "commissioner", "league"]);
 
+/**
+ * How players nobody has are shared out when more than one team wants them:
+ * not at all (first come, first served), by a priority order that the winner
+ * goes to the back of, or by blind bids out of a season's budget.
+ */
+export const waiverType = pgEnum("waiver_type", ["none", "rolling", "faab"]);
+
+/**
+ * How a player who is not on waivers is picked up: at once by whoever gets
+ * there first, or by a claim like everyone else.
+ */
+export const freeAgentRule = pgEnum("free_agent_rule", ["open", "claims"]);
+
 export const leagues = pgTable("leagues", {
   id: integer().primaryKey().generatedAlwaysAsIdentity(),
   name: text().notNull(),
@@ -377,6 +390,12 @@ export const leagues = pgTable("leagues", {
   tradeReview: tradeReview().notNull().default("none"),
   /** How long the league has to vote an accepted trade down, when it reviews them. */
   tradeReviewHours: integer().notNull().default(24),
+  waivers: waiverType().notNull().default("none"),
+  freeAgents: freeAgentRule().notNull().default("open"),
+  /** How long a dropped player, and everyone left over by a draft, stays on waivers. */
+  waiverDays: integer().notNull().default(2),
+  /** What each team has to bid with over a season, when waivers go by bids. */
+  faabBudget: integer().notNull().default(100),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 });
@@ -397,6 +416,13 @@ export const fantasyTeams = pgTable(
     previousTeamId: integer().references((): AnyPgColumn => fantasyTeams.id, {
       onDelete: "set null",
     }),
+    /**
+     * The team's place in the waiver order: lower is served first, and the
+     * team id decides between equals. Not always 1, 2, 3.
+     */
+    waiverPriority: integer().notNull().default(0),
+    /** How much of the league's bidding budget the team has spent this season. */
+    faabSpent: integer().notNull().default(0),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -443,7 +469,7 @@ export const rosterPlayers = pgTable(
   ],
 );
 
-export const rosterMoveKind = pgEnum("roster_move_kind", ["add", "drop", "trade"]);
+export const rosterMoveKind = pgEnum("roster_move_kind", ["add", "drop", "trade", "claim"]);
 
 /**
  * Append-only history of adds and drops in a league, for everyone in it to
@@ -464,6 +490,8 @@ export const rosterMoves = pgTable(
       .notNull()
       .references(() => players.id),
     kind: rosterMoveKind().notNull(),
+    /** For a claim won with a bid: what it cost. */
+    bid: integer(),
     /** Who made the move: the team's owner, or the commissioner on their behalf. */
     actorId: text()
       .notNull()
@@ -876,4 +904,68 @@ export const tradeVetoes = pgTable(
     createdAt: createdAt(),
   },
   (t) => [primaryKey({ columns: [t.tradeId, t.teamId] })],
+);
+
+/**
+ * The players who are on waivers in a league, and until when. A player is
+ * put here when a team drops him and taken off when a team gets him. The
+ * players a draft leaves over are on waivers too, without a row each: that
+ * is worked out from when the draft ended.
+ */
+export const waiverPlayers = pgTable(
+  "waiver_players",
+  {
+    leagueId: integer()
+      .notNull()
+      .references(() => leagues.id, { onDelete: "cascade" }),
+    playerId: integer()
+      .notNull()
+      .references(() => players.id),
+    /** The daily run that settles the claims for him. After it he is a free agent. */
+    clearsAt: timestamp({ withTimezone: true }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.leagueId, t.playerId] })],
+);
+
+export const claimStatus = pgEnum("claim_status", ["pending", "won", "lost", "cancelled"]);
+
+/**
+ * A team's request for a player nobody has, settled at a daily run. Claims
+ * are the team's own business until then, and the ones that lose stay so.
+ */
+export const waiverClaims = pgTable(
+  "waiver_claims",
+  {
+    id: integer().primaryKey().generatedAlwaysAsIdentity(),
+    leagueId: integer()
+      .notNull()
+      .references(() => leagues.id, { onDelete: "cascade" }),
+    teamId: integer().notNull(),
+    playerId: integer()
+      .notNull()
+      .references(() => players.id),
+    /** The player the team releases if it gets this one. */
+    dropPlayerId: integer().references(() => players.id),
+    /** What the team offers, in a league that settles waivers by bids. */
+    bid: integer().notNull().default(0),
+    /** The team's own order of preference among its claims: lower first. */
+    rank: integer().notNull(),
+    status: claimStatus().notNull().default("pending"),
+    /** Why it lost, in words for the team. */
+    reason: text(),
+    createdBy: text()
+      .notNull()
+      .references(() => users.id),
+    createdAt: createdAt(),
+    processedAt: timestamp({ withTimezone: true }),
+  },
+  (t) => [
+    foreignKey({
+      name: "waiver_claims_team_fk",
+      columns: [t.teamId, t.leagueId],
+      foreignColumns: [fantasyTeams.id, fantasyTeams.leagueId],
+    }).onDelete("cascade"),
+    index().on(t.leagueId, t.status),
+    index().on(t.teamId, t.status),
+  ],
 );

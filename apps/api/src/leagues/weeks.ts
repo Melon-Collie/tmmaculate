@@ -41,16 +41,21 @@ export const isWeek = (text: string) => isDay(text) && weekOf(text) === text;
 /** The week's last game day, its Sunday. */
 export const lastDayOf = (week: string) => addDays(week, 6);
 
-/** The moment a week closes: noon Eastern on the Monday after it. */
-export function closesAt(week: string): Date {
-  const monday = addDays(week, 7);
-  // Noon Eastern is 16:00 UTC in summer and 17:00 UTC in winter.
-  for (const hour of [16, 17]) {
-    const at = new Date(`${monday}T${hour}:00:00Z`);
-    if (EASTERN_HOUR.format(at) === "12") return at;
+/** An hour on the clock in US Eastern time on a calendar day, whichever side of a clock change it is. */
+export function atEastern(day: string, hour: number): Date {
+  // Eastern is four hours behind UTC in summer and five in winter.
+  for (const behind of [4, 5]) {
+    const at = new Date(asUtc(day).getTime() + (hour + behind) * 60 * 60 * 1000);
+    if (Number(EASTERN_HOUR.format(at)) === hour) return at;
   }
-  throw new Error(`No noon Eastern found on ${monday}`);
+  throw new Error(`No ${hour}:00 Eastern found on ${day}`);
 }
+
+/** The calendar day it is in US Eastern time. */
+export const easternDay = (at: Date) => EASTERN_DAY.format(at);
+
+/** The moment a week closes: noon Eastern on the Monday after it. */
+export const closesAt = (week: string): Date => atEastern(addDays(week, 7), 12);
 
 /** The week that is open at a moment: the latest one that has begun and not closed. */
 export function currentWeek(now: Date): string {

@@ -124,6 +124,7 @@ export async function allPlayers(
       fantasyPointsPerGame:
         gamesPlayed === 0 ? null : Math.round((fantasyPoints / gamesPlayed) * 10) / 10,
       projection: projected ? project(seasons) : null,
+      claimRunsAt: null,
     };
   });
 }

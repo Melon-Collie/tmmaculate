@@ -70,6 +70,11 @@ export const LeaguePlayerSchema = z
         description:
           'What the draft ranks him by: his fantasy points per game over this regular season and the two before it, where a game counts three times, twice or once by how recent its season is. Null when he played in none of them, and in every list but the ones the draft uses: players sorted by "draft", and draft queues.',
       }),
+    claimRunsAt: z.string().nullable().openapi({
+      format: "date-time",
+      description:
+        "When a claim for him would be settled, for a player who can only be had by one: he is on waivers, or the league gives out all its free agents by claim. Null for a free agent the first team to add him gets, for a player on a team, and in lists that are not about who is free.",
+    }),
   })
   .openapi("LeaguePlayer");
 
@@ -184,7 +189,7 @@ export function registerRosterRoutes(
       tags: ["rosters"],
       summary: "Add a free agent to a team",
       description:
-        "First come, first served. Your own team, or any team if you are the commissioner.",
+        "First come, first served. Your own team, or any team if you are the commissioner. A player whose `claimRunsAt` is set has to be claimed instead (see the waivers routes); the commissioner can still put one on someone else's team.",
       security: signedIn,
       middleware: [requireUser] as const,
       request: {
@@ -197,7 +202,9 @@ export function registerRosterRoutes(
         401: unauthenticated,
         403: notYours,
         404: errorResponse("No such league, team or player."),
-        409: errorResponse("The player is on a team already, or the roster is full."),
+        409: errorResponse(
+          "The player is on a team already, the roster is full, or he has to be claimed.",
+        ),
       },
     }),
     async (c) => {
@@ -297,7 +304,13 @@ export function registerRosterRoutes(
                   z
                     .object({
                       id: z.number().int(),
-                      kind: z.enum(["add", "drop", "trade"]),
+                      kind: z.enum(["add", "drop", "trade", "claim"]).openapi({
+                        description: '"claim": the team won a waiver claim for him.',
+                      }),
+                      bid: z.number().int().nullable().openapi({
+                        description:
+                          "For a claim won with a bid: what the team paid. Null otherwise.",
+                      }),
                       teamName: z.string().openapi({
                         description:
                           "The team's name when the move was made. For a trade, the team he went to.",

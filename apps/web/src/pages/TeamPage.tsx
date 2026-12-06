@@ -37,7 +37,14 @@ export function TeamPage() {
 
   const { name, owner, players, rosterSize, keepers, keepersOpen } = team.data;
   const mine = owner.id === me.id;
-  const { draftStatus } = league.data;
+  const { draftStatus, waivers, waiverDays, freeAgents } = league.data;
+  /** What becomes of a player the team lets go. */
+  const afterDrop =
+    waivers !== "none" && waiverDays > 0
+      ? `He goes on waivers for ${waiverDays} ${waiverDays === 1 ? "day" : "days"}, and any team can claim him.`
+      : waivers !== "none" && freeAgents === "claims"
+        ? "Any team can then claim him."
+        : "Anyone can then add him.";
   const ended = league.data.endedAt !== null;
   const allowed = !ended && (mine || league.data.commissionerId === me.id);
   // Until a draft is over, it is the only way onto or off a roster.
@@ -126,7 +133,7 @@ export function TeamPage() {
                   aria-label={`Drop ${player.name}`}
                   disabled={drop.isPending}
                   onClick={() => {
-                    if (window.confirm(`Drop ${player.name}? Anyone can then add him.`)) {
+                    if (window.confirm(`Drop ${player.name}? ${afterDrop}`)) {
                       drop.mutate(player);
                     }
                   }}

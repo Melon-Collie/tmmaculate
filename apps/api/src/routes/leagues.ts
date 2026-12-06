@@ -8,6 +8,8 @@ import type { LeagueService } from "../leagues/service.ts";
 import {
   body,
   createRequireUser,
+  FaabBudget,
+  FreeAgentRuleSchema,
   type GetUser,
   invalid,
   json,
@@ -18,6 +20,8 @@ import {
   TradeReviewSchema,
   teamId,
   unauthenticated,
+  WaiverDays,
+  WaiverTypeSchema,
 } from "./shared.ts";
 
 export interface LeagueRouteDeps {
@@ -83,6 +87,15 @@ const LeagueSchema = z
     tradeReview: TradeReviewSchema,
     tradeReviewHours: z.number().int().openapi({
       description: 'How long the league has to vote a trade down, when `tradeReview` is "league".',
+    }),
+    waivers: WaiverTypeSchema,
+    freeAgents: FreeAgentRuleSchema,
+    waiverDays: z.number().int().openapi({
+      description:
+        "How many days a dropped player, and everyone a draft leaves over, stays on waivers. He comes off at the first daily run after that.",
+    }),
+    faabBudget: z.number().int().openapi({
+      description: 'What each team has to bid with over the season, when `waivers` is "faab".',
     }),
     maxTeams: z.number().int(),
     rosterSize: z.number().int().openapi({ description: "The most players one team can hold." }),
@@ -224,6 +237,14 @@ export function registerLeagueRoutes(
               tradeReviewHours: TradeReviewHours.optional().openapi({
                 description: "Defaults to 24.",
               }),
+              waivers: WaiverTypeSchema.optional().openapi({
+                description: 'Defaults to "rolling".',
+              }),
+              freeAgents: FreeAgentRuleSchema.optional().openapi({
+                description: 'Defaults to "open".',
+              }),
+              waiverDays: WaiverDays.optional().openapi({ description: "Defaults to 2." }),
+              faabBudget: FaabBudget.optional().openapi({ description: "Defaults to 100." }),
               lineupSlots: LineupSlots.optional().openapi({
                 description: "Defaults to 2 guards, 2 forwards, 1 center and 2 utility.",
               }),
@@ -284,6 +305,18 @@ export function registerLeagueRoutes(
                 description: "A trade already agreed on keeps the review it was accepted under.",
               }),
               tradeReviewHours: TradeReviewHours.optional(),
+              waivers: WaiverTypeSchema.optional().openapi({
+                description:
+                  'Turning waivers off ("none") ends the claims that are waiting and takes everyone off waivers.',
+              }),
+              freeAgents: FreeAgentRuleSchema.optional(),
+              waiverDays: WaiverDays.optional().openapi({
+                description:
+                  "A player already on waivers stays for as long as he was put there for.",
+              }),
+              faabBudget: FaabBudget.optional().openapi({
+                description: "What every team has spent so far still counts against it.",
+              }),
               lineupSlots: LineupSlots.optional(),
               scoringRules: ScoringRulesSchema.optional(),
             })

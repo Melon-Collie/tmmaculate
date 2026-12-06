@@ -23,6 +23,7 @@ import { hasPicksDue, makeDuePicks } from "./drafting.ts";
 import { advancePlayoffs } from "./playoffs.ts";
 import { fillOpenSlots, SLOT_ORDER, toPosition } from "./positions.ts";
 import { hasTradesDue, tradesDue } from "./trading.ts";
+import { hasClaimsDue, nextClaimRun, settleClaims } from "./waiving.ts";
 import { addDays, closesAt, lastClosedWeek, lastDayOf, weekOf } from "./weeks.ts";
 
 const EASTERN_DAY = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" });
@@ -35,6 +36,9 @@ export const firstWeekOf = (league: Pick<LeagueRow, "createdAt">) =>
 
 /** At most this many weeks are closed in one go, for a league nobody opened in a year. */
 const MAX_WEEKS_AT_ONCE = 60;
+
+/** At most this many waiver runs are settled in one go. */
+const MAX_RUNS_AT_ONCE = 500;
 
 /** Whether the league has a week that should be closed and is not yet. */
 export async function hasWeeksToClose(
@@ -54,14 +58,17 @@ export async function hasWeeksToClose(
 
 /**
  * Brings the league up to date before anything is read from it: closes its
- * due weeks, makes its due draft picks and carries out the trades whose
- * review has run out.
+ * due weeks, makes its due draft picks, carries out the trades whose review
+ * has run out and settles the waiver claims whose run has come.
  */
 export async function settle(db: Db, league: LeagueRow, now: Date): Promise<void> {
   if (
     !(await hasWeeksToClose(db, league, now)) &&
     !(await hasPicksDue(db, league.id, now)) &&
-    !(league.endedAt === null && (await hasTradesDue(db, league.id, now)))
+    !(
+      league.endedAt === null &&
+      ((await hasTradesDue(db, league.id, now)) || (await hasClaimsDue(db, league, now)))
+    )
   ) {
     return;
   }
@@ -79,9 +86,10 @@ export async function settle(db: Db, league: LeagueRow, now: Date): Promise<void
  * as of its own deadline, and a close only counts games a player was on the
  * team for, so the two come out right in whichever order they fell.
  *
- * Trades whose review has run out are carried out in between: one that was
- * due before a week closed moves its players first, so the week's empty
- * slots are filled from the rosters as they stood.
+ * Trades whose review has run out and waiver claims whose run has come are
+ * dealt with in between, in the order they fell: one that was due before a
+ * week closed moves its players first, so the week's empty slots are filled
+ * from the rosters as they stood.
  */
 export async function closeDueWeeks(tx: Tx, league: LeagueRow, now: Date): Promise<void> {
   // A league whose next season has started is history: its weeks were closed
@@ -97,11 +105,23 @@ export async function closeDueWeeks(tx: Tx, league: LeagueRow, now: Date): Promi
   const earliest = addDays(due, -7 * (MAX_WEEKS_AT_ONCE - 1));
   if (week < earliest) week = earliest;
   const trades = await tradesDue(tx, league, now);
+  /** Carries out the trades and settles the claims that were due by a moment. */
+  const catchUpTo = async (moment: Date) => {
+    // Every pass settles a run or finds none, so this ends; the limit is for
+    // a mistake that would otherwise hold the league's lock for good.
+    for (let runs = 0; runs < MAX_RUNS_AT_ONCE; runs++) {
+      const run = await nextClaimRun(tx, league, moment);
+      if (!run) break;
+      await trades.carryOutUntil(run);
+      await settleClaims(tx, league, run);
+    }
+    await trades.carryOutUntil(moment);
+  };
   for (; week <= due; week = addDays(week, 7)) {
-    await trades.carryOutUntil(closesAt(week));
+    await catchUpTo(closesAt(week));
     await closeWeek(tx, league, week);
   }
-  await trades.carryOutUntil(now);
+  await catchUpTo(now);
 }
 
 async function closeWeek(tx: Tx, league: LeagueRow, week: string): Promise<void> {

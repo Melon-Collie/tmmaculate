@@ -116,9 +116,9 @@ browser ──▶ app container ──▶ Postgres
   has one row per league and player, so the database refuses a second owner
   even if two requests race. The rules live in
   `apps/api/src/leagues/rosters.ts`.
-- **Free agents are first come, first served.** A member adds any player
-  nobody has and drops their own, at any time. There are no waivers yet, so a
-  dropped player is free at once.
+- **Free agents are first come, first served**, unless the league's waivers
+  say a player has to be claimed (see Waivers). A member adds any player
+  nobody has and drops their own, at any time.
 - **The commissioner can add to and drop from any team**, which is how a
   league that drafted elsewhere gets its rosters in. Those moves are marked.
 - **Every add and drop is kept** in `roster_moves`, with the team's name as it
@@ -135,7 +135,6 @@ browser ──▶ app container ──▶ Postgres
   stats and counts the games that earned each bonus, and `scoreTotals` turns
   that into points. It takes tens of milliseconds for a full season, so
   nothing is cached.
-- **Not built yet:** waivers.
 
 ## Draft
 
@@ -272,6 +271,57 @@ browser ──▶ app container ──▶ Postgres
 - **Not built yet:** a trade deadline, counter-offers, offers that expire,
   picks more than one season ahead, trades among three teams, and an email
   when a team gets an offer.
+
+## Waivers
+
+- **Three league settings** (`leagues.waivers`, `free_agents`, `waiver_days`,
+  plus `faab_budget`). `waivers` is "none" (first come, first served, as
+  before), "rolling" (a priority order) or "faab" (blind bids out of a
+  season's budget). New leagues start as "rolling"; leagues made before
+  waivers existed stay "none".
+- **Who is on waivers.** A player a team drops, also as part of a trade or a
+  claim, is on waivers for `waiver_days` days and comes off at the first
+  daily run after that (`waiver_players.clears_at`). Everyone a draft leaves
+  over is on waivers for the same time from the moment the draft ends; that
+  is worked out from `drafts.finished_at` and has no rows. With 0 days
+  nobody is held.
+- **Other free agents are a setting too.** "open": a player who is not on
+  waivers is added at once by the first team to ask. "claims": every free
+  agent has to be claimed. The player list says which it is for each player
+  (`claimRunsAt`), and `rosters.add` refuses a player who has to be claimed.
+- **Claims are settled once a day**, at 8 in the morning US Eastern time
+  (`WAIVER_HOUR` in `leagues/waiverwire.ts`). A claim waits for the first run
+  after it was made, and for the player to come off waivers. By priority,
+  the team at the front of the order gets the claim it ranks highest that
+  can still win, and goes to the back. By bids, the highest bid goes first,
+  equal bids go by the same order, a team's own equal bids by its ranking,
+  and the winner pays its bid and goes to the back (`nextClaim` and
+  `settleClaims` in `leagues/waiving.ts`). A bid of 0 is allowed.
+- **A claim is checked when it is settled**, not only when it is made: the
+  player may be gone, the team may have spent its money on an earlier claim
+  at the same run, its roster may be full, or the player it said it would
+  drop may have left. A claim that loses says why to its own team.
+- **Claims are a team's own business.** Only the owner makes them (the
+  commissioner cannot for someone else) and only that team sees them, before
+  and after. A claim that wins is in the league's moves, with the bid. The
+  waiver order and what each team has left to bid with are for everyone.
+- **No timer here either.** The next request that touches the league settles
+  every run that was due, each stamped with its own moment, in order with
+  the trades that were due and the weeks that closed in between
+  (`closeDueWeeks`). A claimed player is his team's from the run on
+  (`acquired_at`), so it cannot use a game that began before it.
+- **The order.** A team that joins goes to the back. When a draft ends the
+  order is the reverse of the draft's first round. The next season keeps the
+  order and fills every budget again.
+- **The commissioner can still put any free player on someone else's team**,
+  waivers or not, as with every other roster rule. A claim for that player
+  then loses.
+- **Waivers stop for a draft.** Setting one up ends the claims that were
+  waiting, and none can be made until it is over. Turning waivers off ends
+  them too and takes everyone off waivers.
+- **Not built yet:** a run time the league chooses, the commissioner setting
+  the order or a team's budget by hand, bids in trades, and an email when a
+  claim is settled.
 
 ## Lineups and weeks
 

@@ -130,7 +130,23 @@ function TradesLink({ leagueId }: { leagueId: number }) {
   );
 }
 
-/** The league's latest adds, drops and traded players. Nothing at all before the first one. */
+/** The way to the league's waivers, saying how many claims the viewer has waiting. */
+function WaiversLink({ leagueId }: { leagueId: number }) {
+  const waivers = useQuery({
+    queryKey: ["league", leagueId, "waivers"],
+    queryFn: () => api.waivers(leagueId),
+  });
+  const waiting = waivers.data?.claims.length ?? 0;
+  return (
+    <Link className="button" to={`/leagues/${leagueId}/waivers`}>
+      Waivers{waiting > 0 ? ` (${waiting})` : ""}
+    </Link>
+  );
+}
+
+const MOVE_VERBS = { add: "added", drop: "dropped", trade: "got", claim: "claimed" } as const;
+
+/** The league's latest adds, drops, claims and traded players. Nothing at all before the first one. */
 function RecentMoves({ leagueId }: { leagueId: number }) {
   const moves = useQuery({
     queryKey: ["league", leagueId, "moves"],
@@ -143,10 +159,9 @@ function RecentMoves({ leagueId }: { leagueId: number }) {
       <ul className="moves">
         {moves.data.slice(0, 10).map((move) => (
           <li key={move.id}>
-            <strong>{move.teamName}</strong>{" "}
-            {move.kind === "add" ? "added" : move.kind === "drop" ? "dropped" : "got"}{" "}
-            {move.player.name}
+            <strong>{move.teamName}</strong> {MOVE_VERBS[move.kind]} {move.player.name}
             {move.kind === "trade" ? ` from ${move.fromTeamName ?? "another team"} in a trade` : ""}
+            {move.kind === "claim" && move.bid !== null ? ` for $${move.bid}` : ""}
             <span className="muted">
               {" · "}
               {when.format(new Date(move.at))}
@@ -453,6 +468,7 @@ export function LeaguePage() {
           </Link>
         ) : null}
         <TradesLink leagueId={leagueId} />
+        {league.data.waivers !== "none" ? <WaiversLink leagueId={leagueId} /> : null}
         {ended && hasSchedule ? (
           <Link className="button" to={`/leagues/${leagueId}/schedule`}>
             Schedule

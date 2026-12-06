@@ -19,6 +19,7 @@ import { SignIn } from "./pages/SignIn.tsx";
 import { TeamPage } from "./pages/TeamPage.tsx";
 import { TradesPage } from "./pages/TradesPage.tsx";
 import { VerifyEmail } from "./pages/VerifyEmail.tsx";
+import { WaiversPage } from "./pages/WaiversPage.tsx";
 import { useEmailEnabled, useMe, useSessionChanged } from "./session.ts";
 import { ErrorNote, Loading } from "./ui.tsx";
 import { VerifyBanner } from "./verification.tsx";
@@ -114,6 +115,7 @@ export function App() {
           <Route path="leagues/:leagueId/draft" element={<DraftPage />} />
           <Route path="leagues/:leagueId/trades" element={<TradesPage />} />
           <Route path="leagues/:leagueId/trades/new" element={<NewTrade />} />
+          <Route path="leagues/:leagueId/waivers" element={<WaiversPage />} />
           <Route path="leagues/:leagueId/matchups/:matchupId" element={<MatchupPage />} />
           <Route path="leagues/:leagueId/teams/:teamId" element={<TeamPage />} />
           <Route path="leagues/:leagueId/teams/:teamId/lineup" element={<LineupPage />} />

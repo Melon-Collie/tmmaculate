@@ -45,6 +45,8 @@ import { MAX_PICK_SECONDS, MIN_PICK_SECONDS, roundOfPick } from "./draftpicks.ts
 import { allPlayers } from "./players.ts";
 import { toPosition } from "./positions.ts";
 import { voidBrokenTrades, voidOpenTrades } from "./trading.ts";
+import { clearWaivers } from "./waiverwire.ts";
+import { failPendingClaims } from "./waiving.ts";
 
 export { MAX_PICK_SECONDS, MIN_PICK_SECONDS } from "./draftpicks.ts";
 
@@ -356,6 +358,8 @@ export function createDraftService(db: Db, now: () => Date = () => new Date()) {
           return;
         }
         await tx.insert(drafts).values({ leagueId, ...values, createdAt: now() });
+        // From here players reach rosters only through the draft.
+        await failPendingClaims(tx, leagueId, "The league set up a draft.", now());
         await tx.insert(draftTeams).values(
           shuffled(teams.map((team) => team.id).sort((a, b) => a - b)).map((teamId, index) => ({
             leagueId,
@@ -398,6 +402,8 @@ export function createDraftService(db: Db, now: () => Date = () => new Date()) {
         // itself, so whatever was still being traded is off.
         await voidOpenTrades(tx, leagueId, "The league's draft started.", at);
         await releaseAllButKeepers(tx, league);
+        // Everyone the draft leaves over goes on waivers when it ends.
+        await clearWaivers(tx, leagueId);
         const [pool] = await tx.select({ players: count() }).from(players);
         const free = (pool?.players ?? 0) - (await rostered(tx, leagueId));
         const started = { ...draft, status: "active" as const };

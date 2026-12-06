@@ -19,6 +19,7 @@ import {
   trades,
 } from "../db/schema.ts";
 import { draftOf, keepersOpen } from "./drafting.ts";
+import { putOnWaivers } from "./waiverwire.ts";
 
 type LeagueRow = typeof leagues.$inferSelect;
 export type TradeRow = typeof trades.$inferSelect;
@@ -330,6 +331,7 @@ export async function carryOut(
         teamName: state.teamName(item.teamId),
         kind: "drop",
       });
+      await putOnWaivers(tx, league, [item.playerId], at);
     } else {
       const to = otherOf(item.teamId);
       // He is his new team's from this moment: games before it do not count

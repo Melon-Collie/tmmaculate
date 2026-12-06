@@ -78,7 +78,12 @@ Left for when they are needed:
   starters' games can be locked, as a league setting.
 - Done: trades of players and draft picks between two teams, reviewed by
   nobody, the commissioner or a league vote, as each league sets it.
-- Left: waivers (rolling priority and FAAB).
+- Done: waivers, as each league sets them: none, a rolling priority order
+  or blind bids out of a season's budget, with dropped and undrafted players
+  held for a number of days and other free agents either added at once or
+  claimed. Claims are settled once a day.
+- Left: a waiver run time the league chooses, the commissioner setting the
+  order or a budget by hand, and an email when a claim is settled.
 - Left: a trade deadline, counter-offers, and an email when a team gets an
   offer.
 

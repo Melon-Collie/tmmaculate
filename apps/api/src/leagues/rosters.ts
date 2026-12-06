@@ -20,6 +20,7 @@ import { draftOf, isDrafting, keepersOpen } from "./drafting.ts";
 import { rankProspects } from "./draftpicks.ts";
 import { allPlayers } from "./players.ts";
 import { isPromised, voidBrokenTrades } from "./trading.ts";
+import { putOnWaivers, takeOffWaivers, waiverClock } from "./waiverwire.ts";
 
 export { toPosition } from "./positions.ts";
 
@@ -106,8 +107,9 @@ export function createRosterService(db: Db, now: () => Date = () => new Date()) 
       query: PlayerQuery = {},
     ): Promise<LeaguePlayerList> {
       const { league } = await requireMember(db, leagueId, viewer);
-      // A draft pick that is due changes who is free.
-      await settle(db, league, now());
+      // A draft pick or a waiver claim that is due changes who is free.
+      const at = now();
+      await settle(db, league, at);
       const { availability = "all", sort = "points", limit = 50, offset = 0 } = query;
       const search = query.search ? searchable(query.search.trim()) : "";
 
@@ -126,7 +128,19 @@ export function createRosterService(db: Db, now: () => Date = () => new Date()) 
       if (sort !== "draft") {
         matching.sort(sort === "name" ? byName : sort === "average" ? byAverage : byPoints);
       }
-      return { players: matching.slice(offset, offset + limit), total: matching.length };
+      const clock = await waiverClock(db, league);
+      // While a draft has the rosters to itself nobody is claimed at all.
+      const claimable = !isDrafting(await draftOf(db, leagueId));
+      return {
+        players: matching.slice(offset, offset + limit).map((player) => ({
+          ...player,
+          claimRunsAt:
+            player.fantasyTeam || !claimable
+              ? null
+              : (clock.claimRunsAt(player.id, at)?.toISOString() ?? null),
+        })),
+        total: matching.length,
+      };
     },
 
     /** One team and its roster, for anyone in the league. */
@@ -138,7 +152,10 @@ export function createRosterService(db: Db, now: () => Date = () => new Date()) 
 
     /**
      * Puts a free agent on a team: first come, first served. The team's owner
-     * does it, or the commissioner for any team.
+     * does it, or the commissioner for any team. A player who is on waivers,
+     * and every player in a league that gives its free agents out by claim,
+     * has to be claimed instead; the commissioner can still put one on
+     * someone else's team.
      */
     async add(
       viewer: Viewer,
@@ -180,7 +197,21 @@ export function createRosterService(db: Db, now: () => Date = () => new Date()) 
           );
         }
 
+        if (!byCommissioner) {
+          const clock = await waiverClock(tx, league);
+          if (clock.claimRunsAt(playerId, now())) {
+            const waiting = clock.clearsAt(playerId);
+            throw new LeagueError(
+              "conflict",
+              waiting && waiting > now()
+                ? `${player.name} is on waivers. Put in a claim for him.`
+                : `This league gives out its free agents by claim. Put in a claim for ${player.name}.`,
+            );
+          }
+        }
+
         await tx.insert(rosterPlayers).values({ leagueId, teamId, playerId, acquiredAt: now() });
+        await takeOffWaivers(tx, leagueId, [playerId]);
         await tx.insert(rosterMoves).values({
           leagueId,
           teamId,
@@ -195,7 +226,10 @@ export function createRosterService(db: Db, now: () => Date = () => new Date()) 
       });
     },
 
-    /** Releases a player from a team, making him a free agent again. */
+    /**
+     * Releases a player from a team. He is on waivers for the league's number
+     * of days before he is a free agent again.
+     */
     async drop(
       viewer: Viewer,
       leagueId: number,
@@ -233,6 +267,7 @@ export function createRosterService(db: Db, now: () => Date = () => new Date()) 
           byCommissioner,
           createdAt: now(),
         });
+        await putOnWaivers(tx, league, [playerId], now());
         // An offer with him in it cannot be carried out any more.
         await voidBrokenTrades(tx, league, now());
         return rosterOf(tx, leagueId, teamId);
@@ -288,10 +323,11 @@ export function createRosterService(db: Db, now: () => Date = () => new Date()) 
       });
     },
 
-    /** The league's latest adds, drops and traded players, newest first. */
+    /** The league's latest adds, drops, claims won and traded players, newest first. */
     async moves(viewer: Viewer, leagueId: number, limit = 20): Promise<RosterMove[]> {
       const { league } = await requireMember(db, leagueId, viewer);
-      // A trade whose review has run out moves players as of then.
+      // A trade whose review has run out, or a claim whose run has come,
+      // moves players as of then.
       await settle(db, league, now());
       const rows = await db
         .select({
@@ -299,6 +335,7 @@ export function createRosterService(db: Db, now: () => Date = () => new Date()) 
           kind: rosterMoves.kind,
           teamName: rosterMoves.teamName,
           fromTeamName: rosterMoves.fromTeamName,
+          bid: rosterMoves.bid,
           playerId: players.id,
           playerName: players.fullName,
           byCommissioner: rosterMoves.byCommissioner,
@@ -314,6 +351,7 @@ export function createRosterService(db: Db, now: () => Date = () => new Date()) 
         kind: row.kind,
         teamName: row.teamName,
         fromTeamName: row.fromTeamName,
+        bid: row.bid,
         player: { id: row.playerId, name: row.playerName },
         byCommissioner: row.byCommissioner,
         at: row.at.toISOString(),

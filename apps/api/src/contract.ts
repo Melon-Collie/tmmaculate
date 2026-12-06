@@ -83,6 +83,14 @@ export interface League {
   tradeReview: TradeReview;
   /** How long the league has to vote a trade down, when `tradeReview` is "league". */
   tradeReviewHours: number;
+  /** How players nobody has are shared out when more than one team wants them. */
+  waivers: WaiverType;
+  /** How a player who is not on waivers is picked up. */
+  freeAgents: FreeAgentRule;
+  /** How many days a dropped player, and everyone a draft leaves over, stays on waivers. */
+  waiverDays: number;
+  /** What each team has to bid with over the season, when `waivers` is "faab". */
+  faabBudget: number;
   maxTeams: number;
   /** The most players one team can hold. */
   rosterSize: number;
@@ -138,6 +146,14 @@ export interface NewLeague {
   tradeReview?: TradeReview | undefined;
   /** 1 to 168. Defaults to 24. */
   tradeReviewHours?: number | undefined;
+  /** Defaults to "rolling". */
+  waivers?: WaiverType | undefined;
+  /** Defaults to "open". */
+  freeAgents?: FreeAgentRule | undefined;
+  /** 0 to 7. Defaults to 2. */
+  waiverDays?: number | undefined;
+  /** 0 to 10000. Defaults to 100. */
+  faabBudget?: number | undefined;
   lineupSlots?: LineupSlots | undefined;
   scoringRules?: ScoringRules | undefined;
 }
@@ -151,6 +167,11 @@ export interface LeagueChanges {
   scoringRules?: ScoringRules | undefined;
   tradeReview?: TradeReview | undefined;
   tradeReviewHours?: number | undefined;
+  /** Turning waivers off ends the claims that are waiting. */
+  waivers?: WaiverType | undefined;
+  freeAgents?: FreeAgentRule | undefined;
+  waiverDays?: number | undefined;
+  faabBudget?: number | undefined;
 }
 
 export type Position = "G" | "F" | "C";
@@ -209,6 +230,13 @@ export interface LeaguePlayer {
    * the ones the draft uses: players sorted by "draft", and draft queues.
    */
   projection: PlayerProjection | null;
+  /**
+   * When a claim for him would be settled, for a player who can only be had
+   * by one: he is on waivers, or the league gives out all its free agents by
+   * claim. Null for a free agent the first team to add him gets, for a
+   * player on a team, and in lists that are not about who is free.
+   */
+  claimRunsAt: string | null;
 }
 
 export interface LeaguePlayerList {
@@ -236,10 +264,12 @@ export interface TeamRoster {
   players: LeaguePlayer[];
 }
 
-/** An add, a drop or a player traded, as the league's history shows it. */
+/** An add, a drop, a claim won or a player traded, as the league's history shows it. */
 export interface RosterMove {
   id: number;
-  kind: "add" | "drop" | "trade";
+  kind: "add" | "drop" | "trade" | "claim";
+  /** For a claim won with a bid: what the team paid. Null otherwise. */
+  bid: number | null;
   /** The team's name when the move was made. For a trade, the team he went to. */
   teamName: string;
   /** For a trade: the team he came from. Null otherwise. */
@@ -742,4 +772,87 @@ export interface LeaguePicks {
       owner: { id: number; name: string };
     }[];
   }[];
+}
+
+/**
+ * How players nobody has are shared out. "none": they are not; the first
+ * team to add a player gets him. "rolling": by a priority order, and a team
+ * that wins a claim goes to the back of it. "faab": by blind bids out of a
+ * budget for the season, the highest winning.
+ */
+export type WaiverType = "none" | "rolling" | "faab";
+
+/**
+ * How a player who is not on waivers is picked up. "open": at once, by the
+ * first team to add him. "claims": by a claim, settled with the rest at the
+ * next daily run.
+ */
+export type FreeAgentRule = "open" | "claims";
+
+/**
+ * "pending": waiting for its run. "won": the team got the player. "lost":
+ * it did not, and `reason` says why. "cancelled": the team took it back.
+ */
+export type ClaimStatus = "pending" | "won" | "lost" | "cancelled";
+
+/** A team's claim for a player. Only the team itself sees its claims. */
+export interface WaiverClaim {
+  id: number;
+  player: TradePlayer;
+  /** The player the team releases if it gets this one. */
+  drop: TradePlayer | null;
+  /** What the team offers. Null in a league that does not settle waivers by bids. */
+  bid: number | null;
+  status: ClaimStatus;
+  /** Why it lost. */
+  reason: string | null;
+  /**
+   * For a pending claim: the daily run that settles it. Nothing happens at
+   * that moment on its own; the next request to the league settles it as of
+   * then. Null once it is settled.
+   */
+  runsAt: string | null;
+  createdAt: string;
+  processedAt: string | null;
+}
+
+export interface WaiverTeam {
+  team: { id: number; name: string };
+  /** Its place in the waiver order, 1 being served first. */
+  priority: number;
+  /** What it has left to bid with. Null in a league that does not use bids. */
+  faabLeft: number | null;
+}
+
+/** A league's waivers as one of its teams sees them. */
+export interface LeagueWaivers {
+  type: WaiverType;
+  freeAgents: FreeAgentRule;
+  waiverDays: number;
+  faabBudget: number;
+  /** The next daily run. Null when the league has no waivers. */
+  nextRunAt: string | null;
+  myTeamId: number;
+  /** Null when claims can be made; otherwise why not. */
+  closed: string | null;
+  /** Every team, in the waiver order. */
+  teams: WaiverTeam[];
+  /** Your team's pending claims, the one it wants most first. */
+  claims: WaiverClaim[];
+  /** Your team's latest claims that were settled, newest first. */
+  results: WaiverClaim[];
+}
+
+export interface NewClaim {
+  playerId: number;
+  /** A player on your team to release if you get him. Needed when your roster is full. */
+  dropPlayerId?: number | null | undefined;
+  /** 0 or more, at most what your team has left. Only in a league that settles waivers by bids. */
+  bid?: number | undefined;
+}
+
+export interface ClaimChanges {
+  /** Null to drop nobody. */
+  dropPlayerId?: number | null | undefined;
+  bid?: number | undefined;
 }

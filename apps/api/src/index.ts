@@ -11,6 +11,7 @@ import { createMatchupService } from "./leagues/matchups.ts";
 import { createRosterService } from "./leagues/rosters.ts";
 import { createLeagueService } from "./leagues/service.ts";
 import { createTradeService } from "./leagues/trades.ts";
+import { createWaiverService } from "./leagues/waivers.ts";
 import { MIGRATIONS_DIR } from "./paths.ts";
 import { createProvider } from "./providers/index.ts";
 
@@ -44,6 +45,7 @@ const app = createApp({
   matchups: createMatchupService(database.db),
   draft: createDraftService(database.db),
   trades: createTradeService(database.db),
+  waivers: createWaiverService(database.db),
 });
 
 const server = serve({ fetch: app.fetch, port: env.PORT }, ({ port }) => {
