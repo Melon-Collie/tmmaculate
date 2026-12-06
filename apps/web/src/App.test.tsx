@@ -1221,6 +1221,8 @@ describe("a player's page", () => {
   });
   const detail = (changes: Partial<PlayerDetail> = {}): PlayerDetail => ({
     player: { ...SAM, projection: { pointsPerGame: 43.5, games: 3 } },
+    sourcePositions: ["G"],
+    positionsSet: false,
     jersey: "7",
     injury: null,
     seasons: [
@@ -1398,6 +1400,72 @@ describe("a player's page", () => {
     });
     expect(await screen.findByRole("heading", { name: "Not found" })).toBeDefined();
     expect(screen.getByText("No such player.")).toBeDefined();
+  });
+
+  it("lets the commissioner say which positions he has in the league", async () => {
+    let page = detail();
+    const { sent, user } = open("/leagues/7/players/11", {
+      ...answers(() => page),
+      "GET /api/v1/me": () => Response.json(ANA),
+      "PUT /api/v1/leagues/7/players/11/positions": (body) => {
+        const { positions } = body as { positions: ("G" | "F" | "C")[] | null };
+        page = detail({
+          player: { ...SAM, positions: positions ?? ["G"] },
+          positionsSet: positions !== null,
+        });
+        return Response.json(page);
+      },
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Change his positions" }));
+    const form = within(screen.getByRole("group", { name: "Positions in this league" }));
+    expect((form.getByLabelText("Guard") as HTMLInputElement).checked).toBe(true);
+    // Nobody is left without a position.
+    await user.click(form.getByLabelText("Guard"));
+    expect((form.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+    await user.click(form.getByLabelText("Center"));
+    await user.click(form.getByLabelText("Forward"));
+    await user.click(form.getByRole("button", { name: "Save" }));
+
+    expect(sent).toEqual([
+      { request: "PUT /api/v1/leagues/7/players/11/positions", body: { positions: ["F", "C"] } },
+    ]);
+    expect(await screen.findByText("BOS · F/C · #7")).toBeDefined();
+    expect(
+      screen.getByText("His positions here were set by the commissioner. The data source says G."),
+    ).toBeDefined();
+    expect(screen.queryByRole("group", { name: "Positions in this league" })).toBeNull();
+
+    // And back to what the data source says.
+    await user.click(screen.getByRole("button", { name: "Change his positions" }));
+    await user.click(screen.getByRole("button", { name: "Go back to G" }));
+    expect(sent[1]).toEqual({
+      request: "PUT /api/v1/leagues/7/players/11/positions",
+      body: { positions: null },
+    });
+    expect(await screen.findByText("BOS · G · #7")).toBeDefined();
+    expect(screen.queryByText(/set by the commissioner/)).toBeNull();
+  });
+
+  it("shows everyone else the positions the commissioner set, with nothing to change", async () => {
+    open(
+      "/leagues/7/players/11",
+      answers(() => detail({ player: { ...SAM, positions: ["C"] }, positionsSet: true })),
+    );
+    expect(await screen.findByText("BOS · C · #7")).toBeDefined();
+    expect(screen.getByText(/set by the commissioner\. The data source says G\./)).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Change his positions" })).toBeNull();
+
+    // Nor can the commissioner change a season that is over.
+    cleanup();
+    open("/leagues/7/players/11", {
+      ...answers(detail),
+      "GET /api/v1/me": () => Response.json(ANA),
+      "GET /api/v1/leagues/7": () =>
+        Response.json({ ...LEAGUE, endedAt: "2027-07-10T16:00:00.000Z" }),
+    });
+    expect(await screen.findByRole("heading", { name: "Sam Fixture" })).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Change his positions" })).toBeNull();
   });
 
   it("is where a player's name leads from a list", async () => {

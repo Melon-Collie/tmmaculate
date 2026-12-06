@@ -104,6 +104,13 @@ const PlayerDetailSchema = z
       description:
         "As in the league's list of players, with `projection` and `claimRunsAt` filled in.",
     }),
+    sourcePositions: z.array(PositionSchema).openapi({
+      description: "The positions his data source gives him, whatever the league goes by.",
+    }),
+    positionsSet: z.boolean().openapi({
+      description:
+        "True when the league's commissioner gave him his positions in place of the data source's.",
+    }),
     jersey: z.string().nullable(),
     injury: z
       .object({
@@ -290,6 +297,52 @@ export function registerRosterRoutes(
         await rosters.player(c.get("user"), leagueId, playerId, c.req.valid("query")),
         200,
       );
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "put",
+      path: "/api/v1/leagues/{leagueId}/players/{playerId}/positions",
+      tags: ["rosters"],
+      summary: "Say which positions a player has in this league",
+      description:
+        "For the commissioner, when the data source has a player wrong: a center it calls a forward, say. He fits the lineup slots of the positions given, in this league only, from now on; games already locked stay where they are. `null` goes back to what the data source says.",
+      security: signedIn,
+      middleware: [requireUser] as const,
+      request: {
+        params: z.object({ leagueId, playerId }),
+        body: body(
+          z.object({
+            positions: z
+              .array(PositionSchema)
+              .min(1)
+              .max(3)
+              .refine((positions) => new Set(positions).size === positions.length, {
+                message: "Name each position once.",
+              })
+              .nullable()
+              .openapi({
+                description:
+                  "One to three of G, F and C, the one he should be placed at first first. Null for the data source's.",
+                example: ["F", "C"],
+              }),
+          }),
+        ),
+      },
+      responses: {
+        200: { description: "The player, as he is now.", content: json(PlayerDetailSchema) },
+        400: invalid,
+        401: unauthenticated,
+        403: errorResponse("You are not the commissioner, or the request came from another site."),
+        404: errorResponse("No such league or player, or you do not have a team in the league."),
+        409: errorResponse("The season is over."),
+      },
+    }),
+    async (c) => {
+      const { leagueId, playerId } = c.req.valid("param");
+      const { positions } = c.req.valid("json");
+      return c.json(await rosters.setPositions(c.get("user"), leagueId, playerId, positions), 200);
     },
   );
 

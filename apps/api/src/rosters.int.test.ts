@@ -656,6 +656,94 @@ describe("a player's page", () => {
   });
 });
 
+describe("a player's positions in a league", () => {
+  const setPositions = (user: Browser, base: string, playerId: number, positions: unknown) =>
+    user.put(`${base}/players/${playerId}/positions`, { positions });
+
+  it("are the commissioner's to set, in place of the data source's", async () => {
+    const { ana, ben, base } = await leagueOfTwo();
+    // The data source calls Devon a power forward.
+    const before = await detailOf(ana, `${base}/players/${nba.devon}`);
+    expect(before).toMatchObject({
+      player: { positions: ["F"] },
+      sourcePositions: ["F"],
+      positionsSet: false,
+    });
+
+    const res = await setPositions(ana, base, nba.devon, ["C", "F"]);
+    expect(res.status).toBe(200);
+    expect((await res.json()) as PlayerDetail).toMatchObject({
+      player: { name: "Devon Sample", positions: ["C", "F"] },
+      sourcePositions: ["F"],
+      positionsSet: true,
+    });
+
+    // Everyone in the league sees him that way, wherever players are listed.
+    expect(names(await listed(ben, `${base}/players?position=C`))).toEqual([
+      "Devon Sample",
+      "Rory Mock",
+    ]);
+    expect((await detailOf(ben, `${base}/players/${nba.devon}`)).player.positions).toEqual([
+      "C",
+      "F",
+    ]);
+    // Set again, it is replaced.
+    expect((await setPositions(ana, base, nba.devon, ["C"])).status).toBe(200);
+    expect(names(await listed(ben, `${base}/players?position=F`))).not.toContain("Devon Sample");
+  });
+
+  it("go back to the data source's when the commissioner says so", async () => {
+    const { ana, base } = await leagueOfTwo();
+    await setPositions(ana, base, nba.devon, ["C"]);
+
+    const res = await setPositions(ana, base, nba.devon, null);
+    expect(res.status).toBe(200);
+    expect((await res.json()) as PlayerDetail).toMatchObject({
+      player: { positions: ["F"] },
+      positionsSet: false,
+    });
+    // Going back when there is nothing to go back from is no error.
+    expect((await setPositions(ana, base, nba.devon, null)).status).toBe(200);
+  });
+
+  it("give a position to a player the data source has none for", async () => {
+    const { ana, base } = await leagueOfTwo();
+    expect((await setPositions(ana, base, nba.max, ["G", "F"])).status).toBe(200);
+    expect(await detailOf(ana, `${base}/players/${nba.max}`)).toMatchObject({
+      player: { positions: ["G", "F"] },
+      sourcePositions: [],
+      positionsSet: true,
+    });
+  });
+
+  it("are one league's own", async () => {
+    const { ana, base } = await leagueOfTwo();
+    await setPositions(ana, base, nba.devon, ["C"]);
+    const other = await ana.post("/api/v1/leagues", { name: "Another", teamName: "Second" });
+    const { id } = (await other.json()) as League;
+    const there = await detailOf(ana, `/api/v1/leagues/${id}/players/${nba.devon}`);
+    expect(there).toMatchObject({ player: { positions: ["F"] }, positionsSet: false });
+  });
+
+  it("are refused from anyone else, and when they make no sense", async () => {
+    const { ana, ben, base } = await leagueOfTwo();
+    const notMine = await setPositions(ben, base, nba.devon, ["C"]);
+    expect(notMine.status).toBe(403);
+    expect((await errorOf(notMine)).message).toBe("Only the commissioner can do that.");
+    const cy = await signedUp("Cy");
+    expect((await setPositions(cy, base, nba.devon, ["C"])).status).toBe(404);
+    expect((await setPositions(testBrowser(app), base, nba.devon, ["C"])).status).toBe(401);
+
+    for (const bad of [[], ["G", "G"], ["PG"], ["G", "F", "C", "G"], "C", undefined]) {
+      expect((await setPositions(ana, base, nba.devon, bad)).status, JSON.stringify(bad)).toBe(400);
+    }
+    const missing = await setPositions(ana, base, 999999, ["C"]);
+    expect(missing.status).toBe(404);
+    expect((await errorOf(missing)).message).toBe("No such player.");
+    expect((await detailOf(ana, `${base}/players/${nba.devon}`)).positionsSet).toBe(false);
+  });
+});
+
 describe("adding and dropping", () => {
   it("puts a free agent on your team and takes him off again", async () => {
     const { ana, league, anaTeam } = await leagueOfTwo();

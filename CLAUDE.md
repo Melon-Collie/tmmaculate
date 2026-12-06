@@ -25,7 +25,8 @@ and `CONTRIBUTING.md` for conventions.
   `service.ts` (leagues and teams), `rosters.ts` (players on teams),
   `lineups.ts` (locking games into a week's lineup), `weeks.ts` (week math),
   `closing.ts` (closing a week and freezing its scores), `positions.ts` (which
-  player fits which slot), `schedule.ts` (round-robin pairings), `standings.ts`
+  player fits which slot), `eligibility.ts` (which positions a player has in
+  a league: its commissioner's, or else the data source's), `schedule.ts` (round-robin pairings), `standings.ts`
   (the table), `bracket.ts` (playoff pairings and tiebreaks, by seed),
   `playoffs.ts` (seeding and making each round when a week closes),
   `matchups.ts` (the schedule, matchups and standings as the API gives them),
@@ -152,6 +153,10 @@ and `CONTRIBUTING.md` for conventions.
 - With no join, drizzle writes a column without its table, so a subquery in
   `sql` that compares two columns of the same name compares one with itself.
   Write such a subquery out with table names.
+- `players.position` is only what the data source says. A query that reads
+  a position for a league left-joins `leaguePlayerPositions` on
+  `ownPositions(leagueId)` and selects `positionLabel` (`eligibility.ts`),
+  or it misses the commissioner's corrections.
 - A closed week's score is the frozen `lineup_locks.points`, never rescored.
   Teams cannot join or leave a league that has a schedule.
 - Integration test files share one database. They run one file at a time and

@@ -17,6 +17,7 @@ import {
   drafts,
   draftTeams,
   fantasyTeams,
+  leaguePlayerPositions,
   type leagues,
   teams as nbaTeams,
   players,
@@ -44,6 +45,7 @@ import {
   writePick,
 } from "./drafting.ts";
 import { MAX_PICK_SECONDS, MIN_PICK_SECONDS, roundOfPick } from "./draftpicks.ts";
+import { ownPositions, positionLabel } from "./eligibility.ts";
 import { pickTakenBack } from "./feeditems.ts";
 import { allPlayers } from "./players.ts";
 import { toPositions } from "./positions.ts";
@@ -97,7 +99,7 @@ export function createDraftService(db: Db, now: () => Date = () => new Date()) {
         teamName: fantasyTeams.name,
         playerId: players.id,
         playerName: players.fullName,
-        position: players.position,
+        position: positionLabel,
         nbaTeam: nbaTeams.abbreviation,
         auto: draftPicks.auto,
         byCommissioner: draftPicks.byCommissioner,
@@ -106,6 +108,7 @@ export function createDraftService(db: Db, now: () => Date = () => new Date()) {
       .from(draftPicks)
       .innerJoin(fantasyTeams, eq(fantasyTeams.id, draftPicks.teamId))
       .innerJoin(players, eq(players.id, draftPicks.playerId))
+      .leftJoin(leaguePlayerPositions, ownPositions(leagueId))
       .leftJoin(nbaTeams, eq(nbaTeams.id, players.teamId))
       .where(eq(draftPicks.leagueId, leagueId))
       .orderBy(asc(draftPicks.pick));
@@ -114,11 +117,12 @@ export function createDraftService(db: Db, now: () => Date = () => new Date()) {
         teamId: rosterPlayers.teamId,
         id: players.id,
         name: players.fullName,
-        position: players.position,
+        position: positionLabel,
         nbaTeam: nbaTeams.abbreviation,
       })
       .from(rosterPlayers)
       .innerJoin(players, eq(players.id, rosterPlayers.playerId))
+      .leftJoin(leaguePlayerPositions, ownPositions(leagueId))
       .leftJoin(nbaTeams, eq(nbaTeams.id, players.teamId))
       .where(and(eq(rosterPlayers.leagueId, leagueId), rosterPlayers.keeper))
       .orderBy(asc(players.fullName));

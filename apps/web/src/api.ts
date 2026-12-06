@@ -314,6 +314,11 @@ export const api = {
       "GET",
       `/leagues/${leagueId}/players/${playerId}${season === undefined ? "" : `?season=${season}`}`,
     ),
+  /** Gives a player his positions in the league, or with `null` goes back to the data source's. */
+  setPositions: (leagueId: number, playerId: number, positions: Position[] | null) =>
+    request<PlayerDetail>("PUT", `/leagues/${leagueId}/players/${playerId}/positions`, {
+      positions,
+    }),
   team: (leagueId: number, teamId: number) =>
     request<TeamRoster>("GET", `/leagues/${leagueId}/teams/${teamId}`),
   addPlayer: (leagueId: number, teamId: number, playerId: number) =>

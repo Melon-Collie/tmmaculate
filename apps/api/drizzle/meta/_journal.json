@@ -85,6 +85,13 @@
       "when": 1796525962359,
       "tag": "0011_feed",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796594736215,
+      "tag": "0012_positions",
+      "breakpoints": true
     }
   ]
 }

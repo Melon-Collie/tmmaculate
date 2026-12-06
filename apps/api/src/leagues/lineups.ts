@@ -21,6 +21,7 @@ import type { Db, Tx } from "../db/client.ts";
 import {
   fantasyTeams,
   games,
+  leaguePlayerPositions,
   type leagues,
   lineupLocks,
   playerGameStats,
@@ -38,6 +39,7 @@ import {
   type Viewer,
 } from "./access.ts";
 import { closeDueWeeks, firstWeekOf, settle } from "./closing.ts";
+import { ownPositions, positionLabel } from "./eligibility.ts";
 import { SLOT_NAMES, SLOT_ORDER, slotFits, toPositions } from "./positions.ts";
 import { addDays, closesAt, currentWeek, lastDayOf } from "./weeks.ts";
 
@@ -129,7 +131,7 @@ export async function locksOf(
       points: lineupLocks.points,
       playerId: players.id,
       playerName: players.fullName,
-      position: players.position,
+      position: positionLabel,
       nbaTeamId: players.teamId,
       nbaTeam: teams.abbreviation,
       playedFor: playerGameStats.teamId,
@@ -138,6 +140,7 @@ export async function locksOf(
     })
     .from(lineupLocks)
     .innerJoin(players, eq(players.id, lineupLocks.playerId))
+    .leftJoin(leaguePlayerPositions, ownPositions(lineupLocks.leagueId))
     .leftJoin(teams, eq(teams.id, players.teamId))
     .innerJoin(games, eq(games.id, lineupLocks.gameId))
     .innerJoin(homeTeam, eq(homeTeam.id, games.homeTeamId))
@@ -222,7 +225,7 @@ export function createLineupService(db: Db, now: () => Date = () => new Date()) 
       .select({
         id: players.id,
         name: players.fullName,
-        position: players.position,
+        position: positionLabel,
         nbaTeamId: players.teamId,
         nbaTeam: teams.abbreviation,
         injury: playerInjuries.status,
@@ -230,6 +233,7 @@ export function createLineupService(db: Db, now: () => Date = () => new Date()) 
       })
       .from(rosterPlayers)
       .innerJoin(players, eq(players.id, rosterPlayers.playerId))
+      .leftJoin(leaguePlayerPositions, ownPositions(rosterPlayers.leagueId))
       .leftJoin(teams, eq(teams.id, players.teamId))
       .leftJoin(playerInjuries, eq(playerInjuries.playerId, players.id))
       .where(

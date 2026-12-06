@@ -12,6 +12,7 @@ import type { Db, Tx } from "../db/client.ts";
 import {
   fantasyTeams,
   games,
+  leaguePlayerPositions,
   leagues,
   leagueWeeks,
   lineupLocks,
@@ -21,6 +22,7 @@ import {
 } from "../db/schema.ts";
 import { leagueChanged } from "../live/signal.ts";
 import { hasPicksDue, makeDuePicks } from "./drafting.ts";
+import { ownPositions, positionLabel } from "./eligibility.ts";
 import { weekClosed } from "./feeditems.ts";
 import { advancePlayoffs } from "./playoffs.ts";
 import { fillOpenSlots, SLOT_ORDER, toPositions } from "./positions.ts";
@@ -145,11 +147,12 @@ async function closeWeek(tx: Tx, league: LeagueRow, week: string): Promise<void>
       teamId: rosterPlayers.teamId,
       playerId: rosterPlayers.playerId,
       acquiredAt: rosterPlayers.acquiredAt,
-      position: players.position,
+      position: positionLabel,
       nbaTeamId: players.teamId,
     })
     .from(rosterPlayers)
     .innerJoin(players, eq(players.id, rosterPlayers.playerId))
+    .leftJoin(leaguePlayerPositions, ownPositions(rosterPlayers.leagueId))
     .where(eq(rosterPlayers.leagueId, league.id));
 
   const fills = roster.length === 0 ? [] : await fillsFor(tx, league, week, roster);

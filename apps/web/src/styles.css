@@ -603,7 +603,8 @@ label.check input {
 
 /* Boxes to tick: a team's players and picks, or the players to drop. */
 .offer,
-.drops {
+.drops,
+.positions {
   display: grid;
   gap: 0.6rem;
   margin: 1rem 0 0;
@@ -613,7 +614,8 @@ label.check input {
 }
 
 .offer p,
-.drops p {
+.drops p,
+.positions p {
   margin: 0;
 }
 

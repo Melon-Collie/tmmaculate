@@ -8,9 +8,18 @@ import type {
   TeamRoster,
 } from "../contract.ts";
 import type { Db, Tx } from "../db/client.ts";
-import { fantasyTeams, leagues, players, rosterMoves, rosterPlayers, users } from "../db/schema.ts";
+import {
+  fantasyTeams,
+  leaguePlayerPositions,
+  leagues,
+  players,
+  rosterMoves,
+  rosterPlayers,
+  users,
+} from "../db/schema.ts";
 import {
   LeagueError,
+  lockAsCommissioner,
   lockTeamForChange,
   noSuchTeam,
   requireMember,
@@ -174,6 +183,49 @@ export function createRosterService(db: Db, now: () => Date = () => new Date()) 
           claimRunsAt: clock.claimRunsAt(playerId, at)?.toISOString() ?? null,
         },
       };
+    },
+
+    /**
+     * Gives a player his positions in this league, in place of the data
+     * source's, or with `null` goes back to those. The commissioner's to do.
+     * Games already locked stay in their slots.
+     */
+    async setPositions(
+      viewer: Viewer,
+      leagueId: number,
+      playerId: number,
+      positions: readonly Position[] | null,
+    ): Promise<PlayerDetail> {
+      await db.transaction(async (tx) => {
+        const { league } = await lockAsCommissioner(tx, leagueId, viewer);
+        // A week that is due closes with the positions its players had.
+        await closeDueWeeks(tx, league, now());
+        const [player] = await tx
+          .select({ id: players.id })
+          .from(players)
+          .where(eq(players.id, playerId));
+        if (!player) throw new LeagueError("not_found", "No such player.");
+        if (positions === null) {
+          await tx
+            .delete(leaguePlayerPositions)
+            .where(
+              and(
+                eq(leaguePlayerPositions.leagueId, leagueId),
+                eq(leaguePlayerPositions.playerId, playerId),
+              ),
+            );
+          return;
+        }
+        const label = positions.join("-");
+        await tx
+          .insert(leaguePlayerPositions)
+          .values({ leagueId, playerId, label })
+          .onConflictDoUpdate({
+            target: [leaguePlayerPositions.leagueId, leaguePlayerPositions.playerId],
+            set: { label, updatedAt: new Date() },
+          });
+      });
+      return this.player(viewer, leagueId, playerId);
     },
 
     /** One team and its roster, for anyone in the league. */

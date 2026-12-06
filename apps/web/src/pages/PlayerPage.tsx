@@ -1,11 +1,19 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type FormEvent, useState } from "react";
 import { Link, useParams } from "react-router";
-import { api, type PlayerGame, type PlayerGameLine, type StatLine } from "../api.ts";
+import {
+  api,
+  type PlayerDetail,
+  type PlayerGame,
+  type PlayerGameLine,
+  type Position,
+  type StatLine,
+} from "../api.ts";
 import { describeDay, describeTime, formatPoints, monthDay } from "../lineups.ts";
 import { INJURY_LABELS, positionLabel } from "../players.tsx";
 import { seasonName } from "../seasons.ts";
-import { Choice, LoadFailed, Loading } from "../ui.tsx";
+import { useMe } from "../session.ts";
+import { Choice, ErrorNote, LoadFailed, Loading } from "../ui.tsx";
 import { runTime } from "../waivers.tsx";
 import { useLeague } from "./LeaguePage.tsx";
 
@@ -52,6 +60,90 @@ const Heading = ({ short, long }: { short: string; long: string }) => (
   </th>
 );
 
+const POSITION_NAMES: Record<Position, string> = { G: "Guard", F: "Forward", C: "Center" };
+const POSITIONS = Object.keys(POSITION_NAMES) as Position[];
+
+/**
+ * Where the commissioner says which positions a player has in the league,
+ * for when the data source has him wrong.
+ */
+function PositionsForm({
+  leagueId,
+  detail,
+  onDone,
+}: {
+  leagueId: number;
+  detail: PlayerDetail;
+  onDone: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const { player, sourcePositions, positionsSet } = detail;
+  const [chosen, setChosen] = useState<Position[]>(player.positions);
+  const save = useMutation({
+    mutationFn: (positions: Position[] | null) => api.setPositions(leagueId, player.id, positions),
+    onSuccess: async () => {
+      // Lineups, lists and trades all show a player's positions.
+      await queryClient.invalidateQueries({ queryKey: ["league", leagueId] });
+      onDone();
+    },
+  });
+  return (
+    <form
+      onSubmit={(event: FormEvent) => {
+        event.preventDefault();
+        save.mutate(chosen);
+      }}
+    >
+      <fieldset className="positions">
+        <legend>Positions in this league</legend>
+        <p className="muted">
+          He fits the lineup slots of the positions marked, in this league only. Games already
+          locked stay where they are.
+        </p>
+        {POSITIONS.map((position) => (
+          <label className="check" key={position}>
+            <input
+              type="checkbox"
+              checked={chosen.includes(position)}
+              onChange={(event) =>
+                setChosen(
+                  POSITIONS.filter((one) =>
+                    one === position ? event.target.checked : chosen.includes(one),
+                  ),
+                )
+              }
+            />
+            <span>{POSITION_NAMES[position]}</span>
+          </label>
+        ))}
+        <ErrorNote error={save.error} />
+        <p className="actions">
+          <button
+            className="button primary"
+            type="submit"
+            disabled={save.isPending || chosen.length === 0}
+          >
+            Save
+          </button>
+          {positionsSet ? (
+            <button
+              className="button"
+              type="button"
+              disabled={save.isPending}
+              onClick={() => save.mutate(null)}
+            >
+              Go back to {sourcePositions.length > 0 ? sourcePositions.join("/") : "none"}
+            </button>
+          ) : null}
+          <button className="button" type="button" onClick={onDone}>
+            Cancel
+          </button>
+        </p>
+      </fieldset>
+    </form>
+  );
+}
+
 /**
  * One NBA player: who has him in this league, what his team plays next, his
  * games one by one and his seasons added up.
@@ -60,6 +152,8 @@ export function PlayerPage() {
   const leagueId = Number(useParams().leagueId);
   const playerId = Number(useParams().playerId);
   const league = useLeague(leagueId);
+  const me = useMe().data;
+  const [editing, setEditing] = useState(false);
   // The season whose games are listed. The latest one until another is chosen.
   const [season, setSeason] = useState<number>();
   const detail = useQuery({
@@ -96,6 +190,7 @@ export function PlayerPage() {
     .sort((a, b) => b - a)
     .map((year) => [String(year), seasonName(year)] as const);
   const perGame = (total: number, gamesPlayed: number) => formatPoints(total / gamesPlayed);
+  const canSetPositions = league.data.commissionerId === me?.id && league.data.endedAt === null;
 
   return (
     <>
@@ -104,6 +199,30 @@ export function PlayerPage() {
       </p>
       <h1>{player.name}</h1>
       <p className="muted">{facts}</p>
+      {detail.data.positionsSet ? (
+        <p className="muted">
+          His positions here were set by the commissioner. The data source says{" "}
+          {detail.data.sourcePositions.length > 0
+            ? detail.data.sourcePositions.join("/")
+            : "nothing"}
+          .
+        </p>
+      ) : null}
+      {canSetPositions ? (
+        editing ? (
+          <PositionsForm
+            leagueId={leagueId}
+            detail={detail.data}
+            onDone={() => setEditing(false)}
+          />
+        ) : (
+          <p className="actions">
+            <button className="button" type="button" onClick={() => setEditing(true)}>
+              Change his positions
+            </button>
+          </p>
+        )
+      ) : null}
 
       <p>
         {player.fantasyTeam ? (

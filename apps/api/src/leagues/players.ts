@@ -21,6 +21,7 @@ import type { Db, Tx } from "../db/client.ts";
 import {
   fantasyTeams,
   games,
+  leaguePlayerPositions,
   playerGameStats,
   playerInjuries,
   players,
@@ -28,6 +29,7 @@ import {
   teams,
 } from "../db/schema.ts";
 import { project, SEASON_WEIGHTS, type SeasonLine } from "./draftpicks.ts";
+import { ownPositions, positionLabel } from "./eligibility.ts";
 import { toPositions } from "./positions.ts";
 
 /**
@@ -100,7 +102,7 @@ export async function allPlayers(
       .select({
         id: players.id,
         name: players.fullName,
-        position: players.position,
+        position: positionLabel,
         nbaTeam: teams.abbreviation,
         injury: playerInjuries.status,
         fantasyTeamId: fantasyTeams.id,
@@ -108,6 +110,7 @@ export async function allPlayers(
         keeper: rosterPlayers.keeper,
       })
       .from(players)
+      .leftJoin(leaguePlayerPositions, ownPositions(leagueId))
       .leftJoin(teams, eq(teams.id, players.teamId))
       .leftJoin(playerInjuries, eq(playerInjuries.playerId, players.id))
       .leftJoin(
@@ -211,10 +214,13 @@ export async function playerDetail(
       .select({
         jersey: players.jersey,
         teamId: players.teamId,
+        sourcePosition: players.position,
+        ownPosition: leaguePlayerPositions.label,
         comment: playerInjuries.comment,
         expectedReturn: playerInjuries.expectedReturn,
       })
       .from(players)
+      .leftJoin(leaguePlayerPositions, ownPositions(leagueId))
       .leftJoin(playerInjuries, eq(playerInjuries.playerId, players.id))
       .where(eq(players.id, playerId)),
     tx
@@ -308,6 +314,8 @@ export async function playerDetail(
 
   return {
     player,
+    sourcePositions: toPositions(extra.sourcePosition),
+    positionsSet: extra.ownPosition !== null,
     jersey: extra.jersey,
     injury:
       player.injury === null

@@ -71,8 +71,9 @@ Left for when they are needed:
   league's rules, searchable and filtered by position (G, F, C).
 - Done: a player listed at two positions (a "G-F" wing, an "F-C" big) fits a
   lineup slot of either.
-- Corrections to a data source's positions, which call some centers
-  forwards.
+- Done: a commissioner can correct a player's positions for the league, for
+  the centers a data source calls forwards.
+- Corrections that every league of an installation starts with.
 - Done: a page for each player, reached from his name wherever it is shown:
   who has him, his NBA team's next games, each game of a season with its
   stats and fantasy points, and his regular seasons added up.

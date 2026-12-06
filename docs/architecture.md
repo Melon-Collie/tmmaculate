@@ -141,9 +141,15 @@ browser ──▶ app container ──▶ Postgres
   (`toPositions`), so a provider with finer labels needs no change to stored
   data. A player listed at two ("G-F", "F-C") fits a slot of either, and
   where players are placed for him (a week's close, an automatic draft pick)
-  he goes wherever lets the most players in (`seat`). The labels are the
-  provider's: balldontlie and ESPN both call some centers forwards, and
-  nothing corrects that yet.
+  he goes wherever lets the most players in (`seat`).
+- **A league's commissioner can correct a player's positions.** The labels
+  are the provider's, and balldontlie and ESPN both call some centers
+  forwards. A correction is a row in `league_player_positions` for that
+  league alone, written like a provider's label, and every query that reads
+  a position for a league reads it through `eligibility.ts`. It applies from
+  then on: games already locked stay in their slots, and a week that was due
+  closes first, with the positions it was played under. A new season takes
+  the corrections along.
 - **A player's fantasy points are worked out when asked for**, from his stat
   lines in regular-season games of the current season. One query sums his
   stats and counts the games that earned each bonus, and `scoreTotals` turns

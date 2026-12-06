@@ -469,6 +469,26 @@ export const rosterPlayers = pgTable(
   ],
 );
 
+/**
+ * The positions a league's commissioner has given a player in place of the
+ * data source's. No row means the league goes by the source.
+ */
+export const leaguePlayerPositions = pgTable(
+  "league_player_positions",
+  {
+    leagueId: integer()
+      .notNull()
+      .references(() => leagues.id, { onDelete: "cascade" }),
+    playerId: integer()
+      .notNull()
+      .references(() => players.id, { onDelete: "cascade" }),
+    /** Written the way a data source writes one: "C", or "F-C" for two. */
+    label: text().notNull(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [primaryKey({ columns: [t.leagueId, t.playerId] })],
+);
+
 export const rosterMoveKind = pgEnum("roster_move_kind", ["add", "drop", "trade", "claim"]);
 
 /**
