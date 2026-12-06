@@ -1,5 +1,6 @@
 import type { TeamLineup } from "./api.ts";
 import { describeGame, formatPoints, SLOT_LABELS } from "./lineups.ts";
+import { PlayerName } from "./players.tsx";
 
 /** A lineup's slots in order, each with the game locked into it or "Empty". */
 export function SlotList({ slots, label }: { slots: TeamLineup["slots"]; label: string }) {
@@ -14,7 +15,9 @@ export function SlotList({ slots, label }: { slots: TeamLineup["slots"]; label: 
             {lock ? (
               <>
                 <div>
-                  <strong>{lock.player.name}</strong>
+                  <strong>
+                    <PlayerName player={lock.player} />
+                  </strong>
                   <span className="muted">
                     {describeGame(lock.game)}
                     {lock.auto ? " · filled at the close" : ""}

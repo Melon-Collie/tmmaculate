@@ -136,9 +136,29 @@ browser ──▶ app container ──▶ Postgres
 - **A league sets how many players a team may hold** (13 unless changed). It
   cannot be set below what the fullest team already has.
 - **A team that leaves or is removed frees its players.**
-- **Positions are guard, forward and center.** Whatever a provider calls a
-  position is folded into G, F or C when read (`toPosition`), so a provider
-  with finer labels needs no change to stored data.
+- **Positions are guard, forward and center, and a player can have two.**
+  Whatever a provider calls a position is folded into G, F and C when read
+  (`toPositions`), so a provider with finer labels needs no change to stored
+  data. A player listed at two ("G-F", "F-C") fits a slot of either, and
+  where players are placed for him (a week's close, an automatic draft pick)
+  he goes wherever lets the most players in (`seat`).
+- **We correct the provider's positions with a list of our own.** The labels
+  are the provider's, and balldontlie and ESPN both call some centers
+  forwards and most wings one thing only. `ingest/positionlist.ts` names the
+  players we say otherwise about, and it ships with the app, so every
+  installation and every league starts from it and it is changed by pull
+  request. `applyCorrections` writes it to `players.corrected_position`, by
+  name, when the server starts and after players are synced; the provider's
+  own label stays in `players.position`, so a player taken off the list goes
+  back to it. Names are matched without capitals, accents or punctuation,
+  which also makes the list work for either provider.
+- **A league's commissioner can change a player's positions too**, over the
+  provider's and over ours. That is a row in `league_player_positions` for that
+  league alone, written like a provider's label, and every query that reads
+  a position for a league reads all three through `eligibility.ts`. It applies from
+  then on: games already locked stay in their slots, and a week that was due
+  closes first, with the positions it was played under. A new season takes
+  the corrections along.
 - **A player's fantasy points are worked out when asked for**, from his stat
   lines in regular-season games of the current season. One query sums his
   stats and counts the games that earned each bonus, and `scoreTotals` turns

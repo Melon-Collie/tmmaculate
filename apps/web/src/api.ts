@@ -45,10 +45,15 @@ import type {
   NewSchedule,
   NewTrade,
   PickRef,
+  PlayerDetail,
+  PlayerGame,
+  PlayerGameLine,
+  PlayerSeason,
   Playoffs,
   Position,
   ScheduleWeek,
   Standing,
+  StatLine,
   TeamLineup,
   TeamRoster,
   Trade,
@@ -104,10 +109,15 @@ export type {
   NewSchedule,
   NewTrade,
   PickRef,
+  PlayerDetail,
+  PlayerGame,
+  PlayerGameLine,
+  PlayerSeason,
   Playoffs,
   Position,
   ScheduleWeek,
   Standing,
+  StatLine,
   TeamLineup,
   TeamRoster,
   Trade,
@@ -298,6 +308,17 @@ export const api = {
     if (filters.position) query.set("position", filters.position);
     return request<LeaguePlayerList>("GET", `/leagues/${leagueId}/players?${query}`);
   },
+  /** One player: his seasons, the games of one (the latest unless `season` says) and what is next. */
+  player: (leagueId: number, playerId: number, season?: number) =>
+    request<PlayerDetail>(
+      "GET",
+      `/leagues/${leagueId}/players/${playerId}${season === undefined ? "" : `?season=${season}`}`,
+    ),
+  /** Gives a player his positions in the league, or with `null` goes back to the data source's. */
+  setPositions: (leagueId: number, playerId: number, positions: Position[] | null) =>
+    request<PlayerDetail>("PUT", `/leagues/${leagueId}/players/${playerId}/positions`, {
+      positions,
+    }),
   team: (leagueId: number, teamId: number) =>
     request<TeamRoster>("GET", `/leagues/${leagueId}/teams/${teamId}`),
   addPlayer: (leagueId: number, teamId: number, playerId: number) =>

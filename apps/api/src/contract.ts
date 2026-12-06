@@ -5,9 +5,9 @@
 // The zod schemas in routes/ are what validate requests and produce the
 // OpenAPI document; the route handlers are typed against both, which keeps
 // the two in step.
-import type { ScoringRules } from "@tmmaculate/scoring";
+import type { ScoringRules, StatLine } from "@tmmaculate/scoring";
 
-export type { ScoringRules };
+export type { ScoringRules, StatLine };
 
 export type ErrorCode =
   | "invalid_request"
@@ -211,8 +211,11 @@ export interface PlayerProjection {
 export interface LeaguePlayer {
   id: number;
   name: string;
-  /** Null when the data source gives no position we know. */
-  position: Position | null;
+  /**
+   * Every position he can be played at, the one his data source names first
+   * first: a wing listed "G-F" has both. Empty when it gives none we know.
+   */
+  positions: Position[];
   /** His NBA team's abbreviation, such as "DEN". Null when he has no team. */
   nbaTeam: string | null;
   /** Null when he is not on the injury report. */
@@ -248,6 +251,87 @@ export interface LeaguePlayerList {
   players: LeaguePlayer[];
   /** How many players match, of which `players` is one page. */
   total: number;
+}
+
+/** How far an NBA game has got. */
+export type GameStatus = "scheduled" | "live" | "final" | "postponed" | "cancelled";
+
+/**
+ * What kind of NBA game it is. Only "regular" games count toward a player's
+ * season totals. The cup final is apart because the NBA does not count it
+ * as a regular season game.
+ */
+export type GameStage = "preseason" | "regular" | "cup_final" | "play_in" | "playoffs";
+
+/** An NBA game from one player's side: a game his team has yet to play. */
+export interface PlayerGame {
+  id: number;
+  /** The game day, `YYYY-MM-DD`, US Eastern. */
+  day: string;
+  startsAt: string;
+  /** The other team's abbreviation. */
+  opponent: string;
+  /** Whether the player's team is at home. */
+  home: boolean;
+  stage: GameStage;
+  status: GameStatus;
+}
+
+/** A game the player was in the box score of, and what he did in it. */
+export interface PlayerGameLine extends PlayerGame {
+  /** The score of the team he played for. Null when the game has none. */
+  teamScore: number | null;
+  opponentScore: number | null;
+  /** False when he was listed for the game and did not play. */
+  played: boolean;
+  /** Null when the data source does not say. */
+  minutes: number | null;
+  /** His counting stats. A category that is left out is 0. */
+  stats: StatLine;
+  /** What the game is worth under this league's scoring rules. 0 when he did not play. */
+  fantasyPoints: number;
+}
+
+/** One of a player's regular seasons, added up. */
+export interface PlayerSeason {
+  /** The year the season ends in: 2027 for 2026-27. */
+  season: number;
+  gamesPlayed: number;
+  /** Minutes in the games played. */
+  minutes: number;
+  /** His stats in those games, summed. */
+  totals: StatLine;
+  /** Under this league's scoring rules. */
+  fantasyPoints: number;
+  /** To one decimal place. Null when he played no game. */
+  fantasyPointsPerGame: number | null;
+}
+
+/** Everything about one NBA player, as a league sees him. */
+export interface PlayerDetail {
+  /** As in the league's list of players, with `projection` and `claimRunsAt` filled in. */
+  player: LeaguePlayer;
+  /** The positions he has in a league whose commissioner has not changed them. */
+  defaultPositions: Position[];
+  /** True when the league's commissioner gave him his positions in place of those. */
+  positionsSet: boolean;
+  jersey: string | null;
+  /** What the injury report says about him. Null when he is not on it. */
+  injury: {
+    status: InjuryStatus;
+    /** The data source's own note. */
+    comment: string | null;
+    /** The day he is expected back, `YYYY-MM-DD`, when the source gives one. */
+    expectedReturn: string | null;
+  } | null;
+  /** The regular seasons he was in a box score of, newest first. */
+  seasons: PlayerSeason[];
+  /** The season `games` is of: the one asked for, or the latest there is. Null with no NBA games at all. */
+  season: number | null;
+  /** That season's games he was in the box score of, of every kind, newest first. */
+  games: PlayerGameLine[];
+  /** His NBA team's next games, soonest first. Empty when he has no team. */
+  upcoming: PlayerGame[];
 }
 
 /** One team in a league and the players on it. */
@@ -303,7 +387,7 @@ export interface LineupWeek {
 export interface LineupPlayer {
   id: number;
   name: string;
-  position: Position | null;
+  positions: Position[];
   nbaTeam: string | null;
 }
 
@@ -540,7 +624,7 @@ export interface DraftTeam {
    * The players it keeps. Before the draft starts, the ones it has marked so
    * far; a team that has marked none will keep its best, up to the limit.
    */
-  keepers: { id: number; name: string; position: Position | null; nbaTeam: string | null }[];
+  keepers: { id: number; name: string; positions: Position[]; nbaTeam: string | null }[];
   /** How many players it has, keepers and picks together. */
   playerCount: number;
 }
@@ -552,7 +636,7 @@ export interface DraftPick {
   team: { id: number; name: string };
   /** The team the pick started out with, when it was traded. Null otherwise. */
   from: { id: number; name: string } | null;
-  player: { id: number; name: string; position: Position | null; nbaTeam: string | null };
+  player: { id: number; name: string; positions: Position[]; nbaTeam: string | null };
   /** Made for the team: its time ran out, or it has auto-pick on. */
   auto: boolean;
   /** Made by the commissioner for someone else's team. */
@@ -677,7 +761,7 @@ export interface PickRef {
 export interface TradePlayer {
   id: number;
   name: string;
-  position: Position | null;
+  positions: Position[];
   nbaTeam: string | null;
 }
 

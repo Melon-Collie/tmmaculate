@@ -9,7 +9,7 @@ import {
   MAX_QUEUE,
   MIN_PICK_SECONDS,
 } from "../leagues/draft.ts";
-import { LeaguePlayerSchema, PositionSchema } from "./rosters.ts";
+import { LeaguePlayerSchema, PositionsSchema } from "./rosters.ts";
 import {
   body,
   createRequireUser,
@@ -71,7 +71,7 @@ const DraftSchema = z
               z.object({
                 id: z.number().int(),
                 name: z.string(),
-                position: PositionSchema.nullable(),
+                positions: PositionsSchema,
                 nbaTeam: z.string().nullable(),
               }),
             )
@@ -95,7 +95,7 @@ const DraftSchema = z
           player: z.object({
             id: z.number().int(),
             name: z.string(),
-            position: PositionSchema.nullable(),
+            positions: PositionsSchema,
             nbaTeam: z.string().nullable(),
           }),
           auto: z.boolean().openapi({

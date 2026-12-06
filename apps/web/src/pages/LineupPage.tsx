@@ -8,14 +8,14 @@ import {
   formatPoints,
   SLOT_LABELS,
 } from "../lineups.ts";
-import { INJURY_LABELS } from "../players.tsx";
+import { INJURY_LABELS, PlayerName, positionLabel } from "../players.tsx";
 import { useMe } from "../session.ts";
 import { SlotList } from "../slots.tsx";
 import { ErrorNote, LoadFailed, Loading } from "../ui.tsx";
 import { useLeague } from "./LeaguePage.tsx";
 
 function facts(player: LineupCandidate["player"]) {
-  return [player.nbaTeam ?? "No NBA team", player.position].filter(Boolean).join(" · ");
+  return [player.nbaTeam ?? "No NBA team", positionLabel(player)].filter(Boolean).join(" · ");
 }
 
 /** What a player who cannot be locked right now is waiting for. */
@@ -125,7 +125,9 @@ export function LineupPage() {
                   <li key={candidate.player.id}>
                     <div className="lockable">
                       <div>
-                        <strong>{candidate.player.name}</strong>
+                        <strong>
+                          <PlayerName player={candidate.player} />
+                        </strong>
                         <span className="muted">{facts(candidate.player)}</span>
                         {candidate.game ? (
                           <span>
@@ -174,7 +176,9 @@ export function LineupPage() {
                   <li key={candidate.player.id}>
                     <div className="row">
                       <div>
-                        <strong>{candidate.player.name}</strong>
+                        <strong>
+                          <PlayerName player={candidate.player} />
+                        </strong>
                         <span className="muted">
                           {facts(candidate.player)}
                           {candidate.player.injury ? (

@@ -13,6 +13,7 @@ import type {
 import type { Db, Tx } from "../db/client.ts";
 import {
   fantasyTeams,
+  leaguePlayerPositions,
   type leagues,
   teams as nbaTeams,
   players,
@@ -23,7 +24,8 @@ import { leagueChanged } from "../live/signal.ts";
 import { LeagueError, lockAsMember, requireMember, type Viewer } from "./access.ts";
 import { closeDueWeeksQuietly, settle } from "./closing.ts";
 import { draftOf, isDrafting } from "./drafting.ts";
-import { toPosition } from "./positions.ts";
+import { ownPositions, positionLabel } from "./eligibility.ts";
+import { toPositions } from "./positions.ts";
 import { isPromised } from "./trading.ts";
 import { runAfter, waiverClock } from "./waiverwire.ts";
 import type { ClaimRow } from "./waiving.ts";
@@ -99,10 +101,11 @@ export function createWaiverService(db: Db, now: () => Date = () => new Date()) 
             .select({
               id: players.id,
               name: players.fullName,
-              position: players.position,
+              position: positionLabel,
               nbaTeam: nbaTeams.abbreviation,
             })
             .from(players)
+            .leftJoin(leaguePlayerPositions, ownPositions(league.id))
             .leftJoin(nbaTeams, eq(nbaTeams.id, players.teamId))
             .where(inArray(players.id, ids));
     const player = (id: number): TradePlayer => {
@@ -110,7 +113,7 @@ export function createWaiverService(db: Db, now: () => Date = () => new Date()) 
       return {
         id,
         name: row?.name ?? "A player",
-        position: toPosition(row?.position ?? null),
+        positions: toPositions(row?.position ?? null),
         nbaTeam: row?.nbaTeam ?? null,
       };
     };

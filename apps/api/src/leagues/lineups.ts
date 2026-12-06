@@ -21,6 +21,7 @@ import type { Db, Tx } from "../db/client.ts";
 import {
   fantasyTeams,
   games,
+  leaguePlayerPositions,
   type leagues,
   lineupLocks,
   playerGameStats,
@@ -38,7 +39,8 @@ import {
   type Viewer,
 } from "./access.ts";
 import { closeDueWeeks, firstWeekOf, settle } from "./closing.ts";
-import { SLOT_NAMES, SLOT_ORDER, slotFits, toPosition } from "./positions.ts";
+import { ownPositions, positionLabel } from "./eligibility.ts";
+import { SLOT_NAMES, SLOT_ORDER, slotFits, toPositions } from "./positions.ts";
 import { addDays, closesAt, currentWeek, lastDayOf } from "./weeks.ts";
 
 type LeagueRow = typeof leagues.$inferSelect;
@@ -129,7 +131,7 @@ export async function locksOf(
       points: lineupLocks.points,
       playerId: players.id,
       playerName: players.fullName,
-      position: players.position,
+      position: positionLabel,
       nbaTeamId: players.teamId,
       nbaTeam: teams.abbreviation,
       playedFor: playerGameStats.teamId,
@@ -138,6 +140,7 @@ export async function locksOf(
     })
     .from(lineupLocks)
     .innerJoin(players, eq(players.id, lineupLocks.playerId))
+    .leftJoin(leaguePlayerPositions, ownPositions(lineupLocks.leagueId))
     .leftJoin(teams, eq(teams.id, players.teamId))
     .innerJoin(games, eq(games.id, lineupLocks.gameId))
     .innerJoin(homeTeam, eq(homeTeam.id, games.homeTeamId))
@@ -164,7 +167,7 @@ export async function locksOf(
       player: {
         id: row.playerId,
         name: row.playerName,
-        position: toPosition(row.position),
+        positions: toPositions(row.position),
         nbaTeam: row.nbaTeam,
       },
       // The side he played on that night, which a later trade does not change.
@@ -222,7 +225,7 @@ export function createLineupService(db: Db, now: () => Date = () => new Date()) 
       .select({
         id: players.id,
         name: players.fullName,
-        position: players.position,
+        position: positionLabel,
         nbaTeamId: players.teamId,
         nbaTeam: teams.abbreviation,
         injury: playerInjuries.status,
@@ -230,6 +233,7 @@ export function createLineupService(db: Db, now: () => Date = () => new Date()) 
       })
       .from(rosterPlayers)
       .innerJoin(players, eq(players.id, rosterPlayers.playerId))
+      .leftJoin(leaguePlayerPositions, ownPositions(rosterPlayers.leagueId))
       .leftJoin(teams, eq(teams.id, players.teamId))
       .leftJoin(playerInjuries, eq(playerInjuries.playerId, players.id))
       .where(
@@ -298,14 +302,14 @@ export function createLineupService(db: Db, now: () => Date = () => new Date()) 
     const open = openSlots(league.lineupSlots, locks);
 
     const candidates = roster.map((row): LineupCandidate => {
-      const position = toPosition(row.position);
+      const positions = toPositions(row.position);
       const mine = row.nbaTeamId === null ? undefined : latest.get(row.nbaTeamId);
       const upcoming = row.nbaTeamId === null ? undefined : next.get(row.nbaTeamId);
       const candidate: LineupCandidate = {
         player: {
           id: row.id,
           name: row.name,
-          position,
+          positions,
           nbaTeam: row.nbaTeam,
           injury: row.injury,
         },
@@ -331,7 +335,7 @@ export function createLineupService(db: Db, now: () => Date = () => new Date()) 
           fantasyPoints: scoreStatLine(line.stats, league.scoringRules as ScoringRules),
         },
         lockUntil: until.toISOString(),
-        openSlots: SLOT_ORDER.filter((slot) => open[slot] > 0 && slotFits(slot, position)),
+        openSlots: SLOT_ORDER.filter((slot) => open[slot] > 0 && slotFits(slot, positions)),
       };
     });
 
@@ -441,7 +445,7 @@ export function createLineupService(db: Db, now: () => Date = () => new Date()) 
               : `${player.name} has no game that can be locked right now.`,
           );
         }
-        if (!slotFits(input.slot, candidate.player.position)) {
+        if (!slotFits(input.slot, candidate.player.positions)) {
           throw new LeagueError(
             "conflict",
             `${player.name} does not fit a ${SLOT_NAMES[input.slot]} slot.`,

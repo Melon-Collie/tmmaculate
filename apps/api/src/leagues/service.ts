@@ -18,6 +18,7 @@ import {
   drafts,
   draftTeams,
   fantasyTeams,
+  leaguePlayerPositions,
   leagues,
   lineupLocks,
   rosterPlayers,
@@ -447,6 +448,16 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
         const newTeamOf = new Map(carried.map((team) => [team.previousTeamId, team.id]));
         // Picks of the new season's draft that were traded ahead of time.
         await carryPicksOver(tx, league, next.id, newTeamOf);
+        // The positions the commissioner corrected stay corrected.
+        const corrected = await tx
+          .select({ playerId: leaguePlayerPositions.playerId, label: leaguePlayerPositions.label })
+          .from(leaguePlayerPositions)
+          .where(eq(leaguePlayerPositions.leagueId, leagueId));
+        if (corrected.length > 0) {
+          await tx
+            .insert(leaguePlayerPositions)
+            .values(corrected.map((row) => ({ ...row, leagueId: next.id })));
+        }
         if (league.keepers > 0) {
           const held = await tx
             .select({ teamId: rosterPlayers.teamId, playerId: rosterPlayers.playerId })

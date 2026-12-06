@@ -354,7 +354,7 @@ describe("locking a game", () => {
     const lineup = (await locked.json()) as TeamLineup;
     expect(filled(lineup)).toEqual(["UTIL:Rory"]);
     expect(lineup.slots.find((s) => s.lock)?.lock).toEqual({
-      player: { id: nba.rory, name: "Rory Mock", position: "C", nbaTeam: "DET" },
+      player: { id: nba.rory, name: "Rory Mock", positions: ["C"], nbaTeam: "DET" },
       game: {
         id: game.monday,
         day: WEEK,
@@ -423,6 +423,64 @@ describe("locking a game", () => {
 
     expect((await lock(ana, anaTeam, nba.gil, game.monday, "UTIL")).status).toBe(201);
     expect(filled(await lineupOf(ana, anaTeam))).toEqual(["G:Sam", "UTIL:Gil"]);
+  });
+
+  it("lets a player listed at two positions take a slot of either", async () => {
+    await db.update(players).set({ position: "F-C" }).where(sql`${players.id} = ${nba.rory}`);
+    const { ana, anaTeam } = await leagueOfTwo({ lineupSlots: { G: 1, F: 1, C: 1, UTIL: 1 } });
+    await playMonday();
+    at(TUESDAY_MORNING);
+
+    const rory = candidate(await lineupOf(ana, anaTeam), nba.rory);
+    expect(rory.player.positions).toEqual(["F", "C"]);
+    expect(rory.openSlots).toEqual(["F", "C", "UTIL"]);
+    const wrong = await lock(ana, anaTeam, nba.rory, game.monday, "G");
+    expect(wrong.status).toBe(409);
+    expect((await errorOf(wrong)).message).toBe("Rory Mock does not fit a guard slot.");
+
+    expect((await lock(ana, anaTeam, nba.rory, game.monday, "F")).status).toBe(201);
+    expect(filled(await lineupOf(ana, anaTeam))).toEqual(["F:Rory"]);
+  });
+
+  it("goes by the positions the commissioner gave a player", async () => {
+    const { ana, ben, base, anaTeam } = await leagueOfTwo({
+      lineupSlots: { G: 1, F: 1, C: 1, UTIL: 0 },
+    });
+    await playMonday();
+    at(TUESDAY_MORNING);
+    // Sam is a guard to the data source. Here he is a center.
+    expect(candidate(await lineupOf(ana, anaTeam), nba.sam).openSlots).toEqual(["G"]);
+    const refused = await ben.put(`${base}/players/${nba.sam}/positions`, { positions: ["C"] });
+    expect(refused.status).toBe(403);
+    const set = await ana.put(`${base}/players/${nba.sam}/positions`, { positions: ["C"] });
+    expect(set.status).toBe(200);
+
+    const sam = candidate(await lineupOf(ana, anaTeam), nba.sam);
+    expect(sam.player.positions).toEqual(["C"]);
+    expect(sam.openSlots).toEqual(["C"]);
+    expect((await lock(ana, anaTeam, nba.sam, game.monday, "G")).status).toBe(409);
+    expect((await lock(ana, anaTeam, nba.sam, game.monday, "C")).status).toBe(201);
+
+    // A game that is locked stays where it is, whatever he is called later.
+    await ana.put(`${base}/players/${nba.sam}/positions`, { positions: null });
+    const lineup = await lineupOf(ana, anaTeam);
+    expect(filled(lineup)).toEqual(["C:Sam"]);
+    expect(lineup.slots.find((s) => s.lock)?.lock?.player.positions).toEqual(["G"]);
+  });
+
+  it("fills a week at its close by the positions the commissioner gave", async () => {
+    const { ana, base, anaTeam } = await leagueOfTwo({
+      lineupSlots: { G: 1, F: 0, C: 1, UTIL: 0 },
+    });
+    // Gil is a guard to the data source, and Ana's league calls him a center.
+    await ana.put(`${base}/players/${nba.gil}/positions`, { positions: ["C"] });
+    await finish(game.monday, {});
+    await finish(game.wednesday, {});
+    await finish(game.saturday, { [nba.sam]: { points: 30 }, [nba.gil]: { points: 12 } });
+    at("2026-12-07T17:00:00Z");
+
+    // As guards, only the better of the two would have counted.
+    expect(filled(await lineupOf(ana, anaTeam, WEEK))).toEqual(["G:Sam", "C:Gil"]);
   });
 
   it("refuses a game that is not the player's latest, is not over, or was sat out", async () => {

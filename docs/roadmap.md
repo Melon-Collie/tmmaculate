@@ -69,6 +69,16 @@ Left for when they are needed:
 
 - Done: a player list per league with each player's fantasy points under the
   league's rules, searchable and filtered by position (G, F, C).
+- Done: a player listed at two positions (a "G-F" wing, an "F-C" big) fits a
+  lineup slot of either.
+- Done: a commissioner can correct a player's positions for the league, for
+  the centers a data source calls forwards.
+- Done: a list of corrected positions that ships with the app and every
+  league starts from (`apps/api/src/ingest/positionlist.ts`). It has
+  balldontlie's forwards, guards and centers gone through once.
+- Done: a page for each player, reached from his name wherever it is shown:
+  who has him, his NBA team's next games, each game of a season with its
+  stats and fantasy points, and his regular seasons added up.
 - Done: add a free agent, drop a player, a roster size the commissioner sets,
   commissioner edits to any team, and a history of moves.
 - Done: lineups in the "lockout" style. A league sets its slots (guards,

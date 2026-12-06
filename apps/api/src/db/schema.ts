@@ -45,8 +45,13 @@ export const players = pgTable(
     fullName: text().notNull(),
     /** Current team; null for a free agent. */
     teamId: integer().references(() => teams.id),
-    /** The provider's position label for now ("G", "PF"); not yet normalized. */
+    /** The provider's position label ("G", "PF", "F-C"), as it gave it. */
     position: text(),
+    /**
+     * Our own label for him where the provider's is wrong, from the list in
+     * `ingest/positionlist.ts`. Read positions through `leagues/eligibility.ts`.
+     */
+    correctedPosition: text(),
     jersey: text(),
     birthDate: date(),
     createdAt: createdAt(),
@@ -467,6 +472,26 @@ export const rosterPlayers = pgTable(
     }).onDelete("cascade"),
     index().on(t.teamId),
   ],
+);
+
+/**
+ * The positions a league's commissioner has given a player in place of the
+ * data source's. No row means the league goes by the source.
+ */
+export const leaguePlayerPositions = pgTable(
+  "league_player_positions",
+  {
+    leagueId: integer()
+      .notNull()
+      .references(() => leagues.id, { onDelete: "cascade" }),
+    playerId: integer()
+      .notNull()
+      .references(() => players.id, { onDelete: "cascade" }),
+    /** Written the way a data source writes one: "C", or "F-C" for two. */
+    label: text().notNull(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [primaryKey({ columns: [t.leagueId, t.playerId] })],
 );
 
 export const rosterMoveKind = pgEnum("roster_move_kind", ["add", "drop", "trade", "claim"]);

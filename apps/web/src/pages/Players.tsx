@@ -115,7 +115,8 @@ export function Players() {
   const me = useMe().data;
   const league = useLeague(leagueId);
   const [filters, setFilters] = useState<PlayerFilters>({
-    search: "",
+    // A player's own page links here with his name filled in.
+    search: params.get("search") ?? "",
     position: "",
     availability: "available",
     sort: "points",

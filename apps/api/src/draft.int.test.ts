@@ -461,7 +461,7 @@ describe("picking", () => {
         round: 1,
         team: { id: teamIds[0], name: "Team Ana" },
         from: null,
-        player: { id: idOf["Ace Guard"], name: "Ace Guard", position: "G", nbaTeam: "BOS" },
+        player: { id: idOf["Ace Guard"], name: "Ace Guard", positions: ["G"], nbaTeam: "BOS" },
         auto: false,
         byCommissioner: false,
         at: stamp(10),

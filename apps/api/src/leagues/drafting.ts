@@ -232,11 +232,11 @@ export async function writePick(tx: Tx, leagueId: number, pick: NewPick): Promis
 async function loadBoard(tx: Tx, league: LeagueRow) {
   const everyone = await allPlayers(tx, league.id, league.scoringRules, { projected: true });
   let free = rankProspects(everyone.filter((player) => player.fantasyTeam === null));
-  const rosters = new Map<number, (Position | null)[]>();
+  const rosters = new Map<number, Position[][]>();
   for (const player of everyone) {
     if (!player.fantasyTeam) continue;
     const roster = rosters.get(player.fantasyTeam.id) ?? [];
-    roster.push(player.position);
+    roster.push(player.positions);
     rosters.set(player.fantasyTeam.id, roster);
   }
   const queued = await tx
@@ -253,7 +253,7 @@ async function loadBoard(tx: Tx, league: LeagueRow) {
       const choice = automaticPick(free, queue, league.lineupSlots, roster);
       if (!choice) return null;
       free = free.filter((player) => player.id !== choice.id);
-      rosters.set(teamId, [...roster, choice.position]);
+      rosters.set(teamId, [...roster, choice.positions]);
       return choice;
     },
   };

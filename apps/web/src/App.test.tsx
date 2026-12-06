@@ -25,6 +25,7 @@ import type {
   Matchup,
   MatchupDetail,
   Me,
+  PlayerDetail,
   TeamLineup,
   TeamRoster,
   Trade,
@@ -1025,7 +1026,7 @@ describe("your account", () => {
 const player = (id: number, name: string, extra: Partial<LeaguePlayer> = {}): LeaguePlayer => ({
   id,
   name,
-  position: "G",
+  positions: ["G"],
   nbaTeam: "BOS",
   injury: null,
   fantasyTeam: null,
@@ -1039,7 +1040,7 @@ const player = (id: number, name: string, extra: Partial<LeaguePlayer> = {}): Le
 });
 const SAM = player(11, "Sam Fixture");
 const RORY = player(12, "Rory Mock", {
-  position: "C",
+  positions: ["C"],
   nbaTeam: "DET",
   injury: "day_to_day",
   gamesPlayed: 0,
@@ -1068,6 +1069,25 @@ describe("the players page", () => {
     expect(screen.getByText(/Adding to/).textContent).toContain(
       "Airballs, which has 0 of 2 players.",
     );
+  });
+
+  it("shows both positions of a player who has two, and none for one who has none", async () => {
+    open("/leagues/7/players", {
+      "GET /api/v1/me": () => Response.json(BEN),
+      "GET /api/v1/leagues/7": () => Response.json(LEAGUE),
+      [FREE_AGENTS]: () =>
+        Response.json({
+          players: [
+            { ...RORY, positions: ["F", "C"] },
+            { ...SAM, positions: [] },
+          ],
+          total: 2,
+        }),
+    });
+
+    const rows = await screen.findAllByRole("listitem");
+    expect(rows[0]?.textContent).toContain("DET · F/C · Day-to-day");
+    expect(rows[1]?.textContent).toContain("Sam FixtureBOS25.0 a game");
   });
 
   it("adds a free agent to your team", async () => {
@@ -1169,6 +1189,314 @@ describe("the players page", () => {
       request: "POST /api/v1/leagues/7/teams/2/players",
       body: { playerId: 11 },
     });
+  });
+});
+
+describe("a player's page", () => {
+  const game = (id: number, day: string, more: Partial<PlayerDetail["games"][number]> = {}) => ({
+    id,
+    day,
+    startsAt: `${day}T23:30:00.000Z`,
+    opponent: "DET",
+    home: true,
+    stage: "regular" as const,
+    status: "final" as const,
+    teamScore: 101,
+    opponentScore: 99,
+    played: true,
+    minutes: 34,
+    stats: {
+      points: 30,
+      rebounds: 5,
+      assists: 7,
+      steals: 2,
+      threePointersMade: 4,
+      fieldGoalsMade: 11,
+      fieldGoalsAttempted: 20,
+      freeThrowsMade: 4,
+      freeThrowsAttempted: 5,
+    },
+    fantasyPoints: 36,
+    ...more,
+  });
+  const detail = (changes: Partial<PlayerDetail> = {}): PlayerDetail => ({
+    player: { ...SAM, projection: { pointsPerGame: 43.5, games: 3 } },
+    defaultPositions: ["G"],
+    positionsSet: false,
+    jersey: "7",
+    injury: null,
+    seasons: [
+      {
+        season: 2027,
+        gamesPlayed: 2,
+        minutes: 65,
+        totals: { points: 50, rebounds: 9 },
+        fantasyPoints: 50,
+        fantasyPointsPerGame: 25,
+      },
+      {
+        season: 2026,
+        gamesPlayed: 1,
+        minutes: 30,
+        totals: { points: 99 },
+        fantasyPoints: 99,
+        fantasyPointsPerGame: 99,
+      },
+    ],
+    season: 2027,
+    games: [
+      game(31, "2027-04-20", { stage: "playoffs", home: false, teamScore: 90, opponentScore: 95 }),
+      game(30, "2026-11-02", { played: false, minutes: 0, stats: {}, fantasyPoints: 0 }),
+      game(29, "2026-10-25"),
+    ],
+    upcoming: [
+      {
+        id: 40,
+        day: "2026-12-07",
+        startsAt: "2026-12-08T00:30:00.000Z",
+        opponent: "NYK",
+        home: false,
+        stage: "regular",
+        status: "scheduled",
+      },
+    ],
+    ...changes,
+  });
+  const answers = (page: () => PlayerDetail) => ({
+    "GET /api/v1/me": () => Response.json(BEN),
+    "GET /api/v1/leagues/7": () => Response.json(LEAGUE),
+    "GET /api/v1/leagues/7/players/11": () => Response.json(page()),
+  });
+  const cells = (row: HTMLElement | undefined) =>
+    within(row as HTMLElement)
+      .getAllByRole("cell")
+      .map((cell) => cell.textContent);
+
+  it("shows who he is, what is next, his games and his seasons", async () => {
+    open("/leagues/7/players/11", answers(detail));
+
+    expect(await screen.findByRole("heading", { name: "Sam Fixture" })).toBeDefined();
+    expect(screen.getByText("BOS · G · #7")).toBeDefined();
+    expect(
+      screen.getByText(
+        "25.0 fantasy points a game this season, 50.0 in 2 games. Projected 43.5 a game.",
+      ),
+    ).toBeDefined();
+
+    const next = within(screen.getByRole("table", { name: "Next games" })).getAllByRole("row");
+    expect(next).toHaveLength(1);
+    expect(next[0]?.textContent).toContain("Mon, Dec 7");
+    expect(next[0]?.textContent).toContain("@ NYK");
+
+    const games = within(screen.getByRole("table", { name: "Games" })).getAllByRole("row");
+    // The heading row, then the newest game first.
+    expect(games).toHaveLength(4);
+    expect(within(games[1] as HTMLElement).getByRole("rowheader").textContent).toBe("Apr 20");
+    expect(cells(games[1]).slice(0, 2)).toEqual(["@ DET · Playoffs", "L 90-95"]);
+    expect(cells(games[2])).toEqual(["vs DET", "W 101-99", "Did not play"]);
+    expect(cells(games[3])).toEqual([
+      "vs DET",
+      "W 101-99",
+      "36.0",
+      "34",
+      "30",
+      "5",
+      "7",
+      "2",
+      // Nothing was said about blocks or turnovers, which is none.
+      "0",
+      "0",
+      "4",
+      "11-20",
+      "4-5",
+    ]);
+
+    const seasons = within(screen.getByRole("table", { name: "Seasons" })).getAllByRole("row");
+    expect(within(seasons[1] as HTMLElement).getByRole("rowheader").textContent).toBe("2026-27");
+    // His fantasy points a game and in all, then averages over his two games.
+    expect(cells(seasons[1]).slice(0, 6)).toEqual(["2", "25.0", "50.0", "32.5", "25.0", "4.5"]);
+    expect(within(seasons[2] as HTMLElement).getByRole("rowheader").textContent).toBe("2025-26");
+  });
+
+  it("lists another season's games when one is chosen", async () => {
+    const { user } = open("/leagues/7/players/11", {
+      ...answers(detail),
+      "GET /api/v1/leagues/7/players/11?season=2026": () =>
+        Response.json(detail({ season: 2026, games: [game(20, "2025-11-02")] })),
+    });
+
+    await user.selectOptions(await screen.findByLabelText("Season"), "2025-26");
+
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole("table", { name: "Games" })).getAllByRole("rowheader"),
+      ).toHaveLength(1),
+    );
+    expect((screen.getByLabelText("Season") as HTMLSelectElement).value).toBe("2026");
+  });
+
+  it("says who has him, or how to get him", async () => {
+    open(
+      "/leagues/7/players/11",
+      answers(() => detail({ player: KIT })),
+    );
+    expect((await screen.findByRole("link", { name: "Airballs" })).getAttribute("href")).toBe(
+      "/leagues/7/teams/2",
+    );
+    cleanup();
+
+    const { user } = open("/leagues/7/players/11", {
+      ...answers(detail),
+      "GET /api/v1/leagues/7/players?availability=available&sort=points&limit=50&offset=0&search=Sam+Fixture":
+        () => Response.json({ players: [SAM], total: 1 }),
+    });
+    expect(await screen.findByText(/^Free agent/)).toBeDefined();
+    // The list of players opens with him searched for.
+    await user.click(screen.getByRole("link", { name: "Add him from the players list" }));
+    expect(await screen.findByRole("button", { name: "Add Sam Fixture" })).toBeDefined();
+    expect((screen.getByLabelText("Search by name") as HTMLInputElement).value).toBe("Sam Fixture");
+    cleanup();
+
+    open("/leagues/7/players/11", {
+      ...answers(() => detail({ player: { ...SAM, claimRunsAt: "2026-12-09T13:00:00.000Z" } })),
+      "GET /api/v1/leagues/7": () => Response.json({ ...LEAGUE, waivers: "rolling" }),
+    });
+    expect(await screen.findByText(/^On waivers: claims for him are settled /)).toBeDefined();
+    expect(screen.getByRole("link", { name: "Claim him from the players list" })).toBeDefined();
+  });
+
+  it("shows what the injury report says, and a player with no team or games", async () => {
+    open(
+      "/leagues/7/players/11",
+      answers(() =>
+        detail({
+          player: { ...RORY, nbaTeam: null },
+          jersey: null,
+          injury: { status: "day_to_day", comment: "Sore knee.", expectedReturn: "2026-12-10" },
+          seasons: [],
+          games: [],
+          upcoming: [],
+        }),
+      ),
+    );
+
+    expect(await screen.findByText("Day-to-day")).toBeDefined();
+    expect(screen.getByText(/expected back Dec 10/)).toBeDefined();
+    expect(screen.getByText(/Sore knee\./)).toBeDefined();
+    expect(screen.getByText("No games yet this season.")).toBeDefined();
+    expect(screen.getByText("He is on no NBA team.")).toBeDefined();
+    expect(screen.getByText("No games in 2026-27.")).toBeDefined();
+    expect(screen.queryByRole("heading", { name: "Seasons" })).toBeNull();
+  });
+
+  it("says so when there is no such player", async () => {
+    open("/leagues/7/players/11", {
+      ...answers(detail),
+      "GET /api/v1/leagues/7/players/11": () =>
+        Response.json(
+          { error: { code: "not_found", message: "No such player." } },
+          { status: 404 },
+        ),
+    });
+    expect(await screen.findByRole("heading", { name: "Not found" })).toBeDefined();
+    expect(screen.getByText("No such player.")).toBeDefined();
+  });
+
+  it("lets the commissioner say which positions he has in the league", async () => {
+    let page = detail();
+    const { sent, user } = open("/leagues/7/players/11", {
+      ...answers(() => page),
+      "GET /api/v1/me": () => Response.json(ANA),
+      "PUT /api/v1/leagues/7/players/11/positions": (body) => {
+        const { positions } = body as { positions: ("G" | "F" | "C")[] | null };
+        page = detail({
+          player: { ...SAM, positions: positions ?? ["G"] },
+          positionsSet: positions !== null,
+        });
+        return Response.json(page);
+      },
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Change his positions" }));
+    const form = within(screen.getByRole("group", { name: "Positions in this league" }));
+    expect((form.getByLabelText("Guard") as HTMLInputElement).checked).toBe(true);
+    // Nobody is left without a position.
+    await user.click(form.getByLabelText("Guard"));
+    expect((form.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+    await user.click(form.getByLabelText("Center"));
+    await user.click(form.getByLabelText("Forward"));
+    await user.click(form.getByRole("button", { name: "Save" }));
+
+    expect(sent).toEqual([
+      { request: "PUT /api/v1/leagues/7/players/11/positions", body: { positions: ["F", "C"] } },
+    ]);
+    expect(await screen.findByText("BOS · F/C · #7")).toBeDefined();
+    expect(
+      screen.getByText("His positions here were set by the commissioner. Otherwise he would be G."),
+    ).toBeDefined();
+    expect(screen.queryByRole("group", { name: "Positions in this league" })).toBeNull();
+
+    // And back to what he is without it.
+    await user.click(screen.getByRole("button", { name: "Change his positions" }));
+    await user.click(screen.getByRole("button", { name: "Go back to G" }));
+    expect(sent[1]).toEqual({
+      request: "PUT /api/v1/leagues/7/players/11/positions",
+      body: { positions: null },
+    });
+    expect(await screen.findByText("BOS · G · #7")).toBeDefined();
+    expect(screen.queryByText(/set by the commissioner/)).toBeNull();
+  });
+
+  it("shows everyone else the positions the commissioner set, with nothing to change", async () => {
+    open(
+      "/leagues/7/players/11",
+      answers(() => detail({ player: { ...SAM, positions: ["C"] }, positionsSet: true })),
+    );
+    expect(await screen.findByText("BOS · C · #7")).toBeDefined();
+    expect(screen.getByText(/set by the commissioner\. Otherwise he would be G\./)).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Change his positions" })).toBeNull();
+
+    // Nor can the commissioner change a season that is over.
+    cleanup();
+    open("/leagues/7/players/11", {
+      ...answers(detail),
+      "GET /api/v1/me": () => Response.json(ANA),
+      "GET /api/v1/leagues/7": () =>
+        Response.json({ ...LEAGUE, endedAt: "2027-07-10T16:00:00.000Z" }),
+    });
+    expect(await screen.findByRole("heading", { name: "Sam Fixture" })).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Change his positions" })).toBeNull();
+  });
+
+  it("is where a player's name leads from a list", async () => {
+    const { user } = open("/leagues/7/players", {
+      ...answers(detail),
+      [FREE_AGENTS]: () => Response.json({ players: [SAM, RORY], total: 2 }),
+    });
+
+    await user.click(await screen.findByRole("link", { name: "Sam Fixture" }));
+
+    expect(address()).toBe("/leagues/7/players/11");
+    expect(await screen.findByRole("heading", { name: "Sam Fixture" })).toBeDefined();
+    await user.click(screen.getByRole("link", { name: "← Players" }));
+    expect(address()).toBe("/leagues/7/players");
+  });
+
+  it("loads again when the server says the stats changed", async () => {
+    live();
+    let points = 36;
+    open(
+      "/leagues/7/players/11",
+      answers(() =>
+        detail({ games: [game(29, "2026-10-25", { status: "live", fantasyPoints: points })] }),
+      ),
+    );
+    expect(await screen.findByText("36.0")).toBeDefined();
+    expect(screen.getByText("Live 101-99")).toBeDefined();
+
+    points = 41.5;
+    FakeStream.only.change("stats");
+    expect(await screen.findByText("41.5")).toBeDefined();
   });
 });
 
@@ -1284,8 +1612,8 @@ const GAME = {
   opponent: "BOS",
   home: false,
 };
-const RORY_C = { id: 3, name: "Rory Mock", position: "C" as const, nbaTeam: "DET" };
-const KIT_G = { id: 4, name: "Kit Unreal", position: "G" as const, nbaTeam: "DET" };
+const RORY_C = { id: 3, name: "Rory Mock", positions: ["C" as const], nbaTeam: "DET" };
+const KIT_G = { id: 4, name: "Kit Unreal", positions: ["G" as const], nbaTeam: "DET" };
 
 /** Ana's lineup on the Tuesday: nothing locked, Rory's Monday game ready, Kit yet to play. */
 const lineupOf = (changes: Partial<TeamLineup> = {}): TeamLineup => ({
@@ -2072,7 +2400,7 @@ describe("the draft", () => {
   });
   const pickOf = (turn: (typeof TURNS)[number], who: LeaguePlayer, extra = {}): DraftPick => ({
     ...turn,
-    player: { id: who.id, name: who.name, position: who.position, nbaTeam: who.nbaTeam },
+    player: { id: who.id, name: who.name, positions: who.positions, nbaTeam: who.nbaTeam },
     auto: false,
     byCommissioner: false,
     at: "2026-12-05T20:00:00.000Z",
@@ -2418,7 +2746,7 @@ describe("the draft", () => {
         pickOf(TURNS[0], SAM),
         pickOf(TURNS[1], RORY, { auto: true }),
         pickOf(TURNS[2], KIT),
-        pickOf(TURNS[3], player(14, "Lee Benchwarmer", { position: null, nbaTeam: null })),
+        pickOf(TURNS[3], player(14, "Lee Benchwarmer", { positions: [], nbaTeam: null })),
       ],
       { status: "done", finishedAt: "2026-12-05T20:05:00.000Z" },
     );
@@ -2737,9 +3065,9 @@ describe("keepers", () => {
 });
 
 describe("trades", () => {
-  const SAM_T = { id: 11, name: "Sam Fixture", position: "G" as const, nbaTeam: "BOS" };
-  const KIT_T = { id: 13, name: "Kit Unreal", position: "G" as const, nbaTeam: "BOS" };
-  const RORY_T = { id: 12, name: "Rory Mock", position: "C" as const, nbaTeam: "DET" };
+  const SAM_T = { id: 11, name: "Sam Fixture", positions: ["G" as const], nbaTeam: "BOS" };
+  const KIT_T = { id: 13, name: "Kit Unreal", positions: ["G" as const], nbaTeam: "BOS" };
+  const RORY_T = { id: 12, name: "Rory Mock", positions: ["C" as const], nbaTeam: "DET" };
   const NOTHING = { accept: false, decline: false, withdraw: false, decide: false, veto: false };
   /** Ben's Airballs offer Kit and a pick for Ana's Sam. */
   const tradeOf = (changes: Partial<Trade> = {}): Trade => ({
@@ -3051,7 +3379,7 @@ describe("trades", () => {
   it("show in the league's feed from the moment two teams agree", async () => {
     const side = (id: number, name: string, given: string) => ({
       team: { id, name },
-      players: [{ id: id + 10, name: given, position: "G" as const, nbaTeam: "BOS" }],
+      players: [{ id: id + 10, name: given, positions: ["G" as const], nbaTeam: "BOS" }],
       picks: [],
       drops: [],
     });
@@ -3124,9 +3452,9 @@ describe("trades", () => {
 });
 
 describe("waivers", () => {
-  const SAM_W = { id: 11, name: "Sam Fixture", position: "G" as const, nbaTeam: "BOS" };
-  const RORY_W = { id: 12, name: "Rory Mock", position: "C" as const, nbaTeam: "DET" };
-  const KIT_W = { id: 13, name: "Kit Unreal", position: "G" as const, nbaTeam: "BOS" };
+  const SAM_W = { id: 11, name: "Sam Fixture", positions: ["G" as const], nbaTeam: "BOS" };
+  const RORY_W = { id: 12, name: "Rory Mock", positions: ["C" as const], nbaTeam: "DET" };
+  const KIT_W = { id: 13, name: "Kit Unreal", positions: ["G" as const], nbaTeam: "BOS" };
   /** Wednesday's run, 8 in the morning Eastern. */
   const RUN = "2026-12-09T13:00:00.000Z";
   const BIDS: League = { ...LEAGUE, waivers: "faab", faabBudget: 50 };

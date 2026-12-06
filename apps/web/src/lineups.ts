@@ -34,6 +34,18 @@ export const describeGame = (game: LineupGame) =>
 export const describeWeek = (week: Pick<LineupWeek, "start" | "end">) =>
   `${MONTH_DAY.format(dayOf(week.start))} – ${MONTH_DAY.format(dayOf(week.end))}`;
 
+/** "Mon, Dec 7": a game day. */
+export const describeDay = (day: string) =>
+  `${WEEKDAY.format(dayOf(day))}, ${MONTH_DAY.format(dayOf(day))}`;
+
+/** "Dec 7": a game day, shortly. */
+export const monthDay = (day: string) => MONTH_DAY.format(dayOf(day));
+
+const TIME = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" });
+
+/** "7:00 PM", in the reader's time zone. */
+export const describeTime = (iso: string) => TIME.format(new Date(iso));
+
 /** "Sat 7:00 PM", in the reader's time zone. */
 export const describeMoment = (iso: string) => MOMENT.format(new Date(iso));
 

@@ -25,12 +25,14 @@ and `CONTRIBUTING.md` for conventions.
   `service.ts` (leagues and teams), `rosters.ts` (players on teams),
   `lineups.ts` (locking games into a week's lineup), `weeks.ts` (week math),
   `closing.ts` (closing a week and freezing its scores), `positions.ts` (which
-  player fits which slot), `schedule.ts` (round-robin pairings), `standings.ts`
+  player fits which slot), `eligibility.ts` (which positions a player has in
+  a league: its commissioner's, or else the data source's), `schedule.ts` (round-robin pairings), `standings.ts`
   (the table), `bracket.ts` (playoff pairings and tiebreaks, by seed),
   `playoffs.ts` (seeding and making each round when a week closes),
   `matchups.ts` (the schedule, matchups and standings as the API gives them),
-  `players.ts` (every NBA player as a league sees him), `draft.ts` (the
-  draft's rules), `drafting.ts` (its clock: making the picks that are due),
+  `players.ts` (every NBA player as a league sees him, and one player's
+  games), `draft.ts` (the draft's rules),
+  `drafting.ts` (its clock: making the picks that are due),
   `draftpicks.ts` (whose turn a pick is and what an automatic pick takes),
   `seasons.ts` (which season a league is, and its other seasons),
   `trades.ts` (offering, accepting and reviewing trades), `trading.ts`
@@ -65,13 +67,16 @@ and `CONTRIBUTING.md` for conventions.
   the single syncs, `tasks.ts` decides what is due (live poll, corrections,
   backfill), `scheduler.ts` runs jobs on timers, and `index.ts` wires them up when `STATS_PROVIDER` is not `none`
   (the default, so `pnpm dev` contacts no provider unless `.env` says so).
+  `positionlist.ts` is our own list of corrected positions and
+  `corrections.ts` puts it on the players (at startup and after a sync).
   `pnpm --filter @tmmaculate/api sync [day [day]]` runs it against the
   provider and the database in `.env`, ESPN when the provider is `none` (same
   proxy prefix in a cloud session).
 - `apps/web`: React and Vite single-page app. React Router (declarative) and
   TanStack Query; `src/api.ts` is the only place that calls `fetch`, and
-  `src/pages/` has one file per screen. `src/feed.tsx` is the feed as both
-  the league page and its own page show it. `src/live.tsx` wraps every page
+  `src/pages/` has one file per screen. A player's name is shown with
+  `PlayerName` (`src/players.tsx`), which links to his page. `src/feed.tsx`
+  is the feed as both the league page and its own page show it. `src/live.tsx` wraps every page
   of a league and loads again what the server says changed.
 - `deploy/`: what a server runs (`docs/deploy.md`). `setup.sh` installs it on
   a new machine, `compose.yaml` is the app behind Caddy with its database,
@@ -150,6 +155,13 @@ and `CONTRIBUTING.md` for conventions.
 - With no join, drizzle writes a column without its table, so a subquery in
   `sql` that compares two columns of the same name compares one with itself.
   Write such a subquery out with table names.
+- `players.position` is only what the data source says. A query that reads
+  a position for a league left-joins `leaguePlayerPositions` on
+  `ownPositions(leagueId)` and selects `positionLabel` (`eligibility.ts`),
+  or it misses our corrections (`players.corrected_position`) and the
+  commissioner's.
+- `ingest/positionlist.ts` finds players by name, as the provider spells it.
+  A line whose name matches nobody does nothing and says nothing.
 - A closed week's score is the frozen `lineup_locks.points`, never rescored.
   Teams cannot join or leave a league that has a schedule.
 - Integration test files share one database. They run one file at a time and

@@ -2,6 +2,7 @@
 // ../leagues/rosters.ts; a `LeagueError` thrown there becomes the matching
 // error response in the app's error handler.
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
+import { StatLineSchema } from "@tmmaculate/scoring";
 import { type AppEnv, errorResponse } from "../http.ts";
 import type { RosterService } from "../leagues/rosters.ts";
 import {
@@ -29,12 +30,17 @@ const playerId = z.coerce
   .openapi({ param: { name: "playerId", in: "path" }, example: 1 });
 
 export const PositionSchema = z.enum(["G", "F", "C"]);
+export const PositionsSchema = z.array(PositionSchema).openapi({
+  description:
+    'Every position he can be played at, the one his data source names first first: a wing listed "G-F" has both. Empty when it gives none we know.',
+  example: ["G", "F"],
+});
 
 export const LeaguePlayerSchema = z
   .object({
     id: z.number().int(),
     name: z.string(),
-    position: PositionSchema.nullable(),
+    positions: PositionsSchema,
     nbaTeam: z.string().nullable().openapi({
       description: "His NBA team's abbreviation. Null when he has no team.",
       example: "DEN",
@@ -77,6 +83,103 @@ export const LeaguePlayerSchema = z
     }),
   })
   .openapi("LeaguePlayer");
+
+const PlayerGameSchema = z
+  .object({
+    id: z.number().int(),
+    day: z.string().openapi({ format: "date", description: "The game day, US Eastern." }),
+    startsAt: z.string().openapi({ format: "date-time" }),
+    opponent: z.string().openapi({ description: "The other team's abbreviation.", example: "BOS" }),
+    home: z.boolean().openapi({ description: "Whether the player's team is at home." }),
+    stage: z.enum(["preseason", "regular", "cup_final", "play_in", "playoffs"]).openapi({
+      description: 'What kind of game it is. Only "regular" games count toward season totals.',
+    }),
+    status: z.enum(["scheduled", "live", "final", "postponed", "cancelled"]),
+  })
+  .openapi("PlayerGame");
+
+const PlayerDetailSchema = z
+  .object({
+    player: LeaguePlayerSchema.openapi({
+      description:
+        "As in the league's list of players, with `projection` and `claimRunsAt` filled in.",
+    }),
+    defaultPositions: z.array(PositionSchema).openapi({
+      description:
+        "The positions he has in a league whose commissioner has not changed them: the data source's, or this installation's correction of them.",
+    }),
+    positionsSet: z.boolean().openapi({
+      description: "True when the league's commissioner gave him his positions in place of those.",
+    }),
+    jersey: z.string().nullable(),
+    injury: z
+      .object({
+        status: LeaguePlayerSchema.shape.injury.unwrap(),
+        comment: z.string().nullable().openapi({ description: "The data source's own note." }),
+        expectedReturn: z.string().nullable().openapi({
+          format: "date",
+          description: "The day he is expected back, when the source gives one.",
+        }),
+      })
+      .nullable()
+      .openapi({ description: "What the injury report says. Null when he is not on it." }),
+    seasons: z
+      .array(
+        z
+          .object({
+            season: z.number().int().openapi({
+              description: "The year the season ends in: 2027 for 2026-27.",
+            }),
+            gamesPlayed: z.number().int(),
+            minutes: z.number().int().openapi({ description: "Minutes in the games played." }),
+            // His stats in those games, summed.
+            totals: StatLineSchema,
+            fantasyPoints: z.number().openapi({
+              description: "Under this league's scoring rules.",
+            }),
+            fantasyPointsPerGame: z.number().nullable().openapi({
+              description: "To one decimal place.",
+            }),
+          })
+          .openapi("PlayerSeason"),
+      )
+      .openapi({
+        description:
+          "The regular seasons he was in a box score of, newest first. `totals` is his stats in the games he played, summed; a category that is left out is 0.",
+      }),
+    season: z.number().int().nullable().openapi({
+      description:
+        "The season `games` is of: the one asked for, or the latest there is. Null when there are no NBA games at all.",
+    }),
+    games: z
+      .array(
+        PlayerGameSchema.extend({
+          teamScore: z.number().int().nullable().openapi({
+            description: "The score of the team he played for. Null when the game has none.",
+          }),
+          opponentScore: z.number().int().nullable(),
+          played: z.boolean().openapi({
+            description: "False when he was listed for the game and did not play.",
+          }),
+          minutes: z.number().int().nullable().openapi({
+            description: "Null when the data source does not say.",
+          }),
+          stats: StatLineSchema,
+          fantasyPoints: z.number().openapi({
+            description:
+              "What the game is worth under this league's scoring rules. 0 when he did not play.",
+          }),
+        }).openapi("PlayerGameLine"),
+      )
+      .openapi({
+        description:
+          "That season's games he was in the box score of, of every kind, newest first. A game in progress is among them, with his line so far. In `stats`, a category that is left out is 0.",
+      }),
+    upcoming: z.array(PlayerGameSchema).openapi({
+      description: "His NBA team's next ten games, soonest first. Empty when he has no team.",
+    }),
+  })
+  .openapi("PlayerDetail");
 
 const TeamRosterSchema = z
   .object({
@@ -159,6 +262,88 @@ export function registerRosterRoutes(
         await rosters.players(c.get("user"), c.req.valid("param").leagueId, c.req.valid("query")),
         200,
       ),
+  );
+
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/api/v1/leagues/{leagueId}/players/{playerId}",
+      tags: ["rosters"],
+      summary: "One NBA player, his games and what is next",
+      description:
+        "Who has him in this league, each of his regular seasons added up, one season game by game, and his NBA team's next games. Fantasy points are under the league's scoring rules.",
+      security: signedIn,
+      middleware: [requireUser] as const,
+      request: {
+        params: z.object({ leagueId, playerId }),
+        query: z.object({
+          season: z.coerce.number().int().min(1947).max(2200).optional().openapi({
+            description:
+              "The season to list the games of, by the year it ends in. Defaults to the latest.",
+            example: 2027,
+          }),
+        }),
+      },
+      responses: {
+        200: { description: "The player.", content: json(PlayerDetailSchema) },
+        400: invalid,
+        401: unauthenticated,
+        404: errorResponse("No such league or player, or you do not have a team in the league."),
+      },
+    }),
+    async (c) => {
+      const { leagueId, playerId } = c.req.valid("param");
+      return c.json(
+        await rosters.player(c.get("user"), leagueId, playerId, c.req.valid("query")),
+        200,
+      );
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "put",
+      path: "/api/v1/leagues/{leagueId}/players/{playerId}/positions",
+      tags: ["rosters"],
+      summary: "Say which positions a player has in this league",
+      description:
+        "For the commissioner, when the data source has a player wrong: a center it calls a forward, say. He fits the lineup slots of the positions given, in this league only, from now on; games already locked stay where they are. `null` goes back to what the data source says.",
+      security: signedIn,
+      middleware: [requireUser] as const,
+      request: {
+        params: z.object({ leagueId, playerId }),
+        body: body(
+          z.object({
+            positions: z
+              .array(PositionSchema)
+              .min(1)
+              .max(3)
+              .refine((positions) => new Set(positions).size === positions.length, {
+                message: "Name each position once.",
+              })
+              .nullable()
+              .openapi({
+                description:
+                  "One to three of G, F and C, the one he should be placed at first first. Null for the data source's.",
+                example: ["F", "C"],
+              }),
+          }),
+        ),
+      },
+      responses: {
+        200: { description: "The player, as he is now.", content: json(PlayerDetailSchema) },
+        400: invalid,
+        401: unauthenticated,
+        403: errorResponse("You are not the commissioner, or the request came from another site."),
+        404: errorResponse("No such league or player, or you do not have a team in the league."),
+        409: errorResponse("The season is over."),
+      },
+    }),
+    async (c) => {
+      const { leagueId, playerId } = c.req.valid("param");
+      const { positions } = c.req.valid("json");
+      return c.json(await rosters.setPositions(c.get("user"), leagueId, playerId, positions), 200);
+    },
   );
 
   app.openapi(

@@ -451,6 +451,32 @@ td {
   font-weight: 700;
 }
 
+/* A player's name where he is listed: a link to his page that reads as a name. */
+.player-name {
+  color: inherit;
+  text-decoration-color: var(--border);
+  text-underline-offset: 0.2em;
+}
+
+.player-name:hover,
+.player-name:focus-visible {
+  text-decoration-color: currentColor;
+}
+
+/* A table with more columns than a phone has room for scrolls sideways by itself. */
+.wide {
+  overflow-x: auto;
+}
+
+.numbers {
+  white-space: nowrap;
+}
+
+.numbers th,
+.numbers td {
+  padding-right: 0.9rem;
+}
+
 .standings {
   width: 100%;
 }
@@ -577,7 +603,8 @@ label.check input {
 
 /* Boxes to tick: a team's players and picks, or the players to drop. */
 .offer,
-.drops {
+.drops,
+.positions {
   display: grid;
   gap: 0.6rem;
   margin: 1rem 0 0;
@@ -587,7 +614,8 @@ label.check input {
 }
 
 .offer p,
-.drops p {
+.drops p,
+.positions p {
   margin: 0;
 }
 

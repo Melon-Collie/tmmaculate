@@ -5,7 +5,14 @@ import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "./app.ts";
 import { createAuth } from "./auth.ts";
-import type { Draft, League, LeagueDraft, LeagueSummary, TeamRoster } from "./contract.ts";
+import type {
+  Draft,
+  League,
+  LeagueDraft,
+  LeagueSummary,
+  PlayerDetail,
+  TeamRoster,
+} from "./contract.ts";
 import { createDb } from "./db/client.ts";
 import { games, leagueWeeks, playerGameStats, players, teams } from "./db/schema.ts";
 import { loadEnv } from "./env.ts";
@@ -214,6 +221,12 @@ describe("starting the next season", () => {
   it("makes a new league with the same settings, teams and owners", async () => {
     const { ana, ben, league } = await made({}, [["Ace Guard"], ["Bo Forward"], []]);
     expect(league).toMatchObject({ season: 2027, endedAt: null, keepers: 0 });
+    // A position the commissioner corrected.
+    const corrected = `/players/${idOf["Bo Forward"]}/positions`;
+    const set = await ana.put(`/api/v1/leagues/${league.id}${corrected}`, {
+      positions: ["F", "C"],
+    });
+    expect(set.status).toBe(200);
     expect(league.seasons).toEqual([{ leagueId: league.id, season: 2027 }]);
 
     expect((await ben.post(`/api/v1/leagues/${league.id}/next-season`)).status).toBe(403);
@@ -245,6 +258,20 @@ describe("starting the next season", () => {
       { leagueId: next.league.id, season: 2028 },
     ];
     expect(next.league.seasons).toEqual(seasons);
+    // The corrected position comes along, and can be changed there and only there.
+    const playerIn = async (leagueId: number) =>
+      (await (
+        await ana.get(`/api/v1/leagues/${leagueId}/players/${idOf["Bo Forward"]}`)
+      ).json()) as PlayerDetail;
+    expect((await playerIn(next.league.id)).player.positions).toEqual(["F", "C"]);
+    const changed = await ana.put(`/api/v1/leagues/${next.league.id}${corrected}`, {
+      positions: ["C"],
+    });
+    expect(changed.status).toBe(200);
+    expect((await playerIn(league.id)).player.positions).toEqual(["F", "C"]);
+    expect(
+      (await ana.put(`/api/v1/leagues/${league.id}${corrected}`, { positions: null })).status,
+    ).toBe(409);
 
     // The old one is history, with what it had.
     const old = await leagueOf(ben, league.id);

@@ -14,6 +14,7 @@ import type {
 } from "../contract.ts";
 import type { Db, Tx } from "../db/client.ts";
 import {
+  leaguePlayerPositions,
   type leagues,
   teams as nbaTeams,
   players,
@@ -31,8 +32,9 @@ import {
   type Viewer,
 } from "./access.ts";
 import { closeDueWeeksQuietly, settle } from "./closing.ts";
+import { ownPositions, positionLabel } from "./eligibility.ts";
 import { tradeAgreed } from "./feeditems.ts";
-import { toPosition } from "./positions.ts";
+import { toPositions } from "./positions.ts";
 import {
   asPick,
   carryOut,
@@ -97,11 +99,12 @@ export async function tradeSides(tx: Db | Tx, league: LeagueRow, rows: readonly 
           .select({
             item: tradeItems,
             name: players.fullName,
-            position: players.position,
+            position: positionLabel,
             nbaTeam: nbaTeams.abbreviation,
           })
           .from(tradeItems)
           .leftJoin(players, eq(players.id, tradeItems.playerId))
+          .leftJoin(leaguePlayerPositions, ownPositions(league.id))
           .leftJoin(nbaTeams, eq(nbaTeams.id, players.teamId))
           .where(inArray(tradeItems.tradeId, ids))
           .orderBy(asc(tradeItems.id));
@@ -111,7 +114,7 @@ export async function tradeSides(tx: Db | Tx, league: LeagueRow, rows: readonly 
     const people = (kind: "player" | "drop"): TradePlayer[] =>
       mine.flatMap(({ item, name, position, nbaTeam }) =>
         item.kind === kind && item.playerId !== null && name !== null
-          ? [{ id: item.playerId, name, position: toPosition(position), nbaTeam }]
+          ? [{ id: item.playerId, name, positions: toPositions(position), nbaTeam }]
           : [],
       );
     return {

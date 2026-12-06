@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { api, type League, type LeagueWaivers, type WaiverClaim } from "../api.ts";
+import { PlayerName, positionLabel } from "../players.tsx";
 import { ErrorNote, LoadFailed, Loading } from "../ui.tsx";
 import { DropChoice, runTime, waiverRules } from "../waivers.tsx";
 import { useLeague } from "./LeaguePage.tsx";
@@ -9,7 +10,7 @@ import { useLeague } from "./LeaguePage.tsx";
 const day = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
 
 const facts = (player: WaiverClaim["player"]) =>
-  [player.position, player.nbaTeam].filter(Boolean).join(" · ");
+  [positionLabel(player), player.nbaTeam].filter(Boolean).join(" · ");
 
 /** One of the viewer's pending claims, with what can still be changed about it. */
 function PendingClaim({
@@ -58,7 +59,7 @@ function PendingClaim({
       <div className="row">
         <div>
           <strong>
-            {place + 1}. {claim.player.name}
+            {place + 1}. <PlayerName player={claim.player} />
           </strong>
           <span className="muted">{facts(claim.player)}</span>
           <span className="muted">
@@ -245,7 +246,10 @@ export function WaiversPage() {
           <ul className="moves">
             {results.map((claim) => (
               <li key={claim.id}>
-                <strong>{claim.player.name}</strong> {claim.status === "won" ? "won" : "lost"}
+                <strong>
+                  <PlayerName player={claim.player} />
+                </strong>{" "}
+                {claim.status === "won" ? "won" : "lost"}
                 {claim.status === "won" && claim.bid !== null ? ` for $${claim.bid}` : ""}
                 {claim.status === "won" && claim.drop ? `, dropping ${claim.drop.name}` : ""}
                 {claim.reason ? `: ${claim.reason}` : ""}
