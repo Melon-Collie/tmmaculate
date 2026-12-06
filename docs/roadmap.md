@@ -120,6 +120,14 @@ Left for when they are needed:
 - Left: an email or a notification when someone comments on your move or
   answers you.
 
+## 5c. Live updates (started)
+
+- Done: every page of a league updates by itself when something in it
+  changes: the draft room, rosters, trades, waivers, the feed, and scores
+  while games are on.
+- Left: who else is in the draft room, and telling people who have no page
+  open (see Launch: notifications).
+
 ## 6. Public API
 
 - Personal API tokens and rate limits.

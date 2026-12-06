@@ -20,7 +20,13 @@ tell the host to run it. The host's credentials go in repository secrets.
 
 - Run one long-lived container (live drafts will hold connections open, so
   scale-to-zero platforms are a poor fit).
-- A Postgres database, with backups.
+- A Postgres database, with backups. The server keeps one connection open
+  to hear its own NOTIFYs (see Live updates in
+  [architecture.md](architecture.md)), so it needs a direct connection. A
+  pooler that hands out a connection per transaction cannot do that, and a
+  database that goes to sleep when idle will not while the server runs.
+- A proxy that passes responses on as they are written, and ideally speaks
+  HTTP/2 to browsers, for the event streams.
 - HTTPS and a domain.
 
 ## Options

@@ -132,6 +132,27 @@ export interface PlayerFilters {
 export const PLAYER_PAGE_SIZE = 50;
 
 /** What a reaction is put on: an item of the feed, or a comment under one. */
+/**
+ * What the server says changed in a league. "league": anything in it may
+ * have. "feed": only what members wrote in its feed. "stats": NBA games or
+ * stat lines, which moves scores.
+ */
+export type LiveEvent = "league" | "feed" | "stats";
+const LIVE_EVENTS: readonly string[] = ["league", "feed", "stats"];
+
+export interface LiveHandlers {
+  /** The server has said the stream is open. */
+  onReady(): void;
+  onChange(what: LiveEvent): void;
+  /** Something arrived, if only a ping: the stream is alive. */
+  onHeard(): void;
+  /**
+   * The stream broke. The browser opens it again by itself, unless `gone`:
+   * then the server refused it or could not be reached, and it stays shut.
+   */
+  onDown(gone: boolean): void;
+}
+
 export type ReactionTarget = { itemId: number } | { commentId: number };
 
 /** A request that did not succeed. `message` is fit to show to the person. */
@@ -345,6 +366,34 @@ export const api = {
   /** Puts the viewer's pending claims in this order, the one wanted most first. */
   orderClaims: (leagueId: number, claimIds: number[]) =>
     request<LeagueWaivers>("PUT", `/leagues/${leagueId}/waivers/claims/order`, { claimIds }),
+
+  /**
+   * Holds a stream open on which the server says when the league changed.
+   * Returns how to close it, or null in a browser that cannot hold one.
+   */
+  watchLeague(leagueId: number, handlers: LiveHandlers): (() => void) | null {
+    if (typeof EventSource === "undefined") return null;
+    const source = new EventSource(`/api/v1/leagues/${leagueId}/events`);
+    source.addEventListener("ready", () => {
+      handlers.onHeard();
+      handlers.onReady();
+    });
+    source.addEventListener("ping", () => handlers.onHeard());
+    source.addEventListener("change", (event) => {
+      handlers.onHeard();
+      let what: unknown;
+      try {
+        what = (JSON.parse(event.data) as { what?: unknown }).what;
+      } catch {
+        return;
+      }
+      if (typeof what === "string" && LIVE_EVENTS.includes(what)) {
+        handlers.onChange(what as LiveEvent);
+      }
+    });
+    source.onerror = () => handlers.onDown(source.readyState === EventSource.CLOSED);
+    return () => source.close();
+  },
 
   /** A page of the league's feed, newest first. `before` is the page before's `nextBefore`. */
   feed: (leagueId: number, before?: string) =>

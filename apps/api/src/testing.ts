@@ -8,6 +8,7 @@ import type { RosterService } from "./leagues/rosters.ts";
 import type { LeagueService } from "./leagues/service.ts";
 import type { TradeService } from "./leagues/trades.ts";
 import type { WaiverService } from "./leagues/waivers.ts";
+import type { LiveService } from "./live/index.ts";
 
 export const TEST_ORIGIN = "http://localhost:3000";
 
@@ -38,6 +39,7 @@ export function signedOutDeps(): Omit<AppDeps, "pingDb"> {
     trades: refusing<TradeService>("trades"),
     waivers: refusing<WaiverService>("waivers"),
     feed: refusing<FeedService>("feed"),
+    live: refusing<LiveService>("live"),
   };
 }
 
@@ -83,5 +85,31 @@ export function testBrowser(app: {
     postFrom: (origin: string, path: string, body?: unknown) => request("POST", path, body, origin),
     /** The same delete, but made by a page on another site in this browser. */
     deleteFrom: (origin: string, path: string) => request("DELETE", path, undefined, origin),
+  };
+}
+
+/** Reads an event stream an event at a time. */
+export function reading(res: Response) {
+  if (!res.body) throw new Error("The response has no body");
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  return {
+    /** The next event as `[event, data]`, or null once the stream has ended. */
+    async next(): Promise<[event: string, data: string] | null> {
+      for (;;) {
+        const end = buffer.indexOf("\n\n");
+        if (end >= 0) {
+          const lines = buffer.slice(0, end).split("\n");
+          buffer = buffer.slice(end + 2);
+          const field = (name: string) =>
+            lines.find((line) => line.startsWith(`${name}: `))?.slice(name.length + 2) ?? "";
+          return [field("event"), field("data")];
+        }
+        const { done, value } = await reader.read();
+        if (done) return null;
+        buffer += value;
+      }
+    },
+    close: () => reader.cancel(),
   };
 }

@@ -19,6 +19,7 @@ import {
   players,
   rosterPlayers,
 } from "../db/schema.ts";
+import { leagueChanged } from "../live/signal.ts";
 import { hasPicksDue, makeDuePicks } from "./drafting.ts";
 import { weekClosed } from "./feeditems.ts";
 import { advancePlayoffs } from "./playoffs.ts";
@@ -63,20 +64,33 @@ export async function hasWeeksToClose(
  * has run out and settles the waiver claims whose run has come.
  */
 export async function settle(db: Db, league: LeagueRow, now: Date): Promise<void> {
-  if (
-    !(await hasWeeksToClose(db, league, now)) &&
-    !(await hasPicksDue(db, league.id, now)) &&
-    !(
-      league.endedAt === null &&
-      ((await hasTradesDue(db, league.id, now)) || (await hasClaimsDue(db, league, now)))
-    )
-  ) {
-    return;
-  }
+  if (!(await anythingDue(db, league, now))) return;
   await db.transaction(async (tx) => {
     const [locked] = await tx.select().from(leagues).where(eq(leagues.id, league.id)).for("update");
-    if (locked) await closeDueWeeks(tx, locked, now);
+    if (!locked) return;
+    await leagueChanged(tx, league.id);
+    await closeDueWeeks(tx, locked, now);
   });
+}
+
+/** Whether `closeDueWeeks` would find something to do. */
+async function anythingDue(db: Db | Tx, league: LeagueRow, now: Date): Promise<boolean> {
+  return (
+    (await hasWeeksToClose(db, league, now)) ||
+    (await hasPicksDue(db, league.id, now)) ||
+    (league.endedAt === null &&
+      ((await hasTradesDue(db, league.id, now)) || (await hasClaimsDue(db, league, now))))
+  );
+}
+
+/**
+ * `closeDueWeeks` for a change taken on `quietly` (see `lockAsMember`): what
+ * was due is the whole league's business even when the change that came
+ * across it is not, so the league is told if anything was.
+ */
+export async function closeDueWeeksQuietly(tx: Tx, league: LeagueRow, now: Date): Promise<void> {
+  if (await anythingDue(tx, league, now)) await leagueChanged(tx, league.id);
+  await closeDueWeeks(tx, league, now);
 }
 
 /**

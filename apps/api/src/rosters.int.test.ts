@@ -17,6 +17,7 @@ import { createRosterService, toPosition } from "./leagues/rosters.ts";
 import { createLeagueService } from "./leagues/service.ts";
 import { createTradeService } from "./leagues/trades.ts";
 import { createWaiverService } from "./leagues/waivers.ts";
+import { createLiveService } from "./live/index.ts";
 import { MIGRATIONS_DIR } from "./paths.ts";
 import { TEST_ORIGIN, testBrowser } from "./testing.ts";
 
@@ -43,6 +44,7 @@ const app = createApp({
   trades: createTradeService(db),
   waivers: createWaiverService(db),
   feed: createFeedService(db),
+  live: createLiveService(db),
 });
 
 /** Ids of the made-up players, by first name. */

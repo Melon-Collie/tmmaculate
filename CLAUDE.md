@@ -45,6 +45,10 @@ and `CONTRIBUTING.md` for conventions.
   `src/routes/` only translates HTTP; shared route pieces are in
   `routes/shared.ts`. `src/contract.ts` has the response types the web app imports as
   `@tmmaculate/api/contract`; keep it free of runtime imports.
+- `apps/api/src/live`: live updates. `signal.ts` says that something changed
+  (a Postgres NOTIFY from the transaction that changes it; it imports only
+  the database's types), `hub.ts` passes signals on to the open streams, and
+  `routes/live.ts` is the stream (server-sent events).
 - `apps/api/src/email`: SMTP sending (`mailer.ts`) and the texts of the emails
   (`messages.ts`). Code sends through the `Outbox`, which never waits or
   throws. With no `SMTP_HOST`, development prints emails to the API's log and
@@ -63,7 +67,8 @@ and `CONTRIBUTING.md` for conventions.
 - `apps/web`: React and Vite single-page app. React Router (declarative) and
   TanStack Query; `src/api.ts` is the only place that calls `fetch`, and
   `src/pages/` has one file per screen. `src/feed.tsx` is the feed as both
-  the league page and its own page show it.
+  the league page and its own page show it. `src/live.tsx` wraps every page
+  of a league and loads again what the server says changed.
 - `packages/scoring`: pure scoring rules and math, used by both apps. The
   season query in `apps/api/src/leagues/players.ts` repeats the bonus test in
   SQL; change the two together (an integration test compares them).
@@ -110,6 +115,16 @@ and `CONTRIBUTING.md` for conventions.
   `weekClosed`, and `writePick` needs the pick's `round`.
 - Feed writes (posts, comments, reactions) take no league lock; they check
   `endedAt` themselves, so a new kind of feed write must too.
+- Open pages hear of a change because `lockAsMember` and `settle` send the
+  signal. A write that takes neither calls `leagueChanged` itself. A change
+  the rest of the league must not notice (an offer, a claim, a queue) takes
+  the lock `quietly`, uses `closeDueWeeksQuietly`, and calls `leagueChanged`
+  with its `teams`. Never put what changed into a signal.
+- A web query for anything of a league has a key starting
+  `["league", leagueId]`; that is how `live.tsx` finds what to load again.
+  Tests get live updates only by putting `FakeStream` in (`live()`).
+- A test helper that reads a response to its end (`res.text()`, a clone)
+  hangs on the event stream; read that with `reading` from `testing.ts`.
 - New leagues default to rolling waivers, where a dropped player cannot be
   added straight back. A test that moves players by dropping and adding
   them makes its league with `waivers: "none"`.

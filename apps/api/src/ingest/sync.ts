@@ -19,6 +19,7 @@ import {
   teamExternalIds,
   teams,
 } from "../db/schema.ts";
+import { statsChanged } from "../live/signal.ts";
 import type { GameStatus, StatsProvider } from "../providers/types.ts";
 
 /** The provider's data cannot be applied as it stands. Nothing was written. */
@@ -291,6 +292,8 @@ export async function syncGames(
       }
       result.games.push({ id: mapping.id, status: game.status });
     }
+    // A game that was added, moved, started or ended shows on open pages.
+    if (result.created + result.updated > 0) await statsChanged(tx);
   });
 
   return result;
@@ -377,6 +380,7 @@ export async function syncBoxScore(
         ...(game.status !== box.status ? { status: box.status, updatedAt: now } : {}),
       })
       .where(eq(games.id, gameId));
+    if (game.status !== box.status) await statsChanged(tx);
     if (box.players.length === 0) return;
     const recent = now.getTime() - game.startsAt.getTime() < STILL_ON_TEAM_MS;
 
@@ -476,6 +480,8 @@ export async function syncBoxScore(
           .where(and(eq(playerGameStats.gameId, gameId), inArray(playerGameStats.playerId, gone)));
       }
     }
+    // Scores moved: the pages showing them load them again.
+    if (result.changed > 0) await statsChanged(tx);
   });
 
   return result;

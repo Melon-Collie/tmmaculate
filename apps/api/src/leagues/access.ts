@@ -2,6 +2,7 @@
 import { and, eq } from "drizzle-orm";
 import type { Db, Tx } from "../db/client.ts";
 import { fantasyTeams, leagues } from "../db/schema.ts";
+import { leagueChanged } from "../live/signal.ts";
 
 export type LeagueErrorCode = "not_found" | "forbidden" | "conflict";
 
@@ -39,18 +40,24 @@ export async function requireMember(db: Db | Tx, leagueId: number, viewer: Viewe
 /**
  * The league, locked until the transaction ends so that two changes to its
  * teams or rosters cannot interleave, and only if the viewer has a team in it.
+ *
+ * Taking the lock is taken to mean a change: when the transaction commits,
+ * the pages open on the league are told to load it again. `quietly` leaves
+ * that to the caller, for a change the whole league must not notice (see
+ * `leagueChanged`); such a caller also uses `closeDueWeeksQuietly`.
  */
 export async function lockAsMember(
   tx: Tx,
   leagueId: number,
   viewer: Viewer,
-  { evenIfEnded = false } = {},
+  { evenIfEnded = false, quietly = false } = {},
 ) {
   const [league] = await tx.select().from(leagues).where(eq(leagues.id, leagueId)).for("update");
   if (!league) throw noSuchLeague();
   const teams = await tx.select().from(fantasyTeams).where(eq(fantasyTeams.leagueId, leagueId));
   if (!teams.some((team) => team.ownerId === viewer.id)) throw noSuchLeague();
   if (league.endedAt && !evenIfEnded) throw seasonOver();
+  if (!quietly) await leagueChanged(tx, leagueId);
   return { league, teams, isCommissioner: league.commissionerId === viewer.id };
 }
 

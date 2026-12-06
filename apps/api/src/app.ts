@@ -15,6 +15,7 @@ import { type DraftRouteDeps, registerDraftRoutes } from "./routes/draft.ts";
 import { type FeedRouteDeps, registerFeedRoutes } from "./routes/feed.ts";
 import { type LeagueRouteDeps, registerLeagueRoutes } from "./routes/leagues.ts";
 import { type LineupRouteDeps, registerLineupRoutes } from "./routes/lineups.ts";
+import { type LiveRouteDeps, registerLiveRoutes } from "./routes/live.ts";
 import { type MatchupRouteDeps, registerMatchupRoutes } from "./routes/matchups.ts";
 import { type RosterRouteDeps, registerRosterRoutes } from "./routes/rosters.ts";
 import { registerTradeRoutes, type TradeRouteDeps } from "./routes/trades.ts";
@@ -28,7 +29,8 @@ export interface AppDeps
     DraftRouteDeps,
     TradeRouteDeps,
     WaiverRouteDeps,
-    FeedRouteDeps {
+    FeedRouteDeps,
+    LiveRouteDeps {
   /** Rejects when the database cannot be reached. */
   pingDb: () => Promise<void>;
   /** Directory holding the built web app. When set, it is served at `/`. */
@@ -150,6 +152,8 @@ export function createApp({
   trades,
   waivers,
   feed,
+  live,
+  liveTimings,
 }: AppDeps) {
   const app = new OpenAPIHono<AppEnv>({
     defaultHook: (result, c) => {
@@ -229,6 +233,7 @@ export function createApp({
   registerTradeRoutes(app, { getUser, trades });
   registerWaiverRoutes(app, { getUser, waivers });
   registerFeedRoutes(app, { getUser, feed });
+  registerLiveRoutes(app, { getUser, live, ...(liveTimings ? { liveTimings } : {}) });
 
   app.doc("/api/openapi.json", {
     openapi: "3.1.0",

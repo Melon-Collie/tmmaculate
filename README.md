@@ -12,8 +12,10 @@ start the next season when one ends. Teams trade players and draft picks,
 with the commissioner or a league vote reviewing trades if the league wants
 that. Waivers go by a rolling priority order or by blind bids, as the league
 sets them. Each league has a feed of its moves, trades, results and draft
-picks, where members post, comment and react with emoji. The server can load and keep current NBA teams, players,
-injuries, games and box scores. See the [roadmap](docs/roadmap.md).
+picks, where members post, comment and react with emoji. Pages update by
+themselves: a pick, a trade or a basket shows without a reload. The server can
+load and keep current NBA teams, players, injuries, games and box scores. See
+the [roadmap](docs/roadmap.md).
 
 ## Run it locally
 

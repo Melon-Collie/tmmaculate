@@ -34,6 +34,7 @@ import {
   trades,
   users,
 } from "../db/schema.ts";
+import { leagueChanged } from "../live/signal.ts";
 import { LeagueError, requireMember, seasonOver, type Viewer } from "./access.ts";
 import { roundsFor } from "./bracket.ts";
 import { settle } from "./closing.ts";
@@ -74,6 +75,12 @@ export type ReactionTarget = { itemId: number } | { commentId: number };
 export type FeedService = ReturnType<typeof createFeedService>;
 
 export function createFeedService(db: Db, now: () => Date = () => new Date()) {
+  /**
+   * Tells the pages open on the league that its feed has something new.
+   * These writes take no lock, which is what tells them otherwise.
+   */
+  const changed = (leagueId: number) => leagueChanged(db, leagueId, { feed: true });
+
   /** The league, for a member who is about to write in its feed. */
   async function forWriting(leagueId: number, viewer: Viewer) {
     const member = await requireMember(db, leagueId, viewer);
@@ -456,6 +463,7 @@ export function createFeedService(db: Db, now: () => Date = () => new Date()) {
         .values({ leagueId, kind: "post", at: now(), authorId: viewer.id, body })
         .returning();
       if (!row) throw new Error("The post was not written");
+      await changed(leagueId);
       return whole(league, viewer, row.id);
     },
 
@@ -476,6 +484,7 @@ export function createFeedService(db: Db, now: () => Date = () => new Date()) {
         );
       }
       await db.delete(feedItems).where(eq(feedItems.id, itemId));
+      await changed(leagueId);
     },
 
     /** Writes a comment under an item. */
@@ -495,6 +504,7 @@ export function createFeedService(db: Db, now: () => Date = () => new Date()) {
         );
       }
       await db.insert(feedComments).values({ itemId, authorId: viewer.id, body, createdAt: now() });
+      await changed(leagueId);
       return whole(league, viewer, itemId);
     },
 
@@ -509,6 +519,7 @@ export function createFeedService(db: Db, now: () => Date = () => new Date()) {
         );
       }
       await db.delete(feedComments).where(eq(feedComments.id, commentId));
+      await changed(leagueId);
       return whole(league, viewer, comment.itemId);
     },
 
@@ -555,6 +566,7 @@ export function createFeedService(db: Db, now: () => Date = () => new Date()) {
           .delete(feedReactions)
           .where(and(there, eq(feedReactions.userId, viewer.id), eq(feedReactions.emoji, emoji)));
       }
+      await changed(leagueId);
       return whole(league, viewer, itemId);
     },
   };

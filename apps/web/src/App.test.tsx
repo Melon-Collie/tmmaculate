@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ScoringRules } from "@tmmaculate/scoring";
 import { MemoryRouter, useLocation } from "react-router";
@@ -257,7 +257,60 @@ function open(path: string, given: Record<string, Answer>) {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
+  FakeStream.made.length = 0;
 });
+
+/**
+ * What a browser's EventSource is to the app, with the server's side in the
+ * test's hands. The tests' browser has none, so only a test that puts this
+ * in its place gets live updates.
+ */
+class FakeStream {
+  static readonly CLOSED = 2;
+  /** Every stream opened in the test, oldest first. */
+  static made: FakeStream[] = [];
+  static get open() {
+    return FakeStream.made.filter((stream) => !stream.closed);
+  }
+  /** The one stream that is open now. */
+  static get only() {
+    const open = FakeStream.open;
+    if (open.length !== 1) throw new Error(`${open.length} streams are open`);
+    return open[0] as FakeStream;
+  }
+
+  readyState = 0;
+  closed = false;
+  onerror: (() => void) | null = null;
+  private listeners = new Map<string, ((event: { data: string }) => void)[]>();
+
+  constructor(readonly url: string) {
+    FakeStream.made.push(this);
+  }
+  addEventListener(type: string, listener: (event: { data: string }) => void) {
+    this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
+  }
+  close() {
+    this.closed = true;
+    this.readyState = FakeStream.CLOSED;
+  }
+  /** The server sends an event. */
+  say(type: string, data = "{}") {
+    act(() => {
+      for (const listener of this.listeners.get(type) ?? []) listener({ data });
+    });
+  }
+  change(what: string) {
+    this.say("change", JSON.stringify({ what }));
+  }
+  /** The connection breaks: for good if `gone`, otherwise the browser is trying again. */
+  fail(gone: boolean) {
+    this.readyState = gone ? FakeStream.CLOSED : 0;
+    act(() => this.onerror?.());
+  }
+}
+const live = () => vi.stubGlobal("EventSource", FakeStream);
 
 describe("the start page", () => {
   it("offers to sign in or create an account when nobody is signed in", async () => {
@@ -2361,6 +2414,48 @@ describe("the draft", () => {
       "23:59:59",
     ]);
   });
+
+  it("stops asking every two seconds once changes are pushed to it, and asks as the clock runs out", async () => {
+    live();
+    let asked = 0;
+    let made: DraftPick[] = [];
+    const given = answers(BEN, () =>
+      under(made, {
+        onTheClock: {
+          ...TURNS[made.length],
+          deadline: "2026-12-05T20:01:30.000Z",
+          secondsLeft: 20,
+        } as Draft["onTheClock"],
+      }),
+    );
+    open("/leagues/7/draft", {
+      ...given,
+      "GET /api/v1/leagues/7/draft": () => {
+        asked++;
+        return given["GET /api/v1/leagues/7/draft"]();
+      },
+    });
+    await screen.findByText(/0:20|0:19/);
+    FakeStream.only.say("ready");
+    const before = asked;
+    vi.useFakeTimers();
+
+    // Not pushed to, it would have asked five times by now.
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(asked).toBe(before);
+
+    // A pick is pushed: it asks at once.
+    made = [pickOf(TURNS[0], SAM)];
+    FakeStream.only.change("league");
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(asked).toBe(before + 1);
+
+    // The next team's 20 seconds run out, which nobody pushes: it asks then.
+    await act(() => vi.advanceTimersByTimeAsync(19_000));
+    expect(asked).toBe(before + 1);
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(asked).toBe(before + 2);
+  });
 });
 
 describe("describing a bonus", () => {
@@ -3669,5 +3764,184 @@ describe("the league feed", () => {
   it("says so when nothing has happened yet", async () => {
     open("/leagues/7", base);
     expect(await screen.findByText(/Nothing has happened here yet/)).toBeDefined();
+  });
+});
+
+describe("live updates", () => {
+  /** A fake API that counts what is asked of it, and a league whose name the test can change. */
+  function counting() {
+    const asked: Record<string, number> = {};
+    const state = { name: "Friday Night Hoops", feed: feedOf([]) as LeagueFeed };
+    const count = (what: string, answer: () => Response) => () => {
+      asked[what] = (asked[what] ?? 0) + 1;
+      return answer();
+    };
+    const answers = {
+      "GET /api/v1/me": () => Response.json(ANA),
+      "GET /api/v1/leagues/7": count("league", () =>
+        Response.json({ ...LEAGUE, name: state.name }),
+      ),
+      "GET /api/v1/leagues/7/feed": count("feed", () => Response.json(state.feed)),
+      "GET /api/v1/leagues/7/scores": count("scores", () => Response.json(SCORES)),
+    };
+    return { asked, state, answers };
+  }
+  const hide = (hidden: boolean) => {
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue(hidden ? "hidden" : "visible");
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+  };
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("holds a stream open on the league while one of its pages is shown", async () => {
+    live();
+    const { answers } = counting();
+    const { user } = open("/leagues/7/feed", answers);
+    await screen.findByRole("heading", { name: "League feed" });
+    const stream = FakeStream.only;
+    expect(stream.url).toBe("/api/v1/leagues/7/events");
+
+    // Another page of the same league keeps the same stream.
+    await user.click(screen.getByRole("link", { name: /Friday Night Hoops/ }));
+    await screen.findByRole("heading", { name: "Friday Night Hoops" });
+    expect(FakeStream.only).toBe(stream);
+
+    await user.click(screen.getByRole("link", { name: "tmmaculate" }));
+    await waitFor(() => expect(FakeStream.open).toHaveLength(0));
+  });
+
+  it("shows what changed in the league without being asked to", async () => {
+    live();
+    const { asked, state, answers } = counting();
+    open("/leagues/7", answers);
+    await screen.findByRole("heading", { name: "Friday Night Hoops" });
+    FakeStream.only.say("ready");
+
+    state.name = "Saturday Morning Hoops";
+    FakeStream.only.change("league");
+
+    expect(await screen.findByRole("heading", { name: "Saturday Morning Hoops" })).toBeDefined();
+    await waitFor(() => expect(asked).toMatchObject({ league: 2, feed: 2, scores: 2 }));
+  });
+
+  it("loads only the feed when only the feed changed", async () => {
+    live();
+    const { asked, state, answers } = counting();
+    open("/leagues/7", answers);
+    await screen.findByText(/Nothing has happened here yet/);
+    FakeStream.only.say("ready");
+
+    state.feed = feedOf([POSTED]);
+    FakeStream.only.change("feed");
+
+    expect(await screen.findByRole("listitem", { name: "the post by Ben" })).toBeDefined();
+    expect(asked).toMatchObject({ league: 1, feed: 2, scores: 1 });
+  });
+
+  it("loads everything but the feed when scores moved", async () => {
+    live();
+    const { asked, answers } = counting();
+    open("/leagues/7", answers);
+    await screen.findByText(/Nothing has happened here yet/);
+    FakeStream.only.say("ready");
+
+    FakeStream.only.change("stats");
+
+    await waitFor(() => expect(asked).toMatchObject({ league: 2, scores: 2 }));
+    expect(asked.feed).toBe(1);
+  });
+
+  it("ignores an event it does not know", async () => {
+    live();
+    const { asked, answers } = counting();
+    open("/leagues/7", answers);
+    await screen.findByText(/Nothing has happened here yet/);
+
+    FakeStream.only.change("something new");
+    FakeStream.only.say("change", "not json");
+    FakeStream.only.say("ping");
+    await new Promise((done) => setTimeout(done, 50));
+
+    expect(asked).toMatchObject({ league: 1, feed: 1, scores: 1 });
+  });
+
+  it("lets go of the stream while the page is hidden", async () => {
+    live();
+    const { answers } = counting();
+    open("/leagues/7", answers);
+    await screen.findByRole("heading", { name: "Friday Night Hoops" });
+    const first = FakeStream.only;
+
+    hide(true);
+    expect(first.closed).toBe(true);
+    expect(FakeStream.open).toHaveLength(0);
+
+    hide(false);
+    expect(FakeStream.only).not.toBe(first);
+  });
+
+  it("loads everything again once a stream that broke is back", async () => {
+    live();
+    const { asked, state, answers } = counting();
+    open("/leagues/7", answers);
+    await screen.findByRole("heading", { name: "Friday Night Hoops" });
+    FakeStream.only.say("ready");
+    expect(asked.league).toBe(1);
+
+    // The browser is trying again by itself; what was said meanwhile is lost.
+    FakeStream.only.fail(false);
+    state.name = "Saturday Morning Hoops";
+    FakeStream.only.say("ready");
+
+    expect(await screen.findByRole("heading", { name: "Saturday Morning Hoops" })).toBeDefined();
+  });
+
+  it("tries again by itself, slower each time, when the server will not have the stream", async () => {
+    live();
+    const { answers } = counting();
+    open("/leagues/7", answers);
+    await screen.findByRole("heading", { name: "Friday Night Hoops" });
+    vi.useFakeTimers();
+
+    const first = FakeStream.only;
+    first.fail(true);
+    expect(FakeStream.open).toHaveLength(0);
+    await act(() => vi.advanceTimersByTimeAsync(4_900));
+    expect(FakeStream.open).toHaveLength(0);
+    await act(() => vi.advanceTimersByTimeAsync(200));
+    const second = FakeStream.only;
+    expect(second).not.toBe(first);
+
+    second.fail(true);
+    await act(() => vi.advanceTimersByTimeAsync(14_000));
+    expect(FakeStream.open).toHaveLength(0);
+    await act(() => vi.advanceTimersByTimeAsync(1_100));
+    expect(FakeStream.open).toHaveLength(1);
+  });
+
+  it("opens a new stream when one has said nothing for too long", async () => {
+    live();
+    const { asked, answers } = counting();
+    open("/leagues/7", answers);
+    await screen.findByRole("heading", { name: "Friday Night Hoops" });
+    const first = FakeStream.only;
+    first.say("ready");
+    vi.useFakeTimers();
+
+    // Pings keep it.
+    await act(() => vi.advanceTimersByTimeAsync(40_000));
+    first.say("ping");
+    await act(() => vi.advanceTimersByTimeAsync(40_000));
+    expect(FakeStream.only).toBe(first);
+
+    await act(() => vi.advanceTimersByTimeAsync(11_000));
+    expect(first.closed).toBe(true);
+    const second = FakeStream.only;
+    second.say("ready");
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(asked.league).toBe(2);
   });
 });

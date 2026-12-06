@@ -20,6 +20,7 @@ import { seasonAt } from "./leagues/seasons.ts";
 import { createLeagueService } from "./leagues/service.ts";
 import { createTradeService } from "./leagues/trades.ts";
 import { createWaiverService } from "./leagues/waivers.ts";
+import { createLiveService } from "./live/index.ts";
 import { MIGRATIONS_DIR } from "./paths.ts";
 import { TEST_ORIGIN, testBrowser } from "./testing.ts";
 
@@ -52,6 +53,7 @@ const app = createApp({
   trades: createTradeService(db),
   waivers: createWaiverService(db),
   feed: createFeedService(db),
+  live: createLiveService(db),
 });
 
 /** The same app as an installation with no mail server would run it. */
@@ -75,6 +77,7 @@ const appWithoutEmail = createApp({
   trades: createTradeService(db),
   waivers: createWaiverService(db),
   feed: createFeedService(db),
+  live: createLiveService(db),
 });
 
 beforeAll(() => database.migrate(MIGRATIONS_DIR));
