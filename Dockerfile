@@ -1,6 +1,9 @@
 # syntax=docker/dockerfile:1
 
-FROM node:24-slim AS build
+# Built on the machine's own kind of processor whatever the image is for:
+# what comes out is JavaScript, the same for every one. That keeps an image
+# for ARM servers from being built in emulation.
+FROM --platform=$BUILDPLATFORM node:24-slim AS build
 WORKDIR /repo
 
 # Install the pnpm version the repo pins in package.json.
@@ -21,7 +24,11 @@ RUN pnpm build
 RUN pnpm --filter @tmmaculate/api deploy --prod /out
 
 
+# Only copies below, no RUN: this stage is made for other processors too.
 FROM node:24-slim
+LABEL org.opencontainers.image.source="https://github.com/Melon-Collie/tmmaculate" \
+      org.opencontainers.image.description="Open source fantasy sports: the app and its API" \
+      org.opencontainers.image.licenses="AGPL-3.0-only"
 ENV NODE_ENV=production \
     PORT=3000 \
     STATIC_DIR=/app/public

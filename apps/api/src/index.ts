@@ -13,6 +13,7 @@ import { createRosterService } from "./leagues/rosters.ts";
 import { createLeagueService } from "./leagues/service.ts";
 import { createTradeService } from "./leagues/trades.ts";
 import { createWaiverService } from "./leagues/waivers.ts";
+import { createHub, createLiveService, feedHub } from "./live/index.ts";
 import { MIGRATIONS_DIR } from "./paths.ts";
 import { createProvider } from "./providers/index.ts";
 
@@ -31,7 +32,13 @@ const auth = createAuth({
   trustedOrigins: env.TRUSTED_ORIGINS,
   trustedProxies: env.TRUSTED_PROXIES,
   sendEmail: outbox?.queue,
+  signups: env.SIGNUPS,
 });
+
+// Pages hear of changes through this. It is fed by Postgres NOTIFY, so a
+// change made by any process on the same database reaches the pages open here.
+const hub = createHub();
+const liveWorks = await feedHub(database, hub);
 
 const app = createApp({
   pingDb: database.ping,
@@ -40,6 +47,7 @@ const app = createApp({
   getUser: auth.getUser,
   trustedOrigins: [env.APP_URL, ...env.TRUSTED_ORIGINS],
   emailEnabled: mailer !== null,
+  signUpNeedsInvite: auth.needsInvite,
   leagues: createLeagueService(database.db),
   rosters: createRosterService(database.db),
   lineups: createLineupService(database.db),
@@ -48,6 +56,7 @@ const app = createApp({
   trades: createTradeService(database.db),
   waivers: createWaiverService(database.db),
   feed: createFeedService(database.db),
+  live: createLiveService(database.db, hub),
 });
 
 const server = serve({ fetch: app.fetch, port: env.PORT }, ({ port }) => {
@@ -70,6 +79,12 @@ console.log(
     : "NBA data: off (set STATS_PROVIDER to turn it on)",
 );
 
+console.log(
+  liveWorks
+    ? "Live updates: on"
+    : "Live updates: NOT WORKING. The database does not deliver NOTIFY on this connection (is DATABASE_URL a pooler?). Pages will only change when reloaded.",
+);
+
 if (mailer) {
   console.log(`Email: ${mailer.description}`);
   // A wrong host or password should show now, not when someone needs a reset.
@@ -84,6 +99,8 @@ if (mailer) {
 }
 
 async function shutdown() {
+  // Open streams would keep the server from closing.
+  hub.close();
   server.close();
   await outbox?.idle();
   await ingestion?.stop();

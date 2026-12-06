@@ -23,6 +23,7 @@ import {
   rosterPlayers,
   users,
 } from "../db/schema.ts";
+import { leagueChanged } from "../live/signal.ts";
 import {
   LeagueError,
   lockAsCommissioner,
@@ -510,6 +511,9 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
         if (!league || league.endedAt) {
           throw new LeagueError("not_found", "This invite link is no longer valid.");
         }
+        // Not locked through access.ts (the viewer has no team yet), so the
+        // pages open on the league are told here.
+        await leagueChanged(tx, league.id);
 
         const teams = await tx
           .select()

@@ -16,12 +16,25 @@ import {
   PLAYER_PAGE_SIZE,
   type Position,
 } from "../api.ts";
+import { useIsLive } from "../live.tsx";
 import { PlayerRow } from "../players.tsx";
 import { Choice, ErrorNote, Field, LoadFailed, Loading } from "../ui.tsx";
 import { useLeague } from "./LeaguePage.tsx";
 
-/** How often the page asks again. Nothing is pushed to it, so this is how picks arrive. */
+/**
+ * How often the page asks again while nothing is pushed to it (see
+ * `useIsLive`): then this is how picks arrive.
+ */
 const REFRESH = { setup: 10_000, active: 2_000, paused: 10_000, done: false } as const;
+
+/**
+ * With changes pushed to it, the page only asks by itself for what nobody
+ * can push: the pick the server makes when the clock runs out, which it
+ * makes when next asked. So it asks as the clock runs out, again shortly
+ * after if the pick was not made yet, and now and then in case a push was
+ * lost.
+ */
+const LIVE_REFRESH = { whenDue: 500, again: 2_000, atLeastEvery: 30_000 } as const;
 
 /** The times for a pick the form offers, in seconds. */
 const PICK_TIMES: Record<string, string> = {
@@ -53,13 +66,20 @@ export function clockText(seconds: number): string {
 }
 
 export function useDraft(leagueId: number) {
+  const live = useIsLive();
   return useQuery({
     queryKey: ["league", leagueId, "draft"],
     queryFn: () => api.draft(leagueId),
     retry: false,
     refetchInterval: (query) => {
-      const status = query.state.data?.draft?.status;
-      return status ? REFRESH[status] : REFRESH.setup;
+      const draft = query.state.data?.draft;
+      if (!live) return draft ? REFRESH[draft.status] : REFRESH.setup;
+      if (draft?.status !== "active" || !draft.onTheClock?.deadline) return false;
+      const due =
+        draft.onTheClock.secondsLeft * 1000 -
+        (Date.now() - query.state.dataUpdatedAt) +
+        LIVE_REFRESH.whenDue;
+      return Math.min(Math.max(due, LIVE_REFRESH.again), LIVE_REFRESH.atLeastEvery);
     },
   });
 }

@@ -12,8 +12,10 @@ start the next season when one ends. Teams trade players and draft picks,
 with the commissioner or a league vote reviewing trades if the league wants
 that. Waivers go by a rolling priority order or by blind bids, as the league
 sets them. Each league has a feed of its moves, trades, results and draft
-picks, where members post, comment and react with emoji. The server can load and keep current NBA teams, players,
-injuries, games and box scores. See the [roadmap](docs/roadmap.md).
+picks, where members post, comment and react with emoji. Pages update by
+themselves: a pick, a trade or a basket shows without a reload. The server can
+load and keep current NBA teams, players, injuries, games and box scores. See
+the [roadmap](docs/roadmap.md).
 
 ## Run it locally
 
@@ -52,8 +54,16 @@ box scores current while it runs, including games in progress. ESPN's API is uno
 
 ## Self-host it
 
-One container serves the web app and the API; it needs a Postgres database.
-From a clone:
+**On a server, for your league:** rent a small Ubuntu server and run one
+command. You get HTTPS, nightly backups and new versions installed by
+themselves. [docs/deploy.md](docs/deploy.md) has the steps.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Melon-Collie/tmmaculate/main/deploy/setup.sh | bash
+```
+
+**On your own computer, to try it:** one container serves the web app and
+the API; it needs a Postgres database. From a clone:
 
 ```bash
 POSTGRES_PASSWORD=change-me docker compose up -d --build
@@ -65,7 +75,8 @@ Add `STATS_PROVIDER=espn` to load NBA data.
 If people reach it at any other address, set `APP_URL` to that address
 (`APP_URL=https://fantasy.example.com`), or signing in will be refused. Behind
 a reverse proxy, also set `TRUSTED_PROXIES` to the proxy's address so sign-in
-rate limits count each visitor separately.
+rate limits count each visitor separately. `SIGNUPS=invite` lets only people
+a league invited make an account.
 
 To let people reset a forgotten password and confirm their address, give it a
 mail server. Any provider's SMTP settings work:
@@ -86,11 +97,13 @@ Without those it sends no email and nobody can reset a password.
 apps/api          HTTP API (Hono, Postgres via Drizzle). Serves the web build in production.
 apps/web          Web app (React, Vite).
 packages/scoring  Fantasy scoring rules and math, shared by the API and the web app.
-docs/             Architecture, hosting options, roadmap.
+deploy/           Running it on a server: compose file, setup script, the `tmmaculate` command.
+docs/             Architecture, deployment, hosting, roadmap.
 ```
 
 More detail: [architecture](docs/architecture.md),
-[hosting](docs/hosting.md), [contributing](CONTRIBUTING.md).
+[deployment](docs/deploy.md), [hosting](docs/hosting.md),
+[contributing](CONTRIBUTING.md).
 
 ## License
 

@@ -1,13 +1,13 @@
 // Accounts and leagues end to end: the real app, Better Auth and Postgres,
 // driven over HTTP the way a browser would.
 import { DEFAULT_NBA_RULES } from "@tmmaculate/scoring";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "./app.ts";
 import { createAuth, resolveAuthSecret } from "./auth.ts";
 import type { League, Me } from "./contract.ts";
 import { createDb } from "./db/client.ts";
-import { instanceSecrets } from "./db/schema.ts";
+import { instanceSecrets, leagues, users } from "./db/schema.ts";
 import type { EmailMessage } from "./email/mailer.ts";
 import { loadEnv } from "./env.ts";
 import type { ApiError } from "./http.ts";
@@ -20,6 +20,7 @@ import { seasonAt } from "./leagues/seasons.ts";
 import { createLeagueService } from "./leagues/service.ts";
 import { createTradeService } from "./leagues/trades.ts";
 import { createWaiverService } from "./leagues/waivers.ts";
+import { createLiveService } from "./live/index.ts";
 import { MIGRATIONS_DIR } from "./paths.ts";
 import { TEST_ORIGIN, testBrowser } from "./testing.ts";
 
@@ -52,6 +53,7 @@ const app = createApp({
   trades: createTradeService(db),
   waivers: createWaiverService(db),
   feed: createFeedService(db),
+  live: createLiveService(db),
 });
 
 /** The same app as an installation with no mail server would run it. */
@@ -75,6 +77,33 @@ const appWithoutEmail = createApp({
   trades: createTradeService(db),
   waivers: createWaiverService(db),
   feed: createFeedService(db),
+  live: createLiveService(db),
+});
+
+/** The same app as an installation that only takes invited people would run it. */
+const authByInvite = createAuth({
+  db,
+  secret: "a-secret-for-tests-that-is-long-enough",
+  appUrl: TEST_ORIGIN,
+  trustedOrigins: [],
+  signups: "invite",
+});
+const appByInvite = createApp({
+  pingDb: database.ping,
+  authHandler: authByInvite.handler,
+  getUser: authByInvite.getUser,
+  trustedOrigins: [TEST_ORIGIN],
+  emailEnabled: false,
+  signUpNeedsInvite: authByInvite.needsInvite,
+  leagues: createLeagueService(db),
+  rosters: createRosterService(db),
+  lineups: createLineupService(db),
+  matchups: createMatchupService(db),
+  draft: createDraftService(db),
+  trades: createTradeService(db),
+  waivers: createWaiverService(db),
+  feed: createFeedService(db),
+  live: createLiveService(db),
 });
 
 beforeAll(() => database.migrate(MIGRATIONS_DIR));
@@ -490,8 +519,8 @@ describe("an installation with no mail server", () => {
   it("says so, sends nothing, and cannot reset passwords", async () => {
     const instance = async (target: typeof app) =>
       (await target.request("/api/v1/instance")).json();
-    expect(await instance(appWithoutEmail)).toEqual({ emailEnabled: false });
-    expect(await instance(app)).toEqual({ emailEnabled: true });
+    expect(await instance(appWithoutEmail)).toEqual({ emailEnabled: false, signUp: "open" });
+    expect(await instance(app)).toEqual({ emailEnabled: true, signUp: "open" });
 
     const ana = browser(appWithoutEmail);
     const signUp = await ana.post("/api/auth/sign-up/email", {
@@ -511,6 +540,81 @@ describe("an installation with no mail server", () => {
     });
     expect(resend.status).toBe(400);
     expect(sent).toHaveLength(0);
+  });
+});
+
+describe("an installation where sign-up is by invitation", () => {
+  const instance = async () =>
+    (await (await appByInvite.request("/api/v1/instance")).json()) as { signUp: string };
+  /** Signs up as someone who came from an invite link with this code, or from nowhere. */
+  const signUp = (name: string, inviteCode?: string) =>
+    appByInvite.request("/api/auth/sign-up/email", {
+      method: "POST",
+      headers: {
+        origin: TEST_ORIGIN,
+        "content-type": "application/json",
+        ...(inviteCode === undefined ? {} : { "x-invite-code": inviteCode }),
+      },
+      body: JSON.stringify({
+        name,
+        email: `${name.toLowerCase()}@example.com`,
+        password: PASSWORD,
+      }),
+    });
+  const accounts = () => db.$count(users);
+
+  it("lets the first person in, or nobody could ever start", async () => {
+    expect(await instance()).toEqual({ emailEnabled: false, signUp: "open" });
+
+    expect((await signUp("Ana")).status).toBe(200);
+
+    expect(await instance()).toEqual({ emailEnabled: false, signUp: "invite" });
+  });
+
+  it("turns away everyone after that who has no invite that works", async () => {
+    const ana = browser(appByInvite);
+    await ana.post("/api/auth/sign-up/email", {
+      name: "Ana",
+      email: "ana@example.com",
+      password: PASSWORD,
+    });
+    const league = await leagueOf({ ...ana, id: "" });
+
+    const refused = await signUp("Ben");
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({
+      code: "INVITE_REQUIRED",
+      message: expect.stringContaining("by invitation"),
+    });
+    expect((await signUp("Ben", "not-a-real-code")).status).toBe(403);
+    expect((await signUp("Ben", "")).status).toBe(403);
+    expect(await accounts()).toBe(1);
+
+    // The link to a season that is over invites nobody.
+    await db.update(leagues).set({ endedAt: new Date() }).where(eq(leagues.id, league.id));
+    expect((await signUp("Ben", league.inviteCode)).status).toBe(403);
+    expect(await accounts()).toBe(1);
+  });
+
+  it("lets in someone who signs up from a league's invite link", async () => {
+    const ana = browser(appByInvite);
+    await ana.post("/api/auth/sign-up/email", {
+      name: "Ana",
+      email: "ana@example.com",
+      password: PASSWORD,
+    });
+    const league = await leagueOf({ ...ana, id: "" });
+
+    expect((await signUp("Ben", league.inviteCode)).status).toBe(200);
+
+    expect(await accounts()).toBe(2);
+  });
+
+  it("still holds a name to the rule before it looks at the invite", async () => {
+    await signUp("Ana");
+    const res = await signUp("x".repeat(61));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ code: "INVALID_NAME" });
   });
 });
 

@@ -44,6 +44,11 @@ export interface Instance {
    * forgotten password cannot be reset.
    */
   emailEnabled: boolean;
+  /**
+   * Who can make an account. "open": anyone. "invite": only someone who
+   * signs up from a league's invite link.
+   */
+  signUp: "open" | "invite";
 }
 
 export interface LeagueTeam {

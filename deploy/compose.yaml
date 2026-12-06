@@ -1,0 +1,94 @@
+# tmmaculate on a server of its own: the app, its database, and a web server
+# that gets the HTTPS certificate. `deploy/setup.sh` puts this on a new
+# machine and writes the `.env` next to it; docs/deploy.md has the steps.
+#
+# (The compose.yaml at the top of the repository is the one for trying
+# tmmaculate on your own computer and for development.)
+name: tmmaculate
+
+services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - app
+    environment:
+      # A domain, once there is one. Until then, plain HTTP on the server's address.
+      SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # Certificates. Losing this volume means asking for new ones, and
+      # Let's Encrypt only gives a domain so many a week.
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      inside:
+        # Fixed, so the app knows which address is its proxy (TRUSTED_PROXIES).
+        ipv4_address: 172.30.0.2
+    logging: &logging
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  app:
+    image: ${IMAGE:-ghcr.io/melon-collie/tmmaculate:latest}
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://tmmaculate:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/tmmaculate
+      APP_URL: ${APP_URL:?Set APP_URL in .env}
+      TRUSTED_PROXIES: 172.30.0.2
+      AUTH_SECRET: ${AUTH_SECRET:-}
+      SIGNUPS: ${SIGNUPS:-invite}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_SECURITY: ${SMTP_SECURITY:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      EMAIL_FROM: ${EMAIL_FROM:-}
+      STATS_PROVIDER: ${STATS_PROVIDER:-none}
+      LIVE_POLL_SECONDS: ${LIVE_POLL_SECONDS:-30}
+      HISTORY_SEASONS: ${HISTORY_SEASONS:-2}
+    networks:
+      - inside
+    logging: *logging
+
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: tmmaculate
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: tmmaculate
+    # No ports: only the app, on the network below, can reach the database.
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tmmaculate -d tmmaculate"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - inside
+    logging: *logging
+
+networks:
+  inside:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+          # Addresses Docker hands out by itself come from the upper half,
+          # so none of them is ever the fixed one above.
+          ip_range: 172.30.0.128/25
+
+volumes:
+  db-data:
+  caddy-data:
+  caddy-config:

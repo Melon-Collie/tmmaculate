@@ -1,6 +1,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { Link, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from "react-router";
 import { api } from "./api.ts";
+import { LeagueLive } from "./live.tsx";
 import { Account } from "./pages/Account.tsx";
 import { DraftPage } from "./pages/DraftPage.tsx";
 import { FeedPage } from "./pages/FeedPage.tsx";
@@ -109,18 +110,20 @@ export function App() {
         <Route element={<SignedIn />}>
           <Route path="account" element={<Account />} />
           <Route path="leagues/new" element={<NewLeague />} />
-          <Route path="leagues/:leagueId" element={<LeaguePage />} />
-          <Route path="leagues/:leagueId/settings" element={<LeagueSettings />} />
-          <Route path="leagues/:leagueId/players" element={<Players />} />
-          <Route path="leagues/:leagueId/schedule" element={<SchedulePage />} />
-          <Route path="leagues/:leagueId/draft" element={<DraftPage />} />
-          <Route path="leagues/:leagueId/trades" element={<TradesPage />} />
-          <Route path="leagues/:leagueId/trades/new" element={<NewTrade />} />
-          <Route path="leagues/:leagueId/waivers" element={<WaiversPage />} />
-          <Route path="leagues/:leagueId/feed" element={<FeedPage />} />
-          <Route path="leagues/:leagueId/matchups/:matchupId" element={<MatchupPage />} />
-          <Route path="leagues/:leagueId/teams/:teamId" element={<TeamPage />} />
-          <Route path="leagues/:leagueId/teams/:teamId/lineup" element={<LineupPage />} />
+          <Route path="leagues/:leagueId" element={<LeagueLive />}>
+            <Route index element={<LeaguePage />} />
+            <Route path="settings" element={<LeagueSettings />} />
+            <Route path="players" element={<Players />} />
+            <Route path="schedule" element={<SchedulePage />} />
+            <Route path="draft" element={<DraftPage />} />
+            <Route path="trades" element={<TradesPage />} />
+            <Route path="trades/new" element={<NewTrade />} />
+            <Route path="waivers" element={<WaiversPage />} />
+            <Route path="feed" element={<FeedPage />} />
+            <Route path="matchups/:matchupId" element={<MatchupPage />} />
+            <Route path="teams/:teamId" element={<TeamPage />} />
+            <Route path="teams/:teamId/lineup" element={<LineupPage />} />
+          </Route>
         </Route>
         <Route path="*" element={<NotFound />} />
       </Route>

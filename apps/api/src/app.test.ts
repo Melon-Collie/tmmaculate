@@ -75,10 +75,26 @@ describe("POST /api/v1/scoring/preview", () => {
 
 describe("GET /api/v1/instance", () => {
   it("says whether the installation can send email, to anyone", async () => {
-    expect(await (await up.request("/api/v1/instance")).json()).toEqual({ emailEnabled: false });
+    expect(await (await up.request("/api/v1/instance")).json()).toEqual({
+      emailEnabled: false,
+      signUp: "open",
+    });
     const withEmail = createApp({ ...signedOutDeps(), pingDb: async () => {}, emailEnabled: true });
     expect(await (await withEmail.request("/api/v1/instance")).json()).toEqual({
       emailEnabled: true,
+      signUp: "open",
+    });
+  });
+
+  it("says when new accounts are by invitation", async () => {
+    const byInvite = createApp({
+      ...signedOutDeps(),
+      pingDb: async () => {},
+      signUpNeedsInvite: async () => true,
+    });
+    expect(await (await byInvite.request("/api/v1/instance")).json()).toEqual({
+      emailEnabled: false,
+      signUp: "invite",
     });
   });
 });
@@ -102,6 +118,7 @@ describe("routing", () => {
       "/api/v1/leagues/{leagueId}/draft/picks/last",
       "/api/v1/leagues/{leagueId}/draft/resume",
       "/api/v1/leagues/{leagueId}/draft/start",
+      "/api/v1/leagues/{leagueId}/events",
       "/api/v1/leagues/{leagueId}/feed",
       "/api/v1/leagues/{leagueId}/feed/comments/{commentId}",
       "/api/v1/leagues/{leagueId}/feed/comments/{commentId}/reactions/{emoji}",
@@ -213,6 +230,7 @@ describe("signed out", () => {
     ["PATCH", "/api/v1/leagues/1/waivers/claims/1", { bid: 1 }],
     ["DELETE", "/api/v1/leagues/1/waivers/claims/1"],
     ["GET", "/api/v1/leagues/1/picks"],
+    ["GET", "/api/v1/leagues/1/events"],
     ["GET", "/api/v1/leagues/1/feed"],
     ["GET", "/api/v1/leagues/1/feed/items/1"],
     ["POST", "/api/v1/leagues/1/feed/posts", { body: "Hello" }],

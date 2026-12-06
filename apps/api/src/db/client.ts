@@ -15,6 +15,20 @@ export function createDb(url: string) {
       await sql`select 1`;
     },
     migrate: (migrationsFolder: string) => migrate(db, { migrationsFolder }),
+    /**
+     * Hears every NOTIFY on a channel, on a connection of its own that is
+     * opened again if it drops. `onListening` is called each time it is
+     * listening: the first time, and after every gap in which notifications
+     * may have been lost. This needs a real connection to Postgres; a pooler
+     * that hands connections out per transaction cannot do it.
+     */
+    listen: async (
+      channel: string,
+      onNotify: (payload: string) => void,
+      onListening?: () => void,
+    ): Promise<void> => {
+      await sql.listen(channel, onNotify, onListening);
+    },
     close: () => sql.end({ timeout: 5 }),
   };
 }

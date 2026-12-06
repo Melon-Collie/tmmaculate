@@ -6,9 +6,9 @@ import { drizzleAdapter } from "@better-auth/drizzle-adapter";
 import { betterAuth } from "better-auth";
 import { APIError } from "better-auth/api";
 import { openAPI } from "better-auth/plugins";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import type { Db } from "./db/client.ts";
-import { accounts, instanceSecrets, sessions, users, verifications } from "./db/schema.ts";
+import { accounts, instanceSecrets, leagues, sessions, users, verifications } from "./db/schema.ts";
 import type { EmailMessage } from "./email/mailer.ts";
 import { passwordResetEmail, verificationEmail } from "./email/messages.ts";
 
@@ -32,7 +32,16 @@ export interface AuthOptions {
    * be reset.
    */
   sendEmail?: ((message: EmailMessage) => void) | undefined;
+  /**
+   * Who can make an account. "invite": only someone who signs up from a
+   * league's invite link, and the first person on a new installation (or
+   * nobody could ever start). "open", the default: anyone.
+   */
+  signups?: "open" | "invite";
 }
+
+/** The request header a sign-up from an invite link carries the link's code in. */
+export const INVITE_HEADER = "x-invite-code";
 
 export const MAX_NAME_LENGTH = 60;
 
@@ -73,8 +82,34 @@ export function createAuth({
   trustedOrigins,
   trustedProxies = [],
   sendEmail,
+  signups = "open",
 }: AuthOptions) {
   const behindProxy = trustedProxies.length > 0;
+
+  /** Whether making an account takes an invite right now. */
+  async function needsInvite(): Promise<boolean> {
+    if (signups === "open") return false;
+    const [anyone] = await db.select({ id: users.id }).from(users).limit(1);
+    return anyone !== undefined;
+  }
+
+  /** Refuses a new account that needs an invite and has none that works. */
+  async function checkInvite(headers: Headers | undefined): Promise<void> {
+    if (!(await needsInvite())) return;
+    const code = headers?.get(INVITE_HEADER);
+    const [league] = code
+      ? await db
+          .select({ id: leagues.id })
+          .from(leagues)
+          .where(and(eq(leagues.inviteCode, code), isNull(leagues.endedAt)))
+      : [];
+    if (league) return;
+    throw new APIError("FORBIDDEN", {
+      code: "INVITE_REQUIRED",
+      message:
+        "New accounts are by invitation here. Open the invite link a league sent you and create your account from there.",
+    });
+  }
 
   // Links in an email lead back to where the person asked from when that is
   // one of our own addresses (in development, the dev server), and otherwise
@@ -136,7 +171,14 @@ export function createAuth({
     // one is set: at sign-up or changed later.
     databaseHooks: {
       user: {
-        create: { before: async (user) => ({ data: { name: cleanName(user.name) } }) },
+        // Every way an account can come to exist passes through here.
+        create: {
+          before: async (user, context) => {
+            const name = cleanName(user.name);
+            await checkInvite(context?.headers);
+            return { data: { name } };
+          },
+        },
         update: {
           before: async (user) =>
             typeof user.name === "string" ? { data: { name: cleanName(user.name) } } : undefined,
@@ -173,6 +215,9 @@ export function createAuth({
       if (connectionAddress) headers.set(CLIENT_IP_HEADER, connectionAddress);
       return auth.handler(new Request(request, { headers }));
     },
+
+    /** Whether making an account takes an invite link right now. */
+    needsInvite,
 
     /** The user a request's session cookie belongs to, or null. */
     async getUser(headers: Headers): Promise<SessionUser | null> {

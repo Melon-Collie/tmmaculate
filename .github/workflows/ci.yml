@@ -52,6 +52,9 @@ jobs:
   image:
     name: Docker image
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v6
 
@@ -66,3 +69,48 @@ jobs:
       - name: Container logs
         if: failure()
         run: docker compose logs
+
+      # The same image the way deploy/setup.sh runs it on a server: behind
+      # Caddy, with the database out of reach, looked after by deploy/tmmaculate.
+      - name: Start it the way a server runs it
+        working-directory: deploy
+        run: |
+          docker compose --project-directory .. down --volumes
+          printf '%s\n' POSTGRES_PASSWORD=ci APP_URL=http://localhost IMAGE=tmmaculate > .env
+          docker compose up --detach --wait
+
+      - name: Smoke test the server
+        working-directory: deploy
+        env:
+          TMMACULATE_DIR: ${{ github.workspace }}/deploy
+        run: |
+          ./tmmaculate status
+          curl --fail --silent --show-error http://localhost/ | grep --quiet '<div id="root">'
+          # Sign-up is by invitation unless .env says otherwise.
+          curl --fail --silent --show-error http://localhost/api/v1/instance
+          ./tmmaculate backup
+          echo restore | ./tmmaculate restore backups/*.dump
+          docker compose up --detach --wait
+          ./tmmaculate status
+
+      - name: Server logs
+        if: failure()
+        working-directory: deploy
+        run: docker compose logs
+
+      # Servers set up with deploy/setup.sh fetch this image and switch to it
+      # within a few minutes. Both kinds of processor a rented server has.
+      - name: Build for Intel and ARM servers, and publish from main
+        env:
+          PUBLISH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          docker buildx create --use
+          if [ "$PUBLISH" = true ]; then
+            echo "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+            docker buildx build --platform linux/amd64,linux/arm64 \
+              --tag "$image:latest" --tag "$image:$GITHUB_SHA" --push .
+          else
+            docker buildx build --platform linux/amd64,linux/arm64 .
+          fi

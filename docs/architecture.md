@@ -33,6 +33,7 @@
 | Tests           | Vitest                                   | Same runner for every package.                                                   |
 | Packaging       | One Docker image                         | The API serves the built web app, so there is one thing to run.                  |
 | CI              | GitHub Actions                           | Free for public repos.                                                           |
+| Hosting         | One small server, Caddy in front         | A fixed small price, and the same setup a self-hoster runs. See hosting.md.      |
 | License         | AGPL-3.0                                 | Hosted forks must stay open.                                                     |
 | First sport     | NBA                                      | Scoring and data model stay sport-agnostic where that is cheap.                  |
 
@@ -75,6 +76,14 @@ browser ──▶ app container ──▶ Postgres
   inbox. Asking for one answers the same whether or not the address has an
   account, and does not wait for the mail server, so neither the answer nor
   its timing tells who is registered.
+- **Sign-up can be by invitation** (`SIGNUPS=invite`; the default is open).
+  Then a new account needs the invite code of a league that has not ended,
+  which the web app sends along when someone signs up from an invite link.
+  The first account on an empty installation needs none, so whoever sets a
+  server up can get in. It closes the front door of a private installation
+  without a list of allowed people to keep: anyone a league invites can come,
+  and nobody else. `/api/v1/instance` says which it is, so the front page
+  does not offer a form that would be refused.
 - **Emails hold nothing a user typed**, so an account cannot be used to send
   someone else its own words under our name. One address gets at most five
   emails an hour, counted in memory.
@@ -322,6 +331,52 @@ browser ──▶ app container ──▶ Postgres
 - **Not built yet:** a run time the league chooses, the commissioner setting
   the order or a team's budget by hand, bids in trades, and an email when a
   claim is settled.
+
+## Live updates
+
+- **A page is told that something changed, not what.** While a league's page
+  is on screen it holds a stream open (`GET /api/v1/leagues/{id}/events`,
+  server-sent events), and the server says "the league changed", "its feed
+  changed" or "stats changed". The page then loads again what it shows,
+  through the same routes as always. So what someone may see is decided in
+  one place, nothing private travels on the stream, and there is no second
+  copy of the data to keep in step.
+- **Server-sent events, not WebSockets.** Updates only go one way, a browser
+  reopens a broken stream by itself, and it is plain HTTP with the session
+  cookie, so there is no second way to sign in. The catch is that over
+  HTTP/1.1 a browser allows six connections to one server, so a page lets go
+  of its stream while it is hidden. A proxy in front must not hold responses
+  back to batch or compress them.
+- **A signal is a Postgres NOTIFY sent inside the transaction that makes the
+  change** (`live/signal.ts`). It goes out when the transaction commits and
+  never when it is rolled back, and equal signals from one transaction are
+  folded into one. The server listens on one connection and passes what it
+  hears to the streams it has open (`live/hub.ts`), so a change made by any
+  process on the same database reaches them.
+- **Taking the league's lock is what sends it.** Every change to a league
+  goes through `lockAsMember` or `settle`, so new code is live without
+  doing anything. A lock taken for nothing sends a signal too, which costs
+  a reload and nothing else. The writes that take neither (joining, which
+  has a lock of its own, and everything in the feed) send theirs by hand.
+- **What only some teams may know is told to those teams only.** An offer
+  between two teams, a waiver claim and a draft queue are taken `quietly`
+  and signal their own teams: a stream that ticked whenever someone put in
+  a claim would give away the one thing blind bids hide. What was due and
+  got settled on the way is the whole league's business and is told to it.
+- **Stats are one signal for everyone**, sent when a sync wrote a game or a
+  stat line. The hub waits a moment and tells every stream once, however
+  many games a poll updated. Scores move as often as the provider is asked.
+- **Still no timers.** A pick whose clock ran out is made by the next
+  request, so the draft room asks for the draft as the clock runs out and
+  everyone is told of the pick it caused. While its stream is not working
+  the draft room asks every two seconds, as it did before there was one.
+- **A stream ends after 15 minutes** and the page opens the next, which is
+  when it is checked again that the person is signed in and has a team. It
+  pings every 20 seconds; a page that has heard nothing for 50 opens a new
+  one, and loads everything again after any gap. One account holds 10.
+- **Not built yet:** saying who else is in the draft room, a mark on a page
+  that is not live, and anything pushed to someone who has no page open
+  (email, notifications).
 
 ## Lineups and weeks
 
@@ -605,17 +660,17 @@ one-off repair or to load a few days without starting the server.
 
 Each of these is deliberately left open until a feature needs it.
 
-- **Host** for the public instance. See [hosting.md](hosting.md).
-- **Which provider the public instance runs on**: ESPN or balldontlie. Decide
+- **Which provider the public instance runs on**: ESPN or balldontlie. Until
+  that is settled it runs on ESPN with sign-up by invitation. Decide
   before opening it up, once balldontlie has answered whether its cheaper tier
   updates during games and ESPN's stability has been watched for a while.
 - **API tokens.** How scripts and other apps sign in. Today only the browser
   session cookie does.
-- **Realtime transport** for live drafts and scoring (WebSockets or
-  server-sent events).
-- **Background jobs beyond data refresh** (waivers, lineup locks): these must
-  run exactly once, so they likely need a Postgres-backed queue instead of the
-  in-process scheduler.
+- **Background jobs beyond data refresh**: so far everything with a deadline
+  (weeks, picks, trades, waivers) is settled by the next request, which needs
+  none. Something that must happen with nobody there, such as an email when
+  you are on the clock, has to run exactly once and likely needs a
+  Postgres-backed queue instead of the in-process scheduler.
 - **Web app styling**: the screens use one plain stylesheet. A design and a
   component system come later.
 - **API docs UI.** The OpenAPI document is served today; a browsable reference

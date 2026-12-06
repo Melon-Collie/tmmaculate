@@ -1,0 +1,151 @@
+#!/usr/bin/env bash
+# Looking after a tmmaculate server. `deploy/setup.sh` installs this as
+# /usr/local/bin/tmmaculate; run it with no arguments to see what it does.
+set -euo pipefail
+
+DIR="${TMMACULATE_DIR:-/opt/tmmaculate}"
+KEEP_BACKUPS="${KEEP_BACKUPS:-14}"
+
+compose() {
+  docker compose --project-directory "$DIR" "$@"
+}
+
+# Runs one of Postgres's own commands in the database's container.
+db() {
+  local command="$1"
+  shift
+  compose exec -T db "$command" --username tmmaculate "$@"
+}
+
+# Sets KEY to VALUE in .env: in the line that sets it now, or in a new one.
+set_env() {
+  local key="$1" value="$2" file="$DIR/.env" tmp
+  tmp="$(mktemp "$DIR/.env.XXXXXX")"
+  chmod 600 "$tmp"
+  awk -v key="$key" -v value="$value" '
+    index($0, key "=") == 1 { if (!done) print key "=" value; done = 1; next }
+    { print }
+    END { if (!done) print key "=" value }
+  ' "$file" > "$tmp"
+  mv "$tmp" "$file"
+}
+
+usage() {
+  cat <<'EOF'
+tmmaculate: look after this tmmaculate server
+
+  tmmaculate status            what is running, and whether the app answers
+  tmmaculate logs [service]    follow the logs (app, db or caddy; all without)
+  tmmaculate update            fetch the newest version and switch to it
+                               (a timer does this every few minutes)
+  tmmaculate restart           start again with the settings in .env
+  tmmaculate domain NAME       serve the app at https://NAME from now on
+  tmmaculate backup            save the database now
+  tmmaculate backups           list the saved copies
+  tmmaculate restore FILE      replace the database with a saved copy
+
+Settings are in /opt/tmmaculate/.env. Change them there, then run
+`tmmaculate restart`.
+EOF
+}
+
+case "${1:-}" in
+  status)
+    compose ps
+    if compose exec -T app node -e "fetch('http://localhost:3000/api/v1/health').then(async (r) => { console.log(await r.text()); process.exit(r.ok ? 0 : 1) }, () => process.exit(1))"; then
+      echo "The app answers."
+    else
+      echo "The app does not answer. See: tmmaculate logs app" >&2
+      exit 1
+    fi
+    ;;
+
+  logs)
+    shift
+    compose logs --follow --tail 100 "$@"
+    ;;
+
+  update)
+    # Quiet when there is nothing new, since a timer runs this every few minutes.
+    compose pull --quiet
+    if ! out="$(compose up --detach --remove-orphans 2>&1)"; then
+      echo "$out" >&2
+      exit 1
+    fi
+    docker image prune --force > /dev/null
+    ;;
+
+  restart)
+    compose up --detach --remove-orphans --force-recreate
+    ;;
+
+  domain)
+    name="${2:-}"
+    if ! [[ "$name" =~ ^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$ ]]; then
+      echo "Give the name alone, in small letters, like: tmmaculate domain fantasy.example.com" >&2
+      exit 1
+    fi
+    set_env SITE_ADDRESS "$name"
+    set_env APP_URL "https://$name"
+    compose up --detach --remove-orphans
+    cat <<EOF
+Serving https://$name from now on, and only there: the server's bare
+address no longer opens the app. The certificate is fetched by itself, which
+takes a minute and only works once the name's DNS record points at this
+server (\`tmmaculate logs caddy\` shows how that is going).
+If email is set up, check that EMAIL_FROM in $DIR/.env is an address at a
+domain your mail provider knows.
+EOF
+    ;;
+
+  backup)
+    mkdir -p "$DIR/backups"
+    chmod 700 "$DIR/backups"
+    file="$DIR/backups/tmmaculate-$(date -u +%Y-%m-%d-%H%M%S).dump"
+    # Written under another name first, so a copy that was cut short is never
+    # mistaken for a good one.
+    db pg_dump --format custom tmmaculate > "$file.part"
+    mv "$file.part" "$file"
+    # Keep the newest ones.
+    find "$DIR/backups" -name 'tmmaculate-*.dump' -printf '%T@ %p\n' | sort -rn |
+      tail -n "+$((KEEP_BACKUPS + 1))" | cut -d' ' -f2- | xargs -r rm --
+    echo "Saved $file ($(du -h "$file" | cut -f1))"
+    ;;
+
+  backups)
+    ls -lh "$DIR/backups" 2> /dev/null || echo "No backups yet."
+    ;;
+
+  restore)
+    file="${2:-}"
+    if [ ! -f "$file" ]; then
+      echo "No such file. See the saved copies with: tmmaculate backups" >&2
+      exit 1
+    fi
+    echo "This replaces everything in the database with what is in $file."
+    read -r -p "Type 'restore' to go on: " answer
+    [ "$answer" = "restore" ] || { echo "Nothing was changed."; exit 1; }
+    compose stop app
+    # Into a database of its own first: a copy that cannot be read then
+    # leaves the real one as it was, and nothing of the present one (a table
+    # a newer version added, say) is left standing next to the old data.
+    db dropdb --if-exists --force tmmaculate_restoring
+    db createdb tmmaculate_restoring
+    if ! db pg_restore --dbname tmmaculate_restoring --no-owner --exit-on-error < "$file"; then
+      db dropdb --force tmmaculate_restoring
+      compose start app
+      echo "That copy could not be read. Nothing was changed." >&2
+      exit 1
+    fi
+    db psql --dbname postgres --quiet --set ON_ERROR_STOP=1 --single-transaction \
+      --command "alter database tmmaculate rename to tmmaculate_replaced" \
+      --command "alter database tmmaculate_restoring rename to tmmaculate"
+    db dropdb --force tmmaculate_replaced
+    compose start app
+    echo "Restored. If the copy is from an older version, the app brings it up to date as it starts."
+    ;;
+
+  *)
+    usage
+    ;;
+esac

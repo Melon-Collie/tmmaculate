@@ -21,6 +21,7 @@ import {
   trades,
   tradeVetoes,
 } from "../db/schema.ts";
+import { leagueChanged } from "../live/signal.ts";
 import {
   LeagueError,
   lockAsCommissioner,
@@ -29,7 +30,7 @@ import {
   requireMember,
   type Viewer,
 } from "./access.ts";
-import { closeDueWeeks, settle } from "./closing.ts";
+import { closeDueWeeksQuietly, settle } from "./closing.ts";
 import { tradeAgreed } from "./feeditems.ts";
 import { toPosition } from "./positions.ts";
 import {
@@ -206,12 +207,20 @@ export function createTradeService(db: Db, now: () => Date = () => new Date()) {
       const locked =
         who === "commissioner"
           ? await lockAsCommissioner(tx, leagueId, viewer)
-          : await lockAsMember(tx, leagueId, viewer);
+          : await lockAsMember(tx, leagueId, viewer, { quietly: true });
       const at = now();
-      await closeDueWeeks(tx, locked.league, at);
+      await closeDueWeeksQuietly(tx, locked.league, at);
       const myTeamId = locked.teams.find((team) => team.ownerId === viewer.id)?.id ?? 0;
       const tradeId = await work(tx, { ...locked, myTeamId }, at);
       const [row] = await tx.select().from(trades).where(eq(trades.id, tradeId));
+      // An offer is its two teams' own business until both have agreed.
+      if (row) {
+        await leagueChanged(
+          tx,
+          leagueId,
+          row.acceptedAt ? {} : { teams: [row.fromTeamId, row.toTeamId] },
+        );
+      }
       const [view] = await views(
         tx,
         locked.league,

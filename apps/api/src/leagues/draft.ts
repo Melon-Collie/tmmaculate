@@ -23,6 +23,7 @@ import {
   rosterPlayers,
   users,
 } from "../db/schema.ts";
+import { leagueChanged } from "../live/signal.ts";
 import {
   LeagueError,
   lockAsCommissioner,
@@ -32,7 +33,7 @@ import {
   requireMember,
   type Viewer,
 } from "./access.ts";
-import { closeDueWeeks, settle } from "./closing.ts";
+import { closeDueWeeks, closeDueWeeksQuietly, settle } from "./closing.ts";
 import {
   type DraftRow,
   draftOf,
@@ -626,9 +627,11 @@ export function createDraftService(db: Db, now: () => Date = () => new Date()) {
       playerIds: readonly number[],
     ): Promise<DraftQueue> {
       return db.transaction(async (tx) => {
-        const { league, teams } = await lockAsMember(tx, leagueId, viewer);
+        // A wish list is its team's own, so nobody else is told it changed.
+        const { league, teams } = await lockAsMember(tx, leagueId, viewer, { quietly: true });
         requireOwnTeam(teams, teamId, viewer);
-        await closeDueWeeks(tx, league, now());
+        await leagueChanged(tx, leagueId, { teams: [teamId] });
+        await closeDueWeeksQuietly(tx, league, now());
         await draftIn(tx, leagueId, "setup", "active", "paused");
 
         const wanted = [...new Set(playerIds)];

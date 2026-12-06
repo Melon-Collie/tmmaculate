@@ -15,6 +15,7 @@ import { type DraftRouteDeps, registerDraftRoutes } from "./routes/draft.ts";
 import { type FeedRouteDeps, registerFeedRoutes } from "./routes/feed.ts";
 import { type LeagueRouteDeps, registerLeagueRoutes } from "./routes/leagues.ts";
 import { type LineupRouteDeps, registerLineupRoutes } from "./routes/lineups.ts";
+import { type LiveRouteDeps, registerLiveRoutes } from "./routes/live.ts";
 import { type MatchupRouteDeps, registerMatchupRoutes } from "./routes/matchups.ts";
 import { type RosterRouteDeps, registerRosterRoutes } from "./routes/rosters.ts";
 import { registerTradeRoutes, type TradeRouteDeps } from "./routes/trades.ts";
@@ -28,7 +29,8 @@ export interface AppDeps
     DraftRouteDeps,
     TradeRouteDeps,
     WaiverRouteDeps,
-    FeedRouteDeps {
+    FeedRouteDeps,
+    LiveRouteDeps {
   /** Rejects when the database cannot be reached. */
   pingDb: () => Promise<void>;
   /** Directory holding the built web app. When set, it is served at `/`. */
@@ -42,6 +44,8 @@ export interface AppDeps
   trustedOrigins: string[];
   /** Whether this installation can send email. */
   emailEnabled: boolean;
+  /** Whether making an account takes an invite link right now. Left out: never. */
+  signUpNeedsInvite?: () => Promise<boolean>;
 }
 
 const HealthSchema = z
@@ -117,6 +121,10 @@ const InstanceSchema = z
       description:
         "Whether this installation can send email. If not, addresses are not verified and a forgotten password cannot be reset.",
     }),
+    signUp: z.enum(["open", "invite"]).openapi({
+      description:
+        'Who can make an account. "open": anyone. "invite": only someone who signs up from a league\'s invite link.',
+    }),
   })
   .openapi("Instance");
 
@@ -141,6 +149,7 @@ export function createApp({
   authHandler,
   trustedOrigins,
   emailEnabled,
+  signUpNeedsInvite = async () => false,
   getUser,
   leagues,
   rosters,
@@ -150,6 +159,8 @@ export function createApp({
   trades,
   waivers,
   feed,
+  live,
+  liveTimings,
 }: AppDeps) {
   const app = new OpenAPIHono<AppEnv>({
     defaultHook: (result, c) => {
@@ -207,7 +218,15 @@ export function createApp({
     }
   });
 
-  app.openapi(instanceRoute, (c) => c.json({ emailEnabled }, 200));
+  app.openapi(instanceRoute, async (c) =>
+    c.json(
+      {
+        emailEnabled,
+        signUp: (await signUpNeedsInvite()) ? ("invite" as const) : ("open" as const),
+      },
+      200,
+    ),
+  );
 
   app.openapi(scoringPreviewRoute, (c) => {
     const { stats, rules = DEFAULT_NBA_RULES } = c.req.valid("json");
@@ -229,6 +248,7 @@ export function createApp({
   registerTradeRoutes(app, { getUser, trades });
   registerWaiverRoutes(app, { getUser, waivers });
   registerFeedRoutes(app, { getUser, feed });
+  registerLiveRoutes(app, { getUser, live, ...(liveTimings ? { liveTimings } : {}) });
 
   app.doc("/api/openapi.json", {
     openapi: "3.1.0",

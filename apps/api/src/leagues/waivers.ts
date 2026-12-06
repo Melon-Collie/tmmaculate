@@ -19,8 +19,9 @@ import {
   rosterPlayers,
   waiverClaims,
 } from "../db/schema.ts";
+import { leagueChanged } from "../live/signal.ts";
 import { LeagueError, lockAsMember, requireMember, type Viewer } from "./access.ts";
-import { closeDueWeeks, settle } from "./closing.ts";
+import { closeDueWeeksQuietly, settle } from "./closing.ts";
 import { draftOf, isDrafting } from "./drafting.ts";
 import { toPosition } from "./positions.ts";
 import { isPromised } from "./trading.ts";
@@ -158,11 +159,13 @@ export function createWaiverService(db: Db, now: () => Date = () => new Date()) 
     work: (tx: Tx, league: LeagueRow, team: TeamRow, at: Date) => Promise<void>,
   ): Promise<LeagueWaivers> {
     return db.transaction(async (tx) => {
-      const { league, teams } = await lockAsMember(tx, leagueId, viewer);
+      // Nobody else may notice that a team has made or changed a claim.
+      const { league, teams } = await lockAsMember(tx, leagueId, viewer, { quietly: true });
       const team = teams.find((candidate) => candidate.ownerId === viewer.id);
       if (!team) throw new Error(`Member of league ${leagueId} has no team`);
+      await leagueChanged(tx, leagueId, { teams: [team.id] });
       const at = now();
-      await closeDueWeeks(tx, league, at);
+      await closeDueWeeksQuietly(tx, league, at);
       const closed = await whyClosed(tx, league);
       if (closed) throw new LeagueError("conflict", closed);
       // A claim settled just now moved the team in the order and spent its money.

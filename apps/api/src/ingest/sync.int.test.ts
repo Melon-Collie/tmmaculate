@@ -12,6 +12,7 @@ import {
   teams,
 } from "../db/schema.ts";
 import { loadEnv } from "../env.ts";
+import { LIVE_CHANNEL } from "../live/signal.ts";
 import { MIGRATIONS_DIR } from "../paths.ts";
 import {
   ProviderError,
@@ -33,7 +34,21 @@ import { fakeProvider, game, line, player } from "./testing.ts";
 const database = createDb(loadEnv().DATABASE_URL);
 const { db } = database;
 
-beforeAll(() => database.migrate(MIGRATIONS_DIR));
+/** Every NOTIFY payload heard on the channel pages are told through. */
+const heard: string[] = [];
+let marks = 0;
+/** What was heard since the last call: a marker sent now arrives after all of it. */
+async function signals(): Promise<string[]> {
+  const mark = `mark-${++marks}`;
+  await db.execute(sql`select pg_notify(${LIVE_CHANNEL}, ${mark})`);
+  await expect.poll(() => heard.includes(mark)).toBe(true);
+  return heard.splice(0, heard.indexOf(mark) + 1).slice(0, -1);
+}
+
+beforeAll(async () => {
+  await database.migrate(MIGRATIONS_DIR);
+  await database.listen(LIVE_CHANNEL, (payload) => heard.push(payload));
+});
 afterAll(() => database.close());
 beforeEach(async () => {
   await db.execute(sql`truncate teams, players, games restart identity cascade`);
@@ -517,5 +532,37 @@ describe("syncInjuries", () => {
     const { provider } = await withRosters();
     const { getInjuries: _, ...withoutInjuries } = provider;
     await expect(syncInjuries(db, withoutInjuries)).rejects.toThrow(SyncError);
+  });
+});
+
+describe("telling open pages", () => {
+  const STATS = '{"stats":true}';
+
+  it("says so when games or stat lines changed, once for each sync, and not when nothing did", async () => {
+    const { provider, state } = fakeProvider();
+    // Whatever the tests before this one left behind.
+    await signals();
+    const gameId = await syncedGame(provider);
+    expect(await signals()).toEqual([STATS]);
+
+    await syncGames(db, provider, "2026-12-04");
+    expect(await signals()).toEqual([]);
+
+    // Two lines written and the game's status with them: one signal.
+    state.box.status = "live";
+    await syncBoxScore(db, provider, gameId);
+    expect(await signals()).toEqual([STATS]);
+
+    await syncBoxScore(db, provider, gameId);
+    expect(await signals()).toEqual([]);
+
+    (state.box.players[0] as ProviderPlayerLine).stats = { points: 22 };
+    await syncBoxScore(db, provider, gameId);
+    expect(await signals()).toEqual([STATS]);
+
+    // The same lines, now final: the status alone is worth telling.
+    state.box.status = "final";
+    await syncBoxScore(db, provider, gameId);
+    expect(await signals()).toEqual([STATS]);
   });
 });

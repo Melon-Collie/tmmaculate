@@ -1,0 +1,11 @@
+# The web server in front of tmmaculate. With a domain as SITE_ADDRESS it gets
+# and renews its own HTTPS certificate; with ":80" it serves plain HTTP, for
+# the time before there is a domain.
+{$SITE_ADDRESS::80} {
+	# Compress everything but the live-update streams: an event has to reach
+	# the page the moment it is written, not when a buffer fills.
+	@pages not path /api/v1/leagues/*/events
+	encode @pages zstd gzip
+
+	reverse_proxy app:3000
+}
