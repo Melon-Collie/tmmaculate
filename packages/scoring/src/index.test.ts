@@ -10,6 +10,7 @@ import {
   StatLineSchema,
   scoreStatLine,
   scoreTotals,
+  statValue,
 } from "./index.ts";
 
 const weights = (w: ScoringRules["weights"]): ScoringRules => ({ weights: w, bonuses: [] });
@@ -118,7 +119,83 @@ describe("earnsBonus", () => {
   });
 });
 
+describe("free throws missed", () => {
+  it("is what was attempted less what was made, and can be scored", () => {
+    const line = { points: 20, freeThrowsMade: 6, freeThrowsAttempted: 9 };
+    expect(statValue(line, "freeThrowsMissed")).toBe(3);
+    expect(statValue({ points: 20 }, "freeThrowsMissed")).toBe(0);
+    expect(statValue(line, "points")).toBe(20);
+    expect(
+      scoreStatLine(line, { weights: { points: 1, freeThrowsMissed: -0.5 }, bonuses: [] }),
+    ).toBe(18.5);
+  });
+
+  it("is not a stat a data source may send", () => {
+    expect(StatLineSchema.safeParse({ freeThrowsMissed: 2 }).success).toBe(false);
+  });
+});
+
+describe("a bonus for staying under a mark", () => {
+  const careful: Bonus = {
+    name: "Careful",
+    points: 2,
+    required: 1,
+    conditions: [{ stat: "turnovers", atMost: 1 }],
+  };
+  const perfect: Bonus = {
+    name: "Perfect at the line",
+    points: 1,
+    required: 2,
+    conditions: [
+      { stat: "freeThrowsAttempted", atLeast: 5 },
+      { stat: "freeThrowsMissed", atMost: 0 },
+    ],
+  };
+
+  it("is earned at the mark and below it, and not above", () => {
+    expect(earnsBonus({ points: 10 }, careful)).toBe(true);
+    expect(earnsBonus({ points: 10, turnovers: 1 }, careful)).toBe(true);
+    expect(earnsBonus({ points: 10, turnovers: 2 }, careful)).toBe(false);
+  });
+
+  it("can be asked for together with reaching another", () => {
+    expect(earnsBonus({ freeThrowsMade: 5, freeThrowsAttempted: 5 }, perfect)).toBe(true);
+    expect(earnsBonus({ freeThrowsMade: 7, freeThrowsAttempted: 8 }, perfect)).toBe(false);
+    // Nobody is perfect at the line for not having gone to it.
+    expect(earnsBonus({ freeThrowsMade: 4, freeThrowsAttempted: 4 }, perfect)).toBe(false);
+    expect(earnsBonus({ points: 30 }, perfect)).toBe(false);
+  });
+
+  it("is accepted with none allowed, and refused when it makes no sense", () => {
+    expect(BonusSchema.parse(perfect)).toEqual(perfect);
+    const withCondition = (condition: unknown) =>
+      BonusSchema.safeParse({ ...careful, conditions: [condition] }).success;
+    expect(withCondition({ stat: "turnovers", atMost: 0 })).toBe(true);
+    expect(withCondition({ stat: "turnovers", atMost: -1 })).toBe(false);
+    expect(withCondition({ stat: "turnovers", atMost: 1.5 })).toBe(false);
+    expect(withCondition({ stat: "turnovers", atLeast: 1, atMost: 3 })).toBe(false);
+    expect(withCondition({ stat: "turnovers" })).toBe(false);
+    expect(withCondition({ stat: "technicalFouls", atMost: 0 })).toBe(false);
+  });
+});
+
 describe("scoreTotals", () => {
+  it("scores derived categories from the sums, the same as game by game", () => {
+    const rules: ScoringRules = {
+      weights: { points: 1, freeThrowsMade: 0.5, freeThrowsMissed: -1 },
+      bonuses: [],
+    };
+    const games = [
+      { points: 20, freeThrowsMade: 6, freeThrowsAttempted: 9 },
+      { points: 11, freeThrowsMade: 0, freeThrowsAttempted: 2 },
+      { points: 8 },
+    ];
+    const byGame = games.reduce((sum, game) => sum + scoreStatLine(game, rules), 0);
+    const totals = { points: 39, freeThrowsMade: 6, freeThrowsAttempted: 11 };
+    expect(scoreTotals(totals, [], rules)).toBe(37);
+    expect(byGame).toBe(37);
+  });
+
   it("scores a season from summed stats and how often each bonus was earned", () => {
     const rules: ScoringRules = {
       weights: { points: 1, rebounds: 1.2 },

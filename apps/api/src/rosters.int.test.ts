@@ -1,6 +1,6 @@
 // Players and rosters end to end: the real app and Postgres, with a small
 // made-up NBA in the tables.
-import { type ScoringRules, type StatLine, scoreStatLine } from "@tmmaculate/scoring";
+import { earnsBonus, type ScoringRules, type StatLine, scoreStatLine } from "@tmmaculate/scoring";
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "./app.ts";
@@ -328,26 +328,103 @@ describe("the player list", () => {
     expect(roster.players[0]).toMatchObject({ name: "Kit Ünreal", fantasyPoints: 45.5 });
   });
 
+  it("gives a bonus for staying under a mark to those who played, and scores missed free throws", async () => {
+    // Kit went 7 of 10 at the line in his 40-point game.
+    await db
+      .update(playerGameStats)
+      .set({ stats: { points: 40, freeThrowsMade: 7, freeThrowsAttempted: 10 } })
+      .where(sql`${playerGameStats.playerId} = ${nba.kit}`);
+
+    const { ana, base } = await leagueOfTwo({
+      scoringRules: {
+        weights: { points: 1, freeThrowsMissed: -0.5 },
+        bonuses: [
+          {
+            name: "Careful",
+            points: 2,
+            required: 1,
+            conditions: [{ stat: "turnovers", atMost: 1 }],
+          },
+        ],
+      },
+    });
+    const list = await listed(ana, `${base}/players`);
+    const points = (id: number) => list.players.find((player) => player.id === id)?.fantasyPoints;
+
+    // Rory played one game without a turnover. The one he sat out had none
+    // either, and earns nothing.
+    expect(points(nba.rory)).toBe(14);
+    // Sam's two games: 50 points and the bonus twice.
+    expect(points(nba.sam)).toBe(54);
+    // Kit: 40, less 1.5 for three misses, and the bonus.
+    expect(points(nba.kit)).toBe(40.5);
+    // Nobody is careful for never having played.
+    expect(points(nba.max)).toBe(0);
+
+    const page = await detailOf(ana, `${base}/players/${nba.rory}`);
+    expect(page.seasons[0]).toMatchObject({ gamesPlayed: 1, fantasyPoints: 14 });
+    expect(page.games.map((game) => [game.played, game.fantasyPoints])).toEqual([
+      [false, 0],
+      [true, 14],
+    ]);
+    expect((await detailOf(ana, `${base}/players/${nba.kit}`)).games[0]).toMatchObject({
+      fantasyPoints: 40.5,
+    });
+  });
+
   it("agrees with scoring every game on its own", async () => {
     const rules: ScoringRules = {
-      weights: { points: 1, rebounds: 1.2, assists: 1.5 },
-      bonuses: [2, 3].map((required) => ({
-        name: `${required} of three`,
-        points: required,
-        required,
-        conditions: [
-          { stat: "points" as const, atLeast: 10 },
-          { stat: "rebounds" as const, atLeast: 10 },
-          { stat: "assists" as const, atLeast: 10 },
-        ],
-      })),
+      weights: { points: 1, rebounds: 1.2, assists: 1.5, freeThrowsMissed: -0.75 },
+      bonuses: [
+        ...[2, 3].map((required) => ({
+          name: `${required} of three`,
+          points: required,
+          required,
+          conditions: [
+            { stat: "points" as const, atLeast: 10 },
+            { stat: "rebounds" as const, atLeast: 10 },
+            { stat: "assists" as const, atLeast: 10 },
+          ],
+        })),
+        {
+          name: "Careful",
+          points: 1.25,
+          required: 1,
+          conditions: [{ stat: "turnovers", atMost: 1 }],
+        },
+        {
+          name: "Perfect at the line",
+          points: 2.5,
+          required: 2,
+          conditions: [
+            { stat: "freeThrowsAttempted", atLeast: 4 },
+            { stat: "freeThrowsMissed", atMost: 0 },
+          ],
+        },
+      ],
     };
     // Twelve more games for Lee, around the thresholds.
     const [team] = await db.select({ id: teams.id }).from(teams).limit(1);
     if (!team) throw new Error("no team");
     const lines: StatLine[] = [];
     for (let i = 0; i < 12; i++) {
-      lines.push({ points: 8 + (i % 5), rebounds: 7 + ((i * 3) % 6), assists: 6 + ((i * 5) % 7) });
+      const attempted = 2 + (i % 5);
+      lines.push({
+        points: 8 + (i % 5),
+        rebounds: 7 + ((i * 3) % 6),
+        assists: 6 + ((i * 5) % 7),
+        turnovers: i % 4,
+        freeThrowsAttempted: attempted,
+        freeThrowsMade: attempted - (i % 3),
+      });
+    }
+    // Some of them stay under each mark and some do not.
+    for (const name of ["Careful", "Perfect at the line"]) {
+      const bonus = rules.bonuses.find((one) => one.name === name);
+      if (!bonus) throw new Error(`no bonus ${name}`);
+      const earned = lines.filter((one) => earnsBonus(one, bonus)).length;
+      expect(earned, name).toBeGreaterThan(0);
+      expect(earned, name).toBeLessThan(lines.length);
     }
     const added = await db
       .insert(games)

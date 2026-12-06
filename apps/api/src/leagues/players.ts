@@ -2,7 +2,11 @@
 // worth under the league's scoring rules.
 import {
   earnsBonus,
+  NBA_DERIVED_FROM,
   NBA_STAT_KEYS,
+  type NbaDerivedKey,
+  type NbaScoringKey,
+  type NbaStatKey,
   type ScoringRules,
   type StatLine,
   scoreStatLine,
@@ -40,19 +44,28 @@ import { toPositions } from "./positions.ts";
  * the scoring package.
  */
 async function seasonTotals(tx: Db | Tx, rules: ScoringRules, seasons: number, only?: number) {
-  const stat = (key: string) => sql`(${playerGameStats.stats}->>${key})::int`;
+  const stat = (key: NbaStatKey) => sql`coalesce((${playerGameStats.stats}->>${key})::int, 0)`;
+  /** A category of one game, stored or derived, as `statValue` works it out. */
+  const value = (key: NbaScoringKey) => {
+    const from = (NBA_DERIVED_FROM as Partial<typeof NBA_DERIVED_FROM>)[key as NbaDerivedKey];
+    if (from) return sql`(${stat(from.plus)} - ${stat(from.minus)})`;
+    return stat(key as NbaStatKey);
+  };
+  // Only the stored categories are summed: `scoreTotals` derives the rest.
   const sums = NBA_STAT_KEYS.map(
     (key) => sql`coalesce(sum(${stat(key)}), 0)::int as ${sql.identifier(key)}`,
   );
   const earned = rules.bonuses.map((bonus, index) => {
     const passed = sql.join(
-      bonus.conditions.map(
-        (condition) =>
-          sql`(case when ${stat(condition.stat)} >= ${condition.atLeast}::int then 1 else 0 end)`,
+      bonus.conditions.map((condition) =>
+        "atMost" in condition
+          ? sql`(case when ${value(condition.stat)} <= ${condition.atMost}::int then 1 else 0 end)`
+          : sql`(case when ${value(condition.stat)} >= ${condition.atLeast}::int then 1 else 0 end)`,
       ),
       sql` + `,
     );
-    return sql`(count(*) filter (where ${passed} >= ${bonus.required}::int))::int as ${sql.identifier(`bonus_${index}`)}`;
+    // A game he sat out earns nothing, though it would pass any "at most" test.
+    return sql`(count(*) filter (where not ${playerGameStats.didNotPlay} and ${passed} >= ${bonus.required}::int))::int as ${sql.identifier(`bonus_${index}`)}`;
   });
   const latest = sql`(select max(${games.season}) from ${games})`;
   type Row = { player_id: number; back: number; games_played: number } & StatLine &
