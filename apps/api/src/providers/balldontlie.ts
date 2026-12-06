@@ -450,6 +450,8 @@ export function createBalldontlieProvider({
         const teamId = injury.player.team?.id ?? injury.player.team_id;
         // A player without a team is on nobody's roster, here or in a league.
         if (teamId === null || teamId === undefined) return [];
+        // The list keeps a player for a while after he is cleared to play.
+        if (injury.status.trim().toLowerCase() === "available") return [];
         return {
           playerRef: String(injury.player.id),
           playerName: `${injury.player.first_name} ${injury.player.last_name}`.trim(),

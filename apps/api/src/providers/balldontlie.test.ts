@@ -438,6 +438,14 @@ describe("getInjuries", () => {
     expect(injury).toMatchObject({ status: "other", rawStatus: "Game Time Decision" });
   });
 
+  it("leaves out a player the list says is available again", async () => {
+    const body = await changed("injuries", (b) => {
+      b.data[0].status = "Available";
+    });
+    const injuries = await providerReturning(body).provider.getInjuries?.();
+    expect(injuries?.map((injury) => injury.playerRef)).toEqual(["201"]);
+  });
+
   it("finds the team when the player only carries its id", async () => {
     const body = await changed("injuries", (b) => {
       b.data[0].player.team = undefined;
