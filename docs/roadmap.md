@@ -74,8 +74,8 @@ Left for when they are needed:
 - Done: a commissioner can correct a player's positions for the league, for
   the centers a data source calls forwards.
 - Done: a list of corrected positions that ships with the app and every
-  league starts from (`apps/api/src/ingest/positionlist.ts`). It has the
-  forwards gone through; the guards who are wings are still to do.
+  league starts from (`apps/api/src/ingest/positionlist.ts`). It has
+  balldontlie's forwards, guards and centers gone through once.
 - Done: a page for each player, reached from his name wherever it is shown:
   who has him, his NBA team's next games, each game of a season with its
   stats and fantasy points, and his regular seasons added up.
