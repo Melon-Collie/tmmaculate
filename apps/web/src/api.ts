@@ -171,13 +171,21 @@ export class ApiError extends Error {
   }
 }
 
-async function send(method: string, url: string, body?: unknown): Promise<Response> {
+async function send(
+  method: string,
+  url: string,
+  body?: unknown,
+  extra: Record<string, string> = {},
+): Promise<Response> {
+  const headers = {
+    ...(body === undefined ? {} : { "content-type": "application/json" }),
+    ...extra,
+  };
   try {
     return await fetch(url, {
       method,
-      ...(body === undefined
-        ? {}
-        : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+      ...(Object.keys(headers).length > 0 ? { headers } : {}),
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
   } catch {
     throw new ApiError(0, "unreachable", "Can't reach the server. Check your connection.");
@@ -203,8 +211,13 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
  * Accounts are served by the auth library under /api/auth, with its own
  * error shape: `{ code, message }`.
  */
-async function authRequest(method: "GET" | "POST", path: string, body?: unknown): Promise<void> {
-  const res = await send(method, `/api/auth${path}`, body);
+async function authRequest(
+  method: "GET" | "POST",
+  path: string,
+  body?: unknown,
+  headers?: Record<string, string>,
+): Promise<void> {
+  const res = await send(method, `/api/auth${path}`, body, headers);
   if (res.ok) return;
   const data = (await res.json().catch(() => null)) as { code?: string; message?: string } | null;
   const message =
@@ -220,8 +233,14 @@ async function authRequest(method: "GET" | "POST", path: string, body?: unknown)
 }
 
 export const api = {
-  signUp: (input: { name: string; email: string; password: string }) =>
-    authRequest("POST", "/sign-up/email", input),
+  /** `inviteCode` is the code of the invite link the person came from, if any. */
+  signUp: (input: { name: string; email: string; password: string }, inviteCode?: string) =>
+    authRequest(
+      "POST",
+      "/sign-up/email",
+      input,
+      inviteCode ? { "x-invite-code": inviteCode } : undefined,
+    ),
   signIn: (input: { email: string; password: string }) =>
     authRequest("POST", "/sign-in/email", input),
   signOut: () => authRequest("POST", "/sign-out", {}),

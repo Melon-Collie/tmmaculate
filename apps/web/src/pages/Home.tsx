@@ -2,10 +2,11 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { api } from "../api.ts";
 import { seasonName } from "../seasons.ts";
-import { useMe } from "../session.ts";
+import { useMe, useSignUpByInvite } from "../session.ts";
 import { ErrorNote, Loading } from "../ui.tsx";
 
 function Welcome() {
+  const byInvite = useSignUpByInvite();
   return (
     <>
       <h1>tmmaculate</h1>
@@ -14,13 +15,18 @@ function Welcome() {
         you set yourself.
       </p>
       <p className="actions">
-        <Link className="button primary" to="/sign-up">
-          Create an account
-        </Link>
-        <Link className="button" to="/sign-in">
+        {byInvite ? null : (
+          <Link className="button primary" to="/sign-up">
+            Create an account
+          </Link>
+        )}
+        <Link className={byInvite ? "button primary" : "button"} to="/sign-in">
           Sign in
         </Link>
       </p>
+      {byInvite ? (
+        <p>New accounts are by invitation here. If a league invited you, open its link to join.</p>
+      ) : null}
     </>
   );
 }

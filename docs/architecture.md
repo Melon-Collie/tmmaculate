@@ -33,6 +33,7 @@
 | Tests           | Vitest                                   | Same runner for every package.                                                   |
 | Packaging       | One Docker image                         | The API serves the built web app, so there is one thing to run.                  |
 | CI              | GitHub Actions                           | Free for public repos.                                                           |
+| Hosting         | One small server, Caddy in front         | A fixed small price, and the same setup a self-hoster runs. See hosting.md.      |
 | License         | AGPL-3.0                                 | Hosted forks must stay open.                                                     |
 | First sport     | NBA                                      | Scoring and data model stay sport-agnostic where that is cheap.                  |
 
@@ -75,6 +76,14 @@ browser ──▶ app container ──▶ Postgres
   inbox. Asking for one answers the same whether or not the address has an
   account, and does not wait for the mail server, so neither the answer nor
   its timing tells who is registered.
+- **Sign-up can be by invitation** (`SIGNUPS=invite`; the default is open).
+  Then a new account needs the invite code of a league that has not ended,
+  which the web app sends along when someone signs up from an invite link.
+  The first account on an empty installation needs none, so whoever sets a
+  server up can get in. It closes the front door of a private installation
+  without a list of allowed people to keep: anyone a league invites can come,
+  and nobody else. `/api/v1/instance` says which it is, so the front page
+  does not offer a form that would be refused.
 - **Emails hold nothing a user typed**, so an account cannot be used to send
   someone else its own words under our name. One address gets at most five
   emails an hour, counted in memory.
@@ -651,8 +660,8 @@ one-off repair or to load a few days without starting the server.
 
 Each of these is deliberately left open until a feature needs it.
 
-- **Host** for the public instance. See [hosting.md](hosting.md).
-- **Which provider the public instance runs on**: ESPN or balldontlie. Decide
+- **Which provider the public instance runs on**: ESPN or balldontlie. Until
+  that is settled it runs on ESPN with sign-up by invitation. Decide
   before opening it up, once balldontlie has answered whether its cheaper tier
   updates during games and ESPN's stability has been watched for a while.
 - **API tokens.** How scripts and other apps sign in. Today only the browser

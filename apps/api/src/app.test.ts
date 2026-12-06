@@ -75,10 +75,26 @@ describe("POST /api/v1/scoring/preview", () => {
 
 describe("GET /api/v1/instance", () => {
   it("says whether the installation can send email, to anyone", async () => {
-    expect(await (await up.request("/api/v1/instance")).json()).toEqual({ emailEnabled: false });
+    expect(await (await up.request("/api/v1/instance")).json()).toEqual({
+      emailEnabled: false,
+      signUp: "open",
+    });
     const withEmail = createApp({ ...signedOutDeps(), pingDb: async () => {}, emailEnabled: true });
     expect(await (await withEmail.request("/api/v1/instance")).json()).toEqual({
       emailEnabled: true,
+      signUp: "open",
+    });
+  });
+
+  it("says when new accounts are by invitation", async () => {
+    const byInvite = createApp({
+      ...signedOutDeps(),
+      pingDb: async () => {},
+      signUpNeedsInvite: async () => true,
+    });
+    expect(await (await byInvite.request("/api/v1/instance")).json()).toEqual({
+      emailEnabled: false,
+      signUp: "invite",
     });
   });
 });

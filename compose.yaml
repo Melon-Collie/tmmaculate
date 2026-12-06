@@ -1,7 +1,10 @@
-# Runs tmmaculate and its database.
+# Runs tmmaculate and its database on your own computer.
 #
-#   Self-hosting:       docker compose up -d
+#   Trying it out:      docker compose up -d
 #   Local development:  docker compose up -d --wait db   (then `pnpm dev`)
+#
+# For a server on the internet, with HTTPS, updates and backups, use
+# deploy/compose.yaml instead: docs/deploy.md has the steps.
 #
 # Before exposing this to anyone but yourself, set in the environment or a
 # .env file:
@@ -12,6 +15,7 @@
 #   SMTP_HOST, SMTP_USER, SMTP_PASSWORD, EMAIL_FROM
 #                       a mail server to send through; without one nobody can
 #                       reset a forgotten password (see .env.example)
+#   SIGNUPS             "invite" if only people a league invited may sign up
 #
 # Set STATS_PROVIDER=espn there to load NBA data (see "NBA data" in
 # docs/architecture.md first).
@@ -48,6 +52,7 @@ services:
       APP_URL: ${APP_URL:-http://localhost:${PORT:-3000}}
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
       AUTH_SECRET: ${AUTH_SECRET:-}
+      SIGNUPS: ${SIGNUPS:-open}
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-}
       SMTP_SECURITY: ${SMTP_SECURITY:-}

@@ -1,24 +1,37 @@
 # Hosting
 
-No host is chosen yet. Everything is built so that choosing one is a small,
-reversible step.
+tmmaculate runs on one small rented server (a VPS): the app, its database and
+the web server in front of them, started by one compose file.
+[deploy.md](deploy.md) is the step by step; this page is why.
 
-## What exists today
+## How it is put together
 
-- A `Dockerfile` that builds one image containing the API and the web app.
-- `compose.yaml`, which runs that image with Postgres. This is also the
-  self-hosting path.
-- CI builds the image on every pull request and every push to `main`, starts
-  it with a database and checks that it answers.
+- A `Dockerfile` builds one image containing the API and the web app. CI
+  builds it on every pull request, starts it with a database, then starts it
+  again the way a server runs it (`deploy/compose.yaml`, behind Caddy) and
+  checks that it answers, backs up and restores.
+- On a push to `main`, CI publishes the image to GitHub's container registry
+  (free for public repositories) for Intel and ARM servers, as `latest` and
+  under the commit's id.
+- **Servers fetch; nobody pushes to them.** A timer on the server looks for a
+  newer image every five minutes and switches to it. So GitHub holds no key
+  to any server, a server needs no open port but the web's and SSH, and
+  every self-hoster's server updates the same way ours does.
+- [Caddy](https://caddyserver.com) is the web server: it gets and renews the
+  HTTPS certificate with no configuration beyond the domain's name, speaks
+  HTTP/2 and HTTP/3, and passes event streams on as they are written.
+- Postgres runs on the same machine, in the same compose file, reachable by
+  the app only. The server script saves it every night; the provider's
+  backups cover losing the machine.
+- Secrets (the database password, the mail provider's key) are in one file
+  on the server, `/opt/tmmaculate/.env`, and nowhere else.
 
-The image is not published anywhere yet. When a host is chosen, the `image`
-job in `.github/workflows/ci.yml` gains two steps on pushes to `main`: push the
-image to a registry (GitHub Container Registry is free for public repos), then
-tell the host to run it. The host's credentials go in repository secrets.
+`compose.yaml` at the top of the repository is the other one: for trying
+tmmaculate on your own computer and for development.
 
 ## What the app needs from a host
 
-- Run one long-lived container (live drafts will hold connections open, so
+- Run one long-lived container (open pages hold a connection each, so
   scale-to-zero platforms are a poor fit).
 - A Postgres database, with backups. The server keeps one connection open
   to hear its own NOTIFYs (see Live updates in
@@ -29,7 +42,13 @@ tell the host to run it. The host's credentials go in repository secrets.
   HTTP/2 to browsers, for the event streams.
 - HTTPS and a domain.
 
-## Options
+## Why one server
+
+Once a database is counted it costs no more than the alternatives, the price
+does not move with use, and it is the same thing a self-hoster runs, so the
+path the project recommends is the path it uses. The price is looking after a machine; `deploy/setup.sh` automates the
+parts that can be (security updates, firewall, backups, new versions). What
+was weighed:
 
 Prices were checked in December 2026 and change often. Verify before choosing.
 
@@ -45,8 +64,11 @@ Sources: [Fly.io plans](https://fly.io/plans),
 [Hetzner plan availability](https://www.bitdoze.com/hetzner-cloud-cost-optimized-plans/),
 [Cloudflare Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/).
 
-## Recommendation when the time comes
+## When one server stops being enough
 
-Start on Fly.io for the least operational work, and move to a VPS if the bill
-or the database setup becomes annoying. Because the deliverable is a plain
-image, moving is a change to one CI job, not to the app.
+Because the deliverable is a plain image and the database a plain Postgres,
+moving is small: a managed Postgres takes a new `DATABASE_URL` (it must allow
+a direct connection, see above), and a platform that runs containers takes
+the image. Two things assume one app process today and would need work for
+more: the scheduler that refreshes NBA data, and the count of emails per
+address. Live updates already work across processes.

@@ -44,6 +44,8 @@ export interface AppDeps
   trustedOrigins: string[];
   /** Whether this installation can send email. */
   emailEnabled: boolean;
+  /** Whether making an account takes an invite link right now. Left out: never. */
+  signUpNeedsInvite?: () => Promise<boolean>;
 }
 
 const HealthSchema = z
@@ -119,6 +121,10 @@ const InstanceSchema = z
       description:
         "Whether this installation can send email. If not, addresses are not verified and a forgotten password cannot be reset.",
     }),
+    signUp: z.enum(["open", "invite"]).openapi({
+      description:
+        'Who can make an account. "open": anyone. "invite": only someone who signs up from a league\'s invite link.',
+    }),
   })
   .openapi("Instance");
 
@@ -143,6 +149,7 @@ export function createApp({
   authHandler,
   trustedOrigins,
   emailEnabled,
+  signUpNeedsInvite = async () => false,
   getUser,
   leagues,
   rosters,
@@ -211,7 +218,15 @@ export function createApp({
     }
   });
 
-  app.openapi(instanceRoute, (c) => c.json({ emailEnabled }, 200));
+  app.openapi(instanceRoute, async (c) =>
+    c.json(
+      {
+        emailEnabled,
+        signUp: (await signUpNeedsInvite()) ? ("invite" as const) : ("open" as const),
+      },
+      200,
+    ),
+  );
 
   app.openapi(scoringPreviewRoute, (c) => {
     const { stats, rules = DEFAULT_NBA_RULES } = c.req.valid("json");

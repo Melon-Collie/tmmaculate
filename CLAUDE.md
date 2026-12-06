@@ -69,6 +69,10 @@ and `CONTRIBUTING.md` for conventions.
   `src/pages/` has one file per screen. `src/feed.tsx` is the feed as both
   the league page and its own page show it. `src/live.tsx` wraps every page
   of a league and loads again what the server says changed.
+- `deploy/`: what a server runs (`docs/deploy.md`). `setup.sh` installs it on
+  a new machine, `compose.yaml` is the app behind Caddy with its database,
+  and `tmmaculate` is the command for looking after it (update, backup,
+  restore, domain). Servers fetch the image CI publishes from `main`.
 - `packages/scoring`: pure scoring rules and math, used by both apps. The
   season query in `apps/api/src/leagues/players.ts` repeats the bonus test in
   SQL; change the two together (an integration test compares them).
@@ -151,6 +155,15 @@ and `CONTRIBUTING.md` for conventions.
 - A request that changes something and carries an `Origin` header not in
   `APP_URL` or `TRUSTED_ORIGINS` gets 403. Tests send `TEST_ORIGIN` from
   `apps/api/src/testing.ts`.
+- With `SIGNUPS=invite`, sign-up needs a league's invite code in the
+  `x-invite-code` header, except for the first account. The check is a
+  Better Auth hook in `auth.ts`, so it covers every way an account is made.
+- Servers copy `deploy/` from `main` when `setup.sh` runs, but only the image
+  updates by itself. A change to `deploy/compose.yaml` reaches a server when
+  its owner runs `setup.sh` again, so the image must keep working with an
+  older compose file: give a new setting a default in `env.ts`.
+- The `Dockerfile`'s last stage is built for ARM without emulation. It can
+  only copy; a `RUN` there breaks the published image's build.
 - `openapi-typescript` does not run on TypeScript 7; that is why the web app
   uses the hand-kept types in `contract.ts`.
 - Every API route goes through `createRoute` so it lands in the OpenAPI

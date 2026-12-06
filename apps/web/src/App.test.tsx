@@ -201,7 +201,7 @@ const unauthenticated = () =>
     { status: 401 },
   );
 
-type Answer = (body: unknown) => Response;
+type Answer = (body: unknown, headers: Record<string, string>) => Response;
 
 /** Shows the address bar, so a test can check where the app has gone. */
 function Where() {
@@ -240,7 +240,7 @@ function open(path: string, given: Record<string, Answer>) {
           ? () => Response.json(feedOf([]))
           : undefined);
     if (!answer) throw new Error(`The test has no answer for ${request}`);
-    return answer(body);
+    return answer(body, (init.headers ?? {}) as Record<string, string>);
   });
 
   render(
@@ -410,6 +410,80 @@ describe("signing in", () => {
     expect(safeNext(null)).toBe("/");
     expect(safeNext("https://evil.example")).toBe("/");
     expect(safeNext("//evil.example")).toBe("/");
+  });
+});
+
+describe("an installation where sign-up is by invitation", () => {
+  const byInvite = {
+    "GET /api/v1/me": unauthenticated,
+    "GET /api/v1/instance": () => Response.json({ emailEnabled: true, signUp: "invite" }),
+  };
+
+  it("offers the start page's visitor only to sign in, and says why", async () => {
+    open("/", byInvite);
+
+    expect(await screen.findByText(/New accounts are by invitation here/)).toBeDefined();
+    expect(screen.getByRole("link", { name: "Sign in" })).toBeDefined();
+    expect(screen.queryByRole("link", { name: "Create an account" })).toBeNull();
+  });
+
+  it("has no form for someone who did not come from an invite link", async () => {
+    open("/sign-up", byInvite);
+
+    expect(await screen.findByText(/Open the invite link a league sent you/)).toBeDefined();
+    expect(screen.queryByLabelText("Email")).toBeNull();
+    expect(screen.getByRole("link", { name: "Sign in" }).getAttribute("href")).toBe("/sign-in");
+  });
+
+  it("signs up someone who came from an invite link, with the link's code", async () => {
+    let signedIn = false;
+    let invite: string | undefined;
+    const { user } = open("/sign-up?next=%2Fjoin%2FpZ3kq0Vt8sXw", {
+      ...byInvite,
+      "GET /api/v1/me": () => (signedIn ? Response.json(BEN) : unauthenticated()),
+      "POST /api/auth/sign-up/email": (_body, headers) => {
+        invite = headers["x-invite-code"];
+        signedIn = true;
+        return Response.json({ ok: true });
+      },
+      "GET /api/v1/invites/pZ3kq0Vt8sXw": () =>
+        Response.json({
+          leagueName: "Friday Night Hoops",
+          sport: "nba",
+          maxTeams: 10,
+          teamCount: 1,
+          commissionerName: "Ana",
+          isMember: false,
+        }),
+    });
+
+    await user.type(await screen.findByLabelText("Your name"), "Ben");
+    await user.type(screen.getByLabelText("Email"), "ben@example.com");
+    await user.type(screen.getByLabelText("Password"), "correct horse battery");
+    await user.click(screen.getByRole("button", { name: "Create account" }));
+
+    await waitFor(() => expect(invite).toBe("pZ3kq0Vt8sXw"));
+    // And on to the invite it came from.
+    expect(await screen.findByRole("button", { name: "Join league" })).toBeDefined();
+  });
+
+  it("sends no code from an open installation's plain sign-up", async () => {
+    let headers: Record<string, string> | undefined;
+    const { user } = open("/sign-up", {
+      "GET /api/v1/me": unauthenticated,
+      "POST /api/auth/sign-up/email": (_body, sent) => {
+        headers = sent;
+        return Response.json({ code: "X", message: "Stop here" }, { status: 400 });
+      },
+    });
+
+    await user.type(await screen.findByLabelText("Your name"), "Ben");
+    await user.type(screen.getByLabelText("Email"), "ben@example.com");
+    await user.type(screen.getByLabelText("Password"), "correct horse battery");
+    await user.click(screen.getByRole("button", { name: "Create account" }));
+
+    await screen.findByRole("alert");
+    expect(headers).toEqual({ "content-type": "application/json" });
   });
 });
 

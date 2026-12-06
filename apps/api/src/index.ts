@@ -32,6 +32,7 @@ const auth = createAuth({
   trustedOrigins: env.TRUSTED_ORIGINS,
   trustedProxies: env.TRUSTED_PROXIES,
   sendEmail: outbox?.queue,
+  signups: env.SIGNUPS,
 });
 
 // Pages hear of changes through this. It is fed by Postgres NOTIFY, so a
@@ -46,6 +47,7 @@ const app = createApp({
   getUser: auth.getUser,
   trustedOrigins: [env.APP_URL, ...env.TRUSTED_ORIGINS],
   emailEnabled: mailer !== null,
+  signUpNeedsInvite: auth.needsInvite,
   leagues: createLeagueService(database.db),
   rosters: createRosterService(database.db),
   lineups: createLineupService(database.db),

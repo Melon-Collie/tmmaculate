@@ -2,7 +2,13 @@ import { useMutation } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { api } from "../api.ts";
-import { safeNext, useEmailEnabled, useSessionChanged } from "../session.ts";
+import {
+  inviteCodeOf,
+  safeNext,
+  useEmailEnabled,
+  useSessionChanged,
+  useSignUpByInvite,
+} from "../session.ts";
 import { ErrorNote, Field } from "../ui.tsx";
 
 /** Sign in, or with `signUp`, create an account. Both end signed in. */
@@ -12,6 +18,9 @@ export function SignIn({ signUp = false }: { signUp?: boolean }) {
   const navigate = useNavigate();
   const sessionChanged = useSessionChanged();
   const emailEnabled = useEmailEnabled();
+  // Someone sent here by an invite link signs up with its code.
+  const inviteCode = inviteCodeOf(next);
+  const invited = useSignUpByInvite() && signUp && !inviteCode;
   // Set by the page that sent the person here, e.g. after a password reset.
   const notice = (useLocation().state as { notice?: string } | null)?.notice;
 
@@ -21,7 +30,9 @@ export function SignIn({ signUp = false }: { signUp?: boolean }) {
 
   const submit = useMutation({
     mutationFn: () =>
-      signUp ? api.signUp({ name: name.trim(), email, password }) : api.signIn({ email, password }),
+      signUp
+        ? api.signUp({ name: name.trim(), email, password }, inviteCode)
+        : api.signIn({ email, password }),
     onSuccess: async () => {
       await sessionChanged();
       navigate(next, { replace: true });
@@ -34,6 +45,21 @@ export function SignIn({ signUp = false }: { signUp?: boolean }) {
   }
 
   const other = `${signUp ? "/sign-in" : "/sign-up"}${params.size > 0 ? `?${params}` : ""}`;
+
+  if (invited) {
+    return (
+      <>
+        <h1>Create an account</h1>
+        <p>
+          New accounts are by invitation here. Open the invite link a league sent you and create
+          your account from there.
+        </p>
+        <p>
+          Already have an account? <Link to={other}>Sign in</Link>
+        </p>
+      </>
+    );
+  }
 
   return (
     <>

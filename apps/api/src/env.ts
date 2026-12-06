@@ -43,6 +43,12 @@ const EnvSchema = z
      */
     AUTH_SECRET: z.string().min(32).optional(),
     /**
+     * Who can make an account. "open" (the default): anyone. "invite": only
+     * someone with a league's invite link, and the first person to sign up
+     * on a new installation.
+     */
+    SIGNUPS: z.enum(["open", "invite"]).default("open"),
+    /**
      * Where NBA data comes from. "none" (the default) fetches nothing: no
      * provider is contacted unless the operator chooses one.
      */

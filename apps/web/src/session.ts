@@ -28,6 +28,20 @@ export function useEmailEnabled(): boolean {
   return instance.data?.emailEnabled ?? false;
 }
 
+/**
+ * Whether making an account here takes a league's invite link. False until
+ * known, so nobody is turned away by a page that is still loading.
+ */
+export function useSignUpByInvite(): boolean {
+  const instance = useQuery({ queryKey: INSTANCE, queryFn: api.instance, staleTime: Infinity });
+  return instance.data?.signUp === "invite";
+}
+
+/** The code of the invite link a `next` path leads back to, if it is one. */
+export function inviteCodeOf(next: string): string | undefined {
+  return /^\/join\/([^/?#]+)/.exec(next)?.[1];
+}
+
 /** Call after signing in, up or out, so that nothing from before is shown. */
 export function useSessionChanged() {
   const queryClient = useQueryClient();

@@ -134,11 +134,15 @@ Left for when they are needed:
 - Browsable API reference.
 - Versioning and deprecation policy; webhooks.
 
-## 7. Launch
+## 7. Launch (started)
 
-- Pick a host and add the deploy job ([hosting.md](hosting.md)).
-- Backups, monitoring, error reporting.
-- Installable web app (PWA) and notifications.
+- Done: one command turns a new server into a running installation with
+  HTTPS, nightly backups and automatic updates ([deploy.md](deploy.md)). CI
+  publishes the image the servers fetch.
+- Done: sign-up by invitation, for running a private installation.
+- Left: copies of the database off the server, error reporting.
+- Left: opening sign-up to everyone, which waits on the NBA data source.
+- Left: installable web app (PWA) and notifications.
 
 ## Later
 
