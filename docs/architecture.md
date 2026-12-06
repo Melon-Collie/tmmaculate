@@ -495,7 +495,8 @@ follows from it:
 
 Not built yet: a second provider's players are not matched to existing ones
 (teams are, by name), and a stat line that a provider later removes stays
-stored.
+stored as it last was. When the game ends such a line is marked final with
+the rest, so that the live poll does not wait for it.
 
 ### How NBA data is kept current
 

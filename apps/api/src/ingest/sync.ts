@@ -333,7 +333,11 @@ export interface BoxScoreSyncResult {
  * put on the team they played for. In an old game it is someone who has since
  * left the league, and they are left without a team.
  *
- * Known gap: a line the provider later removes from a box score stays stored.
+ * A line the provider later removes from a box score stays stored as it
+ * last was. That happens: a player listed as inactive when the game starts
+ * can be gone from the box score by the time it ends. When the game is final
+ * such a line is marked final with the rest, or the live poll would wait for
+ * it for good.
  */
 /** A player first seen in a game this recent is assumed to still be on that team. */
 const STILL_ON_TEAM_MS = 2 * 24 * 60 * 60 * 1000;
@@ -457,6 +461,19 @@ export async function syncBoxScore(
           });
           result.corrections++;
         }
+      }
+    }
+
+    if (isFinal) {
+      const listed = new Set(box.players.map((line) => playerIds.get(line.playerRef)));
+      const gone = storedRows
+        .filter((row) => !row.isFinal && !listed.has(row.playerId))
+        .map((row) => row.playerId);
+      if (gone.length > 0) {
+        await tx
+          .update(playerGameStats)
+          .set({ isFinal: true, updatedAt: new Date() })
+          .where(and(eq(playerGameStats.gameId, gameId), inArray(playerGameStats.playerId, gone)));
       }
     }
   });

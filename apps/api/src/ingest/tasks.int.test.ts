@@ -13,7 +13,7 @@ import {
   sweepCorrections,
   syncSchedule,
 } from "./tasks.ts";
-import { fakeProvider, game } from "./testing.ts";
+import { fakeProvider, game, line } from "./testing.ts";
 
 const database = createDb(loadEnv().DATABASE_URL);
 const { db } = database;
@@ -125,6 +125,33 @@ describe("live poll", () => {
     expect(await db.select().from(statCorrections)).toHaveLength(0);
 
     // Nothing left to do for this game.
+    state.calls.length = 0;
+    expect(await poll(sinceTip(151 * MINUTE))).toMatchObject({ games: 0 });
+    expect(state.calls).toEqual([]);
+  });
+
+  it("goes quiet after the final even if a line was dropped from the box score on the way", async () => {
+    const { provider, state } = fakeProvider();
+    state.games = [game("g-1", "live")];
+    state.box.status = "live";
+    const gameId = await setUp(provider, state);
+    const poll = createLivePoll(db, provider);
+
+    // The live box score lists a player who is not playing; the final one does not.
+    state.box.players.push({
+      ...line("p-dev", "Devon Sample", "t-bos", {}),
+      starter: false,
+      didNotPlay: true,
+      minutes: null,
+    });
+    expect(await poll(sinceTip(2 * MINUTE))).toMatchObject({ boxScores: 1, changed: 3 });
+    state.games = [game("g-1", "final")];
+    state.box.status = "final";
+    state.box.players.pop();
+    expect(await poll(sinceTip(150 * MINUTE))).toMatchObject({ games: 1, boxScores: 1 });
+    expect(await storedGame(gameId)).toMatchObject({ status: "final" });
+
+    // His line does not keep the game on the list of ones to fetch.
     state.calls.length = 0;
     expect(await poll(sinceTip(151 * MINUTE))).toMatchObject({ games: 0 });
     expect(state.calls).toEqual([]);
