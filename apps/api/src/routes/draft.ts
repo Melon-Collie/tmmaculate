@@ -59,10 +59,29 @@ const DraftSchema = z
           autopick: z.boolean().openapi({
             description: "Its picks are made for it the moment it is up.",
           }),
+          keepers: z
+            .array(
+              z.object({
+                id: z.number().int(),
+                name: z.string(),
+                position: PositionSchema.nullable(),
+                nbaTeam: z.string().nullable(),
+              }),
+            )
+            .openapi({
+              description:
+                "The players it keeps. Before the draft starts, the ones it has marked so far; a team that has marked none will keep its best, up to the league's limit.",
+            }),
+          playerCount: z.number().int().openapi({
+            description: "How many players it has, keepers and picks together.",
+          }),
         }),
       )
       .openapi({ description: "In the order they pick in the first round." }),
-    totalPicks: z.number().int(),
+    totalPicks: z.number().int().openapi({
+      description:
+        "How many picks the draft has in all. A team stops picking when its roster is full, so each player it keeps costs it its last pick.",
+    }),
     picks: z
       .array(
         TurnSchema.extend({
@@ -114,8 +133,13 @@ const LeagueDraftSchema = z
     rosterSize: z.number().int().openapi({
       description: "The most rounds a draft can have: one per roster spot.",
     }),
+    keepers: z.number().int().openapi({
+      description:
+        "How many players a team may keep through the draft. 0 for a draft from empty rosters.",
+    }),
     rosteredPlayers: z.number().int().openapi({
-      description: "Players on rosters now. A draft can only be set up over empty rosters.",
+      description:
+        "Players on rosters now. With no keepers a draft can only be set up over empty rosters; with keepers, each team is cut down to the ones it keeps when the draft starts.",
     }),
   })
   .openapi("LeagueDraft");
@@ -182,7 +206,7 @@ export function registerDraftRoutes(app: OpenAPIHono<AppEnv>, { getUser, draft }
               order: OrderSchema.optional(),
               clearRosters: z.boolean().optional().openapi({
                 description:
-                  "Release every player on a roster first. Without it, a league whose rosters are not empty gets 409.",
+                  "Release every player on a roster first. Without it, a league with no keepers whose rosters are not empty gets 409. A league with keepers leaves its rosters alone until the draft starts, when each team is cut down to the players it keeps.",
               }),
             })
             .openapi("DraftSettings"),

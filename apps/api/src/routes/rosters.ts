@@ -47,6 +47,10 @@ export const LeaguePlayerSchema = z
       .object({ id: z.number().int(), name: z.string() })
       .nullable()
       .openapi({ description: "The team in this league that has him. Null for a free agent." }),
+    keeper: z.boolean().openapi({
+      description:
+        "Before a draft, his team has marked him to keep through it; afterwards, he was kept. Always false for a free agent.",
+    }),
     gamesPlayed: z.number().int().openapi({
       description: "Regular season games he has played this season.",
     }),
@@ -77,6 +81,13 @@ const TeamRosterSchema = z
     owner: z.object({ id: z.string(), name: z.string() }),
     rosterSize: z.number().int().openapi({
       description: "The most players the league lets a team hold.",
+    }),
+    keepers: z.number().int().openapi({
+      description: "How many players the league lets a team keep going into a draft.",
+    }),
+    keepersOpen: z.boolean().openapi({
+      description:
+        "Whether keepers can be chosen now: the league has them and its draft has not started.",
     }),
     players: z.array(LeaguePlayerSchema).openapi({
       description: "Best first, by fantasy points this season.",
@@ -193,6 +204,46 @@ export function registerRosterRoutes(
       const { leagueId: league, teamId: team } = c.req.valid("param");
       const { playerId: player } = c.req.valid("json");
       return c.json(await rosters.add(c.get("user"), league, team, player), 201);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "put",
+      path: "/api/v1/leagues/{leagueId}/teams/{teamId}/keepers",
+      tags: ["rosters"],
+      summary: "Choose a team's keepers",
+      description:
+        "Says which of the team's players it keeps through the league's next draft, replacing what it said before. Your own team, or any team if you are the commissioner, until the draft starts. When it starts, every other player on the team is released and can be drafted. A team that names nobody keeps its best players by projection, up to the league's limit; each player kept costs the team its last pick.",
+      security: signedIn,
+      middleware: [requireUser] as const,
+      request: {
+        params: z.object({ leagueId, teamId }),
+        body: body(
+          z
+            .object({
+              playerIds: z.array(z.number().int().positive()).max(30).openapi({
+                description: "Players on the team, at most as many as the league's `keepers`.",
+              }),
+            })
+            .openapi("Keepers"),
+        ),
+      },
+      responses: {
+        200: { description: "The team, with its keepers marked.", content: json(TeamRosterSchema) },
+        400: invalid,
+        401: unauthenticated,
+        403: notYours,
+        404: errorResponse("No such league or team, or a player is not on it."),
+        409: errorResponse(
+          "The league has no keepers, that is more than it allows, or its draft has started.",
+        ),
+      },
+    }),
+    async (c) => {
+      const { leagueId: league, teamId: team } = c.req.valid("param");
+      const { playerIds } = c.req.valid("json");
+      return c.json(await rosters.setKeepers(c.get("user"), league, team, playerIds), 200);
     },
   );
 

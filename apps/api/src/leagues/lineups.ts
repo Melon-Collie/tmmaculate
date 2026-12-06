@@ -373,7 +373,9 @@ export function createLineupService(db: Db, now: () => Date = () => new Date()) 
         name: team.name,
         owner: { id: team.ownerId, name: team.ownerName },
       },
-      canEdit: team.ownerId === viewer.id || league.commissionerId === viewer.id,
+      canEdit:
+        league.endedAt === null &&
+        (team.ownerId === viewer.id || league.commissionerId === viewer.id),
       week: info,
       slots: slotsOf(league, locks),
       total: sumOf(locks.map(({ lock }) => lock.fantasyPoints)),

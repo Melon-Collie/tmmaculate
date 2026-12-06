@@ -33,7 +33,14 @@ import {
   type Viewer,
 } from "./access.ts";
 import { closeDueWeeks, settle } from "./closing.ts";
-import { type DraftRow, draftOf, makeDuePicks, picksMade, turnsOf, writePick } from "./drafting.ts";
+import {
+  type DraftRow,
+  draftOf,
+  makeDuePicks,
+  picksLeft,
+  releaseAllButKeepers,
+  writePick,
+} from "./drafting.ts";
 import { MAX_PICK_SECONDS, MIN_PICK_SECONDS, roundOfPick, turnOfPick } from "./draftpicks.ts";
 import { allPlayers } from "./players.ts";
 import { toPosition } from "./positions.ts";
@@ -62,7 +69,7 @@ const afterSeconds = (at: Date, seconds: number) => new Date(at.getTime() + seco
 export type DraftService = ReturnType<typeof createDraftService>;
 
 export function createDraftService(db: Db, now: () => Date = () => new Date()) {
-  async function draftView(tx: Db | Tx, row: DraftRow): Promise<Draft> {
+  async function draftView(tx: Db | Tx, league: LeagueRow, row: DraftRow): Promise<Draft> {
     const leagueId = row.leagueId;
     const teams = await tx
       .select({
@@ -96,8 +103,21 @@ export function createDraftService(db: Db, now: () => Date = () => new Date()) {
       .leftJoin(nbaTeams, eq(nbaTeams.id, players.teamId))
       .where(eq(draftPicks.leagueId, leagueId))
       .orderBy(asc(draftPicks.pick));
+    const kept = await tx
+      .select({
+        teamId: rosterPlayers.teamId,
+        id: players.id,
+        name: players.fullName,
+        position: players.position,
+        nbaTeam: nbaTeams.abbreviation,
+      })
+      .from(rosterPlayers)
+      .innerJoin(players, eq(players.id, rosterPlayers.playerId))
+      .leftJoin(nbaTeams, eq(nbaTeams.id, players.teamId))
+      .where(and(eq(rosterPlayers.leagueId, leagueId), rosterPlayers.keeper))
+      .orderBy(asc(players.fullName));
+    const { turns, toCome } = await picksLeft(tx, league, row);
 
-    const total = row.rounds * teams.length;
     const turn = (pick: number): DraftTurn => {
       const team = teams[turnOfPick(pick, teams.length, row.order)];
       if (!team) throw new Error(`Draft of league ${leagueId} has no team for pick ${pick}`);
@@ -107,19 +127,19 @@ export function createDraftService(db: Db, now: () => Date = () => new Date()) {
         team: { id: team.id, name: team.name },
       };
     };
-    const next = picks.length + 1;
-    const waiting = (row.status === "active" || row.status === "paused") && next <= total;
-    const onTheClock: DraftClock | null = waiting
-      ? {
-          ...turn(next),
-          deadline: row.deadline?.toISOString() ?? null,
-          secondsLeft: row.deadline
-            ? Math.max(0, Math.ceil((row.deadline.getTime() - now().getTime()) / 1000))
-            : (row.pausedSecondsLeft ?? row.pickSeconds),
-        }
-      : null;
-    const first = waiting ? next + 1 : next;
-    const last = row.status === "done" ? 0 : Math.min(total, first + teams.length * 2 - 1);
+    const [next, ...later] = toCome;
+    const waiting = row.status === "active" || row.status === "paused";
+    const onTheClock: DraftClock | null =
+      waiting && next !== undefined
+        ? {
+            ...turn(next),
+            deadline: row.deadline?.toISOString() ?? null,
+            secondsLeft: row.deadline
+              ? Math.max(0, Math.ceil((row.deadline.getTime() - now().getTime()) / 1000))
+              : (row.pausedSecondsLeft ?? row.pickSeconds),
+          }
+        : null;
+    const upcoming = (waiting ? later : toCome).slice(0, teams.length * 2);
 
     return {
       status: row.status,
@@ -130,8 +150,17 @@ export function createDraftService(db: Db, now: () => Date = () => new Date()) {
         team: { id: team.id, name: team.name, owner: { id: team.ownerId, name: team.ownerName } },
         position: index + 1,
         autopick: team.autopick,
+        keepers: kept
+          .filter((player) => player.teamId === team.id)
+          .map((player) => ({
+            id: player.id,
+            name: player.name,
+            position: toPosition(player.position),
+            nbaTeam: player.nbaTeam,
+          })),
+        playerCount: turns.find((one) => one.teamId === team.id)?.held ?? 0,
       })),
-      totalPicks: total,
+      totalPicks: picks.length + toCome.length,
       picks: picks.map((pick) => ({
         pick: pick.pick,
         round: roundOfPick(pick.pick, teams.length),
@@ -147,9 +176,7 @@ export function createDraftService(db: Db, now: () => Date = () => new Date()) {
         at: pick.at.toISOString(),
       })),
       onTheClock,
-      upcoming: Array.from({ length: Math.max(0, last - first + 1) }, (_, index) =>
-        turn(first + index),
-      ),
+      upcoming: upcoming.map(turn),
       startedAt: row.startedAt?.toISOString() ?? null,
       finishedAt: row.finishedAt?.toISOString() ?? null,
     };
@@ -171,10 +198,11 @@ export function createDraftService(db: Db, now: () => Date = () => new Date()) {
   ): Promise<LeagueDraft> {
     const row = await draftOf(tx, league.id);
     return {
-      draft: row ? await draftView(tx, row) : null,
-      canEdit,
+      draft: row ? await draftView(tx, league, row) : null,
+      canEdit: canEdit && league.endedAt === null,
       myTeamId,
       rosterSize: league.rosterSize,
+      keepers: league.keepers,
       rosteredPlayers: await rostered(tx, league.id),
     };
   }
@@ -274,8 +302,11 @@ export function createDraftService(db: Db, now: () => Date = () => new Date()) {
 
     /**
      * Commissioner only. Sets a draft up, or changes one that has not started.
-     * A draft starts from empty rosters, and from here until it ends players
-     * reach rosters only through it.
+     * From here until it ends, players reach rosters only through it.
+     *
+     * In a league without keepers a draft starts from empty rosters. With
+     * keepers the rosters stay as they are until the draft starts, when each
+     * team is cut down to the players it keeps.
      */
     async setup(viewer: Viewer, leagueId: number, settings: DraftSettings): Promise<LeagueDraft> {
       return change(viewer, leagueId, "commissioner", async (tx, { league, teams }) => {
@@ -301,13 +332,15 @@ export function createDraftService(db: Db, now: () => Date = () => new Date()) {
         }
 
         const held = await rostered(tx, leagueId);
-        if (held > 0 && !settings.clearRosters) {
+        if (held > 0 && !settings.clearRosters && league.keepers === 0) {
           throw new LeagueError(
             "conflict",
             `The league's rosters hold ${held} ${held === 1 ? "player" : "players"}. A draft starts from empty rosters, so release them first.`,
           );
         }
-        if (held > 0) await tx.delete(rosterPlayers).where(eq(rosterPlayers.leagueId, leagueId));
+        if (held > 0 && settings.clearRosters) {
+          await tx.delete(rosterPlayers).where(eq(rosterPlayers.leagueId, leagueId));
+        }
 
         const values = { rounds, pickSeconds, order: settings.order ?? existing?.order ?? "snake" };
         if (existing) {
@@ -353,12 +386,15 @@ export function createDraftService(db: Db, now: () => Date = () => new Date()) {
         if (teams.length < 2) {
           throw new LeagueError("conflict", "A draft needs at least two teams.");
         }
+        await releaseAllButKeepers(tx, league);
         const [pool] = await tx.select({ players: count() }).from(players);
-        const picks = draft.rounds * teams.length;
-        if ((pool?.players ?? 0) < picks) {
+        const free = (pool?.players ?? 0) - (await rostered(tx, leagueId));
+        const started = { ...draft, status: "active" as const };
+        const picks = (await picksLeft(tx, league, started)).toCome.length;
+        if (free < picks) {
           throw new LeagueError(
             "conflict",
-            `There are ${pool?.players ?? 0} players to draft and ${picks} picks to make. Use fewer rounds.`,
+            `There are ${free} players to draft and ${picks} picks to make. Use fewer rounds.`,
           );
         }
         await tx
@@ -428,12 +464,15 @@ export function createDraftService(db: Db, now: () => Date = () => new Date()) {
               }[draft.status],
             );
           }
-          const turns = await turnsOf(tx, leagueId);
-          const pick = (await picksMade(tx, leagueId)) + 1;
+          const { turns, after, toCome } = await picksLeft(tx, league, draft);
+          const pick = toCome[0];
+          if (pick === undefined) throw new Error(`Draft of league ${leagueId} has no pick left`);
           if (choice.pick !== pick) {
             throw new LeagueError(
               "conflict",
-              `Pick ${choice.pick} has already been made. Pick ${pick} is up now.`,
+              choice.pick <= after
+                ? `Pick ${choice.pick} has already been made. Pick ${pick} is up now.`
+                : `Pick ${pick} is up now, not pick ${choice.pick}.`,
             );
           }
           const turn = turns[turnOfPick(pick, turns.length, draft.order)];
@@ -604,8 +643,9 @@ export function createDraftService(db: Db, now: () => Date = () => new Date()) {
 
     /**
      * Commissioner only. Removes the draft. One that was stopped part way is
-     * undone, its players free again; one that finished leaves the rosters it
-     * made and only its record goes.
+     * undone, the players it gave out free again; one that finished leaves
+     * the rosters it made and only its record goes. Players a team kept stay
+     * with it, and the ones released when the draft started stay free.
      */
     async remove(viewer: Viewer, leagueId: number): Promise<LeagueDraft> {
       return change(viewer, leagueId, "commissioner", async (tx) => {
@@ -614,7 +654,15 @@ export function createDraftService(db: Db, now: () => Date = () => new Date()) {
         }
         const draft = await draftIn(tx, leagueId, "setup", "paused", "done");
         if (draft.status === "paused") {
-          await tx.delete(rosterPlayers).where(eq(rosterPlayers.leagueId, leagueId));
+          const drafted = tx
+            .select({ playerId: draftPicks.playerId })
+            .from(draftPicks)
+            .where(eq(draftPicks.leagueId, leagueId));
+          await tx
+            .delete(rosterPlayers)
+            .where(
+              and(eq(rosterPlayers.leagueId, leagueId), inArray(rosterPlayers.playerId, drafted)),
+            );
         }
         await tx.delete(draftQueue).where(eq(draftQueue.leagueId, leagueId));
         await tx.delete(drafts).where(eq(drafts.leagueId, leagueId));

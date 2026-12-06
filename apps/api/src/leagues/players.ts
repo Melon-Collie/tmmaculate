@@ -90,6 +90,7 @@ export async function allPlayers(
         injury: playerInjuries.status,
         fantasyTeamId: fantasyTeams.id,
         fantasyTeamName: fantasyTeams.name,
+        keeper: rosterPlayers.keeper,
       })
       .from(players)
       .leftJoin(teams, eq(teams.id, players.teamId))
@@ -117,6 +118,7 @@ export async function allPlayers(
         row.fantasyTeamId === null || row.fantasyTeamName === null
           ? null
           : { id: row.fantasyTeamId, name: row.fantasyTeamName },
+      keeper: row.keeper ?? false,
       gamesPlayed,
       fantasyPoints,
       fantasyPointsPerGame:

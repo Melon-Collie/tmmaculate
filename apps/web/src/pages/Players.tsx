@@ -54,7 +54,8 @@ export function Players() {
   const mine = teams.find((team) => team.owner.id === me.id);
   // The commissioner can fill any team, picked here or by the link that led here.
   const asked = teams.find((team) => team.id === Number(params.get("team")));
-  const team = drafting ? undefined : ((isCommissioner ? asked : undefined) ?? mine);
+  const closed = drafting || league.data.endedAt !== null;
+  const team = closed ? undefined : ((isCommissioner ? asked : undefined) ?? mine);
   const full = team ? team.playerCount >= rosterSize : true;
 
   const set = (change: Partial<PlayerFilters>) => setFilters({ ...filters, ...change });

@@ -85,9 +85,19 @@ Left for when they are needed:
   pausing, and taking a pick back.
 - Done: players ranked for the draft on three seasons under the league's
   rules, recent games counting more, so a draft before opening night works.
+- Done: keepers, from none to the whole roster (dynasty). Each costs the
+  team its last pick.
 - Left: a way to rank rookies before their first game.
 - Left: an email when you are on the clock, for slow drafts.
-- Left: trading picks, keepers and dynasty options, auction drafts.
+- Left: trading picks, a keeper costing the round he was drafted in, auction
+  drafts.
+
+## 5a. Seasons (started)
+
+- Done: the commissioner starts the next season, a new league with the same
+  settings, teams and owners; the old one stays as read-only history.
+- Left: trades, with players and with picks of this and future drafts.
+- Left: records across seasons, and a draft order from last season's finish.
 
 ## 6. Public API
 

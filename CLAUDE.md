@@ -31,7 +31,8 @@ and `CONTRIBUTING.md` for conventions.
   `matchups.ts` (the schedule, matchups and standings as the API gives them),
   `players.ts` (every NBA player as a league sees him), `draft.ts` (the
   draft's rules), `drafting.ts` (its clock: making the picks that are due),
-  `draftpicks.ts` (whose turn a pick is and what an automatic pick takes).
+  `draftpicks.ts` (whose turn a pick is and what an automatic pick takes),
+  `seasons.ts` (which season a league is, and its other seasons).
   Services take a `now` clock as their last argument so tests can move time.
   `src/routes/` only translates HTTP; shared route pieces are in
   `routes/shared.ts`. `src/contract.ts` has the response types the web app imports as
@@ -82,6 +83,15 @@ and `CONTRIBUTING.md` for conventions.
 - `allPlayers` fills `projection` (three seasons, what the draft ranks by)
   only when asked with `{ projected: true }`; it reads three times the rows.
   Earlier seasons are loaded by the catch-up job (`HISTORY_SEASONS`).
+- Every season is its own `leagues` row, linked by `previous_league_id`. One
+  with `ended_at` set is history: `lockAsMember` refuses changes to it and
+  its weeks no longer close. Take a league's lock through `access.ts`, never
+  with a query of your own, or the change will reach past seasons.
+- A pick's number is its slot, not a count: a team whose roster is full is
+  passed over (`picksToCome`), so numbers can have gaps. Use `picksLeft`.
+- With no join, drizzle writes a column without its table, so a subquery in
+  `sql` that compares two columns of the same name compares one with itself.
+  Write such a subquery out with table names.
 - A closed week's score is the frozen `lineup_locks.points`, never rescored.
   Teams cannot join or leave a league that has a schedule.
 - Integration test files share one database. They run one file at a time and

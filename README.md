@@ -6,8 +6,9 @@ scoring rules you can actually customize. NBA first, other sports later.
 **Status: early.** You can create an account, start a league, invite people
 by link, set its scoring rules and bonuses, add and drop NBA players, and lock
 their games into your lineup each week. A commissioner can schedule a season
-of weekly head-to-head matchups, with standings and playoffs, and run a
-snake or linear draft with a pick clock, queues and auto-pick. The
+of weekly head-to-head matchups, with standings and playoffs, run a
+snake or linear draft with a pick clock, queues, auto-pick and keepers, and
+start the next season when one ends. The
 server can load and keep current NBA teams, players, injuries, games and box
 scores. There are no trades or waivers yet. See the [roadmap](docs/roadmap.md).
 

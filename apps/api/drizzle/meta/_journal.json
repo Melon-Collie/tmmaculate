@@ -57,6 +57,13 @@
       "when": 1796510321017,
       "tag": "0007_draft",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796518153631,
+      "tag": "0008_seasons",
+      "breakpoints": true
     }
   ]
 }

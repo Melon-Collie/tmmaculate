@@ -25,7 +25,9 @@ function production(player: LeaguePlayer): string {
 
 /** One player as a list row. `children` is what can be done with him, if anything. */
 export function PlayerRow({ player, children }: { player: LeaguePlayer; children?: ReactNode }) {
-  const facts = [player.nbaTeam ?? "No NBA team", player.position].filter(Boolean).join(" · ");
+  const facts = [player.nbaTeam ?? "No NBA team", player.position, player.keeper ? "Keeper" : null]
+    .filter(Boolean)
+    .join(" · ");
   return (
     <li>
       <div className="row">

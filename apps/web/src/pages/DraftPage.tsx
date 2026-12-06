@@ -103,7 +103,8 @@ function Settings({
   state: LeagueDraft;
   change: Change;
 }) {
-  const { draft, rosterSize, rosteredPlayers } = state;
+  const { draft, rosterSize, rosteredPlayers, keepers } = state;
+  const [fromEmpty, setFromEmpty] = useState(false);
   const [rounds, setRounds] = useState(String(draft?.rounds ?? rosterSize));
   const [pickSeconds, setPickSeconds] = useState(String(draft?.pickSeconds ?? 90));
   const [order, setOrder] = useState(draft?.order ?? "snake");
@@ -111,7 +112,7 @@ function Settings({
 
   function onSubmit(event: FormEvent) {
     event.preventDefault();
-    const clear = rosteredPlayers > 0;
+    const clear = rosteredPlayers > 0 && (keepers === 0 || fromEmpty);
     const question = `Set up a draft? The ${rosteredPlayers} ${rosteredPlayers === 1 ? "player" : "players"} now on rosters will be released, and until the draft is over nobody can add or drop players.`;
     if (clear && !window.confirm(question)) return;
     const settings = { rounds: Number(rounds), pickSeconds: Number(pickSeconds), order };
@@ -140,11 +141,29 @@ function Settings({
         onChange={setPickSeconds}
       />
       <Choice label="Order" value={order} options={ORDERS} onChange={setOrder} />
+      {keepers > 0 && rosteredPlayers > 0 ? (
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={fromEmpty}
+            onChange={(event) => setFromEmpty(event.target.checked)}
+          />
+          <span>Release every player now and draft from empty rosters, with no keepers</span>
+        </label>
+      ) : null}
+      {keepers > 0 ? (
+        <p className="muted">
+          When the draft starts, each team keeps up to {keepers}{" "}
+          {keepers === 1 ? "player" : "players"}: the ones marked on its team page, or its best when
+          it marked none. Everyone else is released and can be drafted. A team stops picking when
+          its roster is full, so each keeper costs its last pick.
+        </p>
+      ) : null}
       {draft ? null : (
         <p className="muted">
-          A draft starts from empty rosters. From when you set it up until its last pick, players
-          can only be drafted, not added or dropped. The order is drawn at random and you can change
-          it before you start.
+          {keepers > 0 ? "" : "A draft starts from empty rosters. "}From when you set it up until
+          its last pick, players can only be drafted, not added or dropped. The order is drawn at
+          random and you can change it before you start.
         </p>
       )}
       <p className="actions">
@@ -166,8 +185,17 @@ function Order({
   state: LeagueDraft & { draft: Draft };
   change: Change;
 }) {
-  const { draft, canEdit, myTeamId } = state;
+  const { draft, canEdit, myTeamId, keepers: limit } = state;
   const arranging = canEdit && draft.status === "setup";
+  /** "Keeps Ace Guard, Di Guard", or what happens when a team has not chosen. */
+  const keeping = (entry: Draft["teams"][number]) => {
+    const names = entry.keepers.map((player) => player.name).join(", ");
+    if (draft.status !== "setup") return names ? `Kept ${names}` : null;
+    if (limit === 0 || entry.playerCount === 0) return null;
+    return names
+      ? `Keeps ${names}`
+      : `No keepers chosen: keeps its best ${Math.min(limit, entry.playerCount)}`;
+  };
   const ids = draft.teams.map((entry) => entry.team.id);
   const move = (index: number, by: number) => {
     const next = [...ids];
@@ -181,60 +209,65 @@ function Order({
     <section>
       <h2>Order</h2>
       <ol className="cards" aria-label="Draft order">
-        {draft.teams.map(({ team, autopick }, index) => (
-          <li key={team.id}>
-            <div className="row">
-              <div>
-                <strong>
-                  {index + 1}. {team.name}
-                </strong>
-                <span className="muted">
-                  {team.id === myTeamId ? "You" : team.owner.name}
-                  {autopick ? " · auto-pick" : ""}
+        {draft.teams.map((entry, index) => {
+          const { team, autopick } = entry;
+          const keeps = keeping(entry);
+          return (
+            <li key={team.id}>
+              <div className="row">
+                <div>
+                  <strong>
+                    {index + 1}. {team.name}
+                  </strong>
+                  <span className="muted">
+                    {team.id === myTeamId ? "You" : team.owner.name}
+                    {autopick ? " · auto-pick" : ""}
+                  </span>
+                </div>
+                <span className="actions">
+                  {arranging ? (
+                    <>
+                      <button
+                        className="button"
+                        type="button"
+                        aria-label={`Move ${team.name} up`}
+                        disabled={index === 0 || change.isPending}
+                        onClick={() => move(index, -1)}
+                      >
+                        ↑
+                      </button>
+                      <button
+                        className="button"
+                        type="button"
+                        aria-label={`Move ${team.name} down`}
+                        disabled={index === ids.length - 1 || change.isPending}
+                        onClick={() => move(index, 1)}
+                      >
+                        ↓
+                      </button>
+                    </>
+                  ) : null}
+                  {/* Everyone's own switch is by their queue; these are the commissioner's for the rest. */}
+                  {draft.status !== "done" && canEdit && team.id !== myTeamId ? (
+                    <button
+                      className="button"
+                      type="button"
+                      aria-pressed={autopick}
+                      aria-label={`Auto-pick for ${team.name}`}
+                      disabled={change.isPending}
+                      onClick={() =>
+                        change.mutate(() => api.setAutopick(leagueId, team.id, !autopick))
+                      }
+                    >
+                      Auto-pick: {autopick ? "on" : "off"}
+                    </button>
+                  ) : null}
                 </span>
               </div>
-              <span className="actions">
-                {arranging ? (
-                  <>
-                    <button
-                      className="button"
-                      type="button"
-                      aria-label={`Move ${team.name} up`}
-                      disabled={index === 0 || change.isPending}
-                      onClick={() => move(index, -1)}
-                    >
-                      ↑
-                    </button>
-                    <button
-                      className="button"
-                      type="button"
-                      aria-label={`Move ${team.name} down`}
-                      disabled={index === ids.length - 1 || change.isPending}
-                      onClick={() => move(index, 1)}
-                    >
-                      ↓
-                    </button>
-                  </>
-                ) : null}
-                {/* Everyone's own switch is by their queue; these are the commissioner's for the rest. */}
-                {draft.status !== "done" && canEdit && team.id !== myTeamId ? (
-                  <button
-                    className="button"
-                    type="button"
-                    aria-pressed={autopick}
-                    aria-label={`Auto-pick for ${team.name}`}
-                    disabled={change.isPending}
-                    onClick={() =>
-                      change.mutate(() => api.setAutopick(leagueId, team.id, !autopick))
-                    }
-                  >
-                    Auto-pick: {autopick ? "on" : "off"}
-                  </button>
-                ) : null}
-              </span>
-            </div>
-          </li>
-        ))}
+              {keeps ? <p className="muted keeps">{keeps}</p> : null}
+            </li>
+          );
+        })}
       </ol>
       <p className="muted">
         {draft.order === "snake"
@@ -655,11 +688,13 @@ function Room({
   state,
   change,
   answeredAt,
+  ended,
 }: {
   leagueId: number;
   state: LeagueDraft & { draft: Draft };
   change: Change;
   answeredAt: number;
+  ended: boolean;
 }) {
   const { draft, canEdit, myTeamId } = state;
   const queue = useQueue(leagueId, myTeamId, draft.picks.length);
@@ -679,7 +714,8 @@ function Room({
       ) : null}
       {draft.status === "done" ? (
         <p className="week-total">
-          <strong>The draft is over.</strong> Players can be added and dropped again.
+          <strong>The draft is over.</strong>
+          {ended ? "" : " Players can be added and dropped again."}
         </p>
       ) : null}
       <Clock state={state} answeredAt={answeredAt} />
@@ -728,6 +764,7 @@ export function DraftPage() {
           state={{ ...state, draft: state.draft }}
           change={change}
           answeredAt={draft.dataUpdatedAt}
+          ended={league.data.endedAt !== null}
         />
       ) : state.canEdit ? (
         <>
@@ -735,7 +772,11 @@ export function DraftPage() {
           <Settings leagueId={leagueId} state={state} change={change} />
         </>
       ) : (
-        <p>The commissioner has not set up a draft.</p>
+        <p>
+          {league.data.endedAt
+            ? "This season had no draft."
+            : "The commissioner has not set up a draft."}
+        </p>
       )}
     </>
   );

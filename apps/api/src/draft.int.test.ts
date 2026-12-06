@@ -261,6 +261,7 @@ describe("setting a draft up", () => {
       canEdit: true,
       myTeamId: teamIds[0],
       rosterSize: 3,
+      keepers: 0,
       rosteredPlayers: 0,
     });
     expect(league.draftStatus).toBeNull();

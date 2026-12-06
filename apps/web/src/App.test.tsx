@@ -36,6 +36,10 @@ const LEAGUE: League = {
   id: 7,
   name: "Friday Night Hoops",
   sport: "nba",
+  season: 2027,
+  endedAt: null,
+  seasons: [{ leagueId: 7, season: 2027 }],
+  keepers: 0,
   maxTeams: 10,
   rosterSize: 2,
   lineupSlots: { G: 1, F: 0, C: 1, UTIL: 0 },
@@ -97,6 +101,8 @@ const SUMMARY: LeagueSummary = {
   id: 7,
   name: "Friday Night Hoops",
   sport: "nba",
+  season: 2027,
+  ended: false,
   maxTeams: 10,
   teamCount: 2,
   commissionerId: ANA.id,
@@ -411,6 +417,7 @@ describe("league settings", () => {
           name: "Friday Night Hoops",
           maxTeams: 10,
           rosterSize: 2,
+          keepers: 0,
           lineupSlots: { G: 1, F: 0, C: 1, UTIL: 0 },
           scoringRules: {
             weights: { points: 1, rebounds: 1.2, blocks: 3.5 },
@@ -811,6 +818,7 @@ const player = (id: number, name: string, extra: Partial<LeaguePlayer> = {}): Le
   nbaTeam: "BOS",
   injury: null,
   fantasyTeam: null,
+  keeper: false,
   gamesPlayed: 2,
   fantasyPoints: 50,
   fantasyPointsPerGame: 25,
@@ -959,6 +967,8 @@ describe("a team's page", () => {
     name: "Airballs",
     owner: { id: BEN.id, name: "Ben" },
     rosterSize: 2,
+    keepers: 0,
+    keepersOpen: false,
     players,
   });
   const answers = (me: Me, players: LeaguePlayer[]) => ({
@@ -1842,11 +1852,19 @@ describe("the draft", () => {
     rounds: 2,
     pickSeconds: 90,
     teams: [
-      { team: { ...AIRBALLS, owner: { id: BEN.id, name: "Ben" } }, position: 1, autopick: false },
+      {
+        team: { ...AIRBALLS, owner: { id: BEN.id, name: "Ben" } },
+        position: 1,
+        autopick: false,
+        keepers: [],
+        playerCount: 0,
+      },
       {
         team: { ...BRICKLAYERS, owner: { id: ANA.id, name: "Ana" } },
         position: 2,
         autopick: false,
+        keepers: [],
+        playerCount: 0,
       },
     ],
     totalPicks: 4,
@@ -1886,6 +1904,7 @@ describe("the draft", () => {
     canEdit: me.id === ANA.id,
     myTeamId: me.id === ANA.id ? 1 : 2,
     rosterSize: 2,
+    keepers: 0,
     rosteredPlayers: 0,
     ...changes,
   });
@@ -2254,6 +2273,8 @@ describe("the draft", () => {
           name: "Airballs",
           owner: { id: BEN.id, name: "Ben" },
           rosterSize: 2,
+          keepers: 0,
+          keepersOpen: false,
           players: [SAM],
         } satisfies TeamRoster),
     });
@@ -2294,5 +2315,188 @@ describe("describing a bonus", () => {
     expect(of(1, ["points", 30], ["threePointersMade", 6])).toBe(
       "Any 1 of 30+ points, 6+ three-pointers made",
     );
+  });
+});
+
+describe("seasons", () => {
+  const LAST: League = {
+    ...LEAGUE,
+    id: 5,
+    season: 2026,
+    endedAt: "2026-07-10T16:00:00.000Z",
+    seasons: [
+      { leagueId: 5, season: 2026 },
+      { leagueId: 7, season: 2027 },
+    ],
+  };
+  const THIS: League = { ...LEAGUE, seasons: LAST.seasons };
+
+  it("lists past seasons apart from the leagues in play", async () => {
+    open("/", {
+      "GET /api/v1/me": () => Response.json(ANA),
+      "GET /api/v1/leagues": () =>
+        Response.json({
+          leagues: [SUMMARY, { ...SUMMARY, id: 5, season: 2026, ended: true }],
+        }),
+    });
+    const current = await screen.findByRole("link", { name: /Friday Night Hoops.*2026-27/ });
+    expect(current.getAttribute("href")).toBe("/leagues/7");
+    const past = within(screen.getByRole("list", { name: "Past seasons" })).getByRole("link");
+    expect(past.getAttribute("href")).toBe("/leagues/5");
+    expect(past.textContent).toContain("2025-26 · Bricklayers");
+  });
+
+  it("names a league's season and links to its others", async () => {
+    open("/leagues/7", {
+      "GET /api/v1/me": () => Response.json(ANA),
+      "GET /api/v1/leagues/7": () => Response.json(THIS),
+    });
+    expect(await screen.findByText(/2026-27 season/)).toBeDefined();
+    expect(screen.getByRole("link", { name: "2025-26" }).getAttribute("href")).toBe("/leagues/5");
+    expect(screen.queryByText("This season is over.")).toBeNull();
+  });
+
+  it("shows a season that is over as it ended, with nothing to change", async () => {
+    open("/leagues/5", {
+      "GET /api/v1/me": () => Response.json(ANA),
+      "GET /api/v1/leagues/5": () => Response.json(LAST),
+      "GET /api/v1/leagues/5/moves": () => Response.json({ moves: [] }),
+    });
+    expect(await screen.findByText("This season is over.")).toBeDefined();
+    expect(
+      screen.getByRole("link", { name: "Go to the 2026-27 season" }).getAttribute("href"),
+    ).toBe("/leagues/7");
+    expect(screen.queryByRole("button", { name: "Rename" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Invite people" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Draft" })).toBeNull();
+  });
+
+  it("lets the commissioner start the next season, and goes to it", async () => {
+    vi.stubGlobal("confirm", () => true);
+    const NEXT: League = {
+      ...LEAGUE,
+      id: 9,
+      season: 2028,
+      seasons: [
+        { leagueId: 7, season: 2027 },
+        { leagueId: 9, season: 2028 },
+      ],
+    };
+    let started = 0;
+    const { user } = open("/leagues/7/settings", {
+      "GET /api/v1/me": () => Response.json(ANA),
+      "GET /api/v1/leagues": () => Response.json({ leagues: [] }),
+      "GET /api/v1/leagues/7": () => Response.json(LEAGUE),
+      "POST /api/v1/leagues/7/next-season": () => {
+        started += 1;
+        return Response.json(NEXT, { status: 201 });
+      },
+      "GET /api/v1/leagues/9": () => Response.json(NEXT),
+      "GET /api/v1/leagues/9/moves": () => Response.json({ moves: [] }),
+      "GET /api/v1/leagues/9/scores": () => Response.json(SCORES),
+      "GET /api/v1/leagues/9/schedule": () => Response.json(NO_SCHEDULE),
+    });
+    await user.click(await screen.findByRole("button", { name: "Start the 2027-28 season" }));
+    expect(await screen.findByText(/2027-28 season/)).toBeDefined();
+    expect(address()).toBe("/leagues/9");
+    expect(started).toBe(1);
+  });
+
+  it("says why when the next season cannot start yet", async () => {
+    vi.stubGlobal("confirm", () => true);
+    const { user } = open("/leagues/7/settings", {
+      "GET /api/v1/me": () => Response.json(ANA),
+      "GET /api/v1/leagues/7": () => Response.json(LEAGUE),
+      "POST /api/v1/leagues/7/next-season": () =>
+        Response.json(
+          {
+            error: { code: "conflict", message: "This season's schedule still has weeks to play." },
+          },
+          { status: 409 },
+        ),
+    });
+    await user.click(await screen.findByRole("button", { name: "Start the 2027-28 season" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "This season's schedule still has weeks to play.",
+    );
+  });
+
+  it("offers only deleting in the settings of a season that is over", async () => {
+    open("/leagues/5/settings", {
+      "GET /api/v1/me": () => Response.json(ANA),
+      "GET /api/v1/leagues/5": () => Response.json(LAST),
+    });
+    expect(await screen.findByRole("button", { name: "Delete season" })).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Save settings" })).toBeNull();
+  });
+});
+
+describe("keepers", () => {
+  const KEEPER_LEAGUE: League = { ...LEAGUE, keepers: 1 };
+  const SAM_ON_TEAM = player(11, "Sam Fixture", { fantasyTeam: { id: 2, name: "Airballs" } });
+  const KIT_ON_TEAM = player(13, "Kit Unreal", { fantasyTeam: { id: 2, name: "Airballs" } });
+  const roster = (kept: number[]): TeamRoster => ({
+    id: 2,
+    leagueId: 7,
+    name: "Airballs",
+    owner: { id: BEN.id, name: "Ben" },
+    rosterSize: 2,
+    keepers: 1,
+    keepersOpen: true,
+    players: [SAM_ON_TEAM, KIT_ON_TEAM].map((one) => ({ ...one, keeper: kept.includes(one.id) })),
+  });
+
+  it("are chosen on a team's page, up to the league's limit", async () => {
+    let kept: number[] = [];
+    const { sent, user } = open("/leagues/7/teams/2", {
+      "GET /api/v1/me": () => Response.json(BEN),
+      "GET /api/v1/leagues/7": () => Response.json(KEEPER_LEAGUE),
+      "GET /api/v1/leagues/7/teams/2": () => Response.json(roster(kept)),
+      "PUT /api/v1/leagues/7/teams/2/keepers": (body) => {
+        kept = (body as { playerIds: number[] }).playerIds;
+        return Response.json(roster(kept));
+      },
+    });
+    expect(await screen.findByRole("heading", { name: /Keepers.*0 of 1 chosen/ })).toBeDefined();
+    await user.click(screen.getByRole("button", { name: "Keep Sam Fixture" }));
+
+    expect(await screen.findByRole("heading", { name: /Keepers.*1 of 1 chosen/ })).toBeDefined();
+    expect(sent).toEqual([
+      { request: "PUT /api/v1/leagues/7/teams/2/keepers", body: { playerIds: [11] } },
+    ]);
+    const sam = screen.getByRole("button", { name: "Keep Sam Fixture" });
+    expect(sam.getAttribute("aria-pressed")).toBe("true");
+    expect(sam.textContent).toBe("Keeping");
+    // The limit is reached, so nobody else can be marked until Sam is not.
+    expect(screen.getByRole("button", { name: "Keep Kit Unreal" })).toHaveProperty(
+      "disabled",
+      true,
+    );
+    await user.click(sam);
+    await screen.findByRole("heading", { name: /Keepers.*0 of 1 chosen/ });
+    expect(sent[1]?.body).toEqual({ playerIds: [] });
+  });
+
+  it("cannot be chosen by another member, or once the draft has started", async () => {
+    const cy: Me = { id: "u-cy", name: "Cy", email: "cy@example.com", emailVerified: true };
+    open("/leagues/7/teams/2", {
+      "GET /api/v1/me": () => Response.json(cy),
+      "GET /api/v1/leagues/7": () => Response.json(KEEPER_LEAGUE),
+      "GET /api/v1/leagues/7/teams/2": () => Response.json(roster([11])),
+    });
+    await screen.findByRole("heading", { name: /Keepers/ });
+    expect(screen.queryByRole("button", { name: "Keep Sam Fixture" })).toBeNull();
+    cleanup();
+
+    open("/leagues/7/teams/2", {
+      "GET /api/v1/me": () => Response.json(BEN),
+      "GET /api/v1/leagues/7": () => Response.json({ ...KEEPER_LEAGUE, draftStatus: "done" }),
+      "GET /api/v1/leagues/7/teams/2": () => Response.json({ ...roster([11]), keepersOpen: false }),
+    });
+    // Who was kept still shows.
+    expect((await screen.findByText(/BOS · G · Keeper/)).textContent).toContain("Keeper");
+    expect(screen.queryByRole("heading", { name: /Keepers/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Keep Sam Fixture" })).toBeNull();
   });
 });

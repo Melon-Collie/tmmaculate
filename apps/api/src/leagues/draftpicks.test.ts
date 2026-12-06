@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { Position } from "../contract.ts";
-import { automaticPick, project, rankProspects, roundOfPick, turnOfPick } from "./draftpicks.ts";
+import {
+  automaticPick,
+  picksToCome,
+  project,
+  rankProspects,
+  roundOfPick,
+  turnOfPick,
+} from "./draftpicks.ts";
 
 const turns = (teams: number, picks: number, order: "snake" | "linear") =>
   Array.from({ length: picks }, (_, index) => turnOfPick(index + 1, teams, order));
@@ -25,6 +32,32 @@ describe("turnOfPick", () => {
 
   it("counts rounds from 1", () => {
     expect([1, 4, 5, 8, 9].map((pick) => roundOfPick(pick, 4))).toEqual([1, 1, 2, 2, 3]);
+  });
+});
+
+describe("picksToCome", () => {
+  it("is every pick when every team has room for all its rounds", () => {
+    expect(picksToCome(0, 2, "snake", [2, 2, 2])).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(picksToCome(4, 2, "snake", [1, 1, 0])).toEqual([5, 6]);
+  });
+
+  it("passes over a team whose roster is full, so a keeper costs its last pick", () => {
+    // Three rounds for rosters of three; the second team keeps one player
+    // and the third keeps two.
+    expect(picksToCome(0, 3, "linear", [3, 2, 1])).toEqual([1, 2, 3, 4, 5, 7]);
+    // In a snake draft the third team picks first in round two, and would
+    // again there if it had room.
+    expect(picksToCome(0, 3, "snake", [3, 2, 1])).toEqual([1, 2, 3, 5, 6, 7]);
+  });
+
+  it("counts room from where the draft stands", () => {
+    // After pick 3 of the linear draft above, each team has one player more.
+    expect(picksToCome(3, 3, "linear", [2, 1, 0])).toEqual([4, 5, 7]);
+  });
+
+  it("has nothing left when every roster is full or the rounds are used up", () => {
+    expect(picksToCome(0, 3, "snake", [0, 0])).toEqual([]);
+    expect(picksToCome(6, 3, "snake", [5, 5])).toEqual([]);
   });
 });
 

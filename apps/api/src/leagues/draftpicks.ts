@@ -21,6 +21,32 @@ export function turnOfPick(pick: number, teams: number, order: DraftOrder): numb
 }
 
 /**
+ * The picks still to be made, in order: every pick after `after` whose team
+ * has room for another player when it comes up. `room` is how many more
+ * players each team can take, in the order of the first round.
+ *
+ * A team whose roster is full is passed over from then on. That is what a
+ * kept player costs: the team fills up sooner and loses its last pick.
+ */
+export function picksToCome(
+  after: number,
+  rounds: number,
+  order: DraftOrder,
+  room: readonly number[],
+): number[] {
+  const left = [...room];
+  const picks: number[] = [];
+  for (let pick = after + 1; pick <= rounds * left.length; pick++) {
+    const turn = turnOfPick(pick, left.length, order);
+    const has = left[turn] ?? 0;
+    if (has <= 0) continue;
+    left[turn] = has - 1;
+    picks.push(pick);
+  }
+  return picks;
+}
+
+/**
  * How much one game counts in a projection: three times in the current
  * season, twice in the one before, once in the one before that.
  */

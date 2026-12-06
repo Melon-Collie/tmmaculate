@@ -142,10 +142,21 @@ browser ──▶ app container ──▶ Postgres
 - **A league has at most one draft**, in the `drafts` row: set up, active,
   paused or done. The commissioner sets it up and runs it. The rules are in
   `apps/api/src/leagues/draft.ts`.
-- **It starts from empty rosters**, and from the moment it is set up until
-  its last pick, players reach rosters only through it: adds and drops are
-  refused. Setting one up over rosters that hold players needs the
-  commissioner to say so, which releases them all.
+- **From the moment it is set up until its last pick, players reach rosters
+  only through it**: adds and drops are refused. In a league without keepers
+  it starts from empty rosters, and setting one up over rosters that hold
+  players needs the commissioner to say so, which releases them all.
+- **Keepers.** A league says how many players a team may keep (`keepers`: 0
+  for a fresh draft, the roster size for a dynasty league). Until the draft
+  starts, a team's owner or the commissioner marks whom it keeps
+  (`roster_players.keeper`). When the draft starts, every other player is
+  released; a team that marked nobody keeps its best by projection, up to the
+  limit.
+- **A team stops picking when its roster is full.** Picks keep their numbers
+  and the full team's are passed over (`picksToCome` in
+  `leagues/draftpicks.ts`), so each keeper costs a team its last pick. The
+  same rule will let a team hold more or fewer picks than rounds once picks
+  can be traded.
 - **Snake or linear, in a drawn order.** The order is random and the
   commissioner can rearrange or redraw it until the draft starts. A team that
   joins before the start goes to the end of it. Once the draft is active or
@@ -181,15 +192,42 @@ browser ──▶ app container ──▶ Postgres
 - **Auto-pick is a switch per team**, set by its owner or the commissioner.
   Such a team picks the moment it is up.
 - **The commissioner can pick for any team, pause, and take back the latest
-  pick while paused.** A paused draft that is removed is undone: its players
-  are free again. Removing a finished draft only removes the record, and
+  pick while paused.** A paused draft that is removed is undone: the players
+  it gave out are free again, keepers stay, and the players released when it
+  started stay free. Removing a finished draft only removes the record, and
   so does a team leaving afterwards, since the record would have holes.
 - **A drafted player is on the team from the time of the pick**, so a lineup
   cannot use a game that began before it.
 - **Not built yet:** a rookie has no earlier season, so before his first
   game there is nothing to rank him by and he comes last. Also missing: an
   email when a team is on the clock, which a slow draft wants; trading
-  picks; keepers; auction drafts.
+  picks; a keeper costing the round he was drafted in; auction drafts.
+
+## Seasons
+
+- **Every season is a league of its own.** `leagues.season` is the NBA
+  season by the year it ends in, and `previous_league_id` links a league to
+  the same league a season earlier. Nothing else is keyed by season, so a
+  schedule, standings, a bracket and a draft belong to one season because
+  they belong to one league row. This is the model Sleeper uses, and it means
+  a league id in a link or in the public API names one season.
+- **The commissioner starts the next season** (`startNextSeason` in
+  `leagues/service.ts`) once the schedule's last week has closed and no draft
+  is under way. It makes a new league with the same settings, a team for
+  every team with the same owner (`fantasy_teams.previous_team_id`), and the
+  invite code, so links people already have lead to the season that can be
+  joined. With keepers, every roster goes along whole and is cut down when
+  the new season's draft starts; without, rosters start empty.
+- **The old league becomes history** (`ended_at`). Every change to a league
+  goes through a lock in `leagues/access.ts`, which refuses one that has
+  ended, and its weeks stop closing. It can still be read by everyone who was
+  in it, and deleted by its commissioner. Deleting the season in play opens
+  the one before it again, which is how starting a season is undone.
+- **A league's `seasons`** are the ones the person asking has a team in, so
+  someone who joined this year is not shown last year's.
+- **Not built yet:** standings and records across seasons, ordering a draft
+  by last season's finish, and picks of future seasons (which come with
+  trades).
 
 ## Lineups and weeks
 

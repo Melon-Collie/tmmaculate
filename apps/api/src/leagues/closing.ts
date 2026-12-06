@@ -41,6 +41,7 @@ export async function hasWeeksToClose(
   league: LeagueRow,
   now: Date,
 ): Promise<boolean> {
+  if (league.endedAt) return false;
   const due = lastClosedWeek(now);
   if (firstWeekOf(league) > due) return false;
   const [latest] = await tx
@@ -73,6 +74,9 @@ export async function settle(db: Db, league: LeagueRow, now: Date): Promise<void
  * team for, so the two come out right in whichever order they fell.
  */
 export async function closeDueWeeks(tx: Tx, league: LeagueRow, now: Date): Promise<void> {
+  // A league whose next season has started is history: its weeks were closed
+  // up to that moment and no more of them close.
+  if (league.endedAt) return;
   await makeDuePicks(tx, league, now);
   const due = lastClosedWeek(now);
   const [latest] = await tx

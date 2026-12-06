@@ -200,6 +200,8 @@ export const api = {
     request<League>("PATCH", `/leagues/${id}`, changes),
   deleteLeague: (id: number) => request<void>("DELETE", `/leagues/${id}`),
   resetInviteCode: (id: number) => request<League>("POST", `/leagues/${id}/invite-code`),
+  /** Answers with the new season's league. */
+  startNextSeason: (id: number) => request<League>("POST", `/leagues/${id}/next-season`),
   renameTeam: (leagueId: number, teamId: number, name: string) =>
     request<League>("PATCH", `/leagues/${leagueId}/teams/${teamId}`, { name }),
   removeTeam: (leagueId: number, teamId: number) =>
@@ -223,6 +225,8 @@ export const api = {
     request<TeamRoster>("POST", `/leagues/${leagueId}/teams/${teamId}/players`, { playerId }),
   dropPlayer: (leagueId: number, teamId: number, playerId: number) =>
     request<TeamRoster>("DELETE", `/leagues/${leagueId}/teams/${teamId}/players/${playerId}`),
+  setKeepers: (leagueId: number, teamId: number, playerIds: number[]) =>
+    request<TeamRoster>("PUT", `/leagues/${leagueId}/teams/${teamId}/keepers`, { playerIds }),
   moves: async (leagueId: number) =>
     (await request<{ moves: RosterMove[] }>("GET", `/leagues/${leagueId}/moves`)).moves,
 

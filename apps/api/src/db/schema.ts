@@ -6,6 +6,7 @@
 import type { ScoringRules, StatLine } from "@tmmaculate/scoring";
 import { sql } from "drizzle-orm";
 import {
+  type AnyPgColumn,
   boolean,
   date,
   foreignKey,
@@ -351,6 +352,22 @@ export const leagues = pgTable("leagues", {
     .references(() => users.id),
   /** Anyone who has this can join while there is room. Changing it turns old links off. */
   inviteCode: text().notNull().unique(),
+  /** The NBA season the league plays, by the year it ends in: 2027 is 2026-27. */
+  season: integer().notNull(),
+  /**
+   * The league this one continues: the same league, a season earlier. Each
+   * season is a league of its own, with its own teams, schedule and draft.
+   */
+  previousLeagueId: integer()
+    .unique()
+    .references((): AnyPgColumn => leagues.id, { onDelete: "set null" }),
+  /**
+   * When the next season was started from this league. From then on it is
+   * history: nothing in it changes and its weeks no longer close.
+   */
+  endedAt: timestamp({ withTimezone: true }),
+  /** How many players a team may keep going into a draft. 0 for a fresh draft every time. */
+  keepers: integer().notNull().default(0),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 });
@@ -367,6 +384,10 @@ export const fantasyTeams = pgTable(
       .notNull()
       .references(() => users.id),
     name: text().notNull(),
+    /** The same team in the league's season before, if it was in it. */
+    previousTeamId: integer().references((): AnyPgColumn => fantasyTeams.id, {
+      onDelete: "set null",
+    }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -396,6 +417,11 @@ export const rosterPlayers = pgTable(
       .notNull()
       .references(() => players.id),
     acquiredAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+    /**
+     * Before a draft: the team wants to keep him through it. After it starts:
+     * he was kept. Moving to another team clears it.
+     */
+    keeper: boolean().notNull().default(false),
   },
   (t) => [
     primaryKey({ columns: [t.leagueId, t.playerId] }),

@@ -523,3 +523,24 @@ td {
 .row > .actions .button {
   padding: 0 0.7rem;
 }
+
+/* A checkbox with its text beside it. */
+label.check {
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-start;
+}
+
+label.check input {
+  flex: none;
+  width: 1.15rem;
+  height: 1.15rem;
+  min-height: 0;
+  margin: 0.2rem 0 0;
+  padding: 0;
+}
+
+/* Whom a team keeps, under its row in the draft order. */
+.cards .keeps {
+  margin: 0.25rem 0 0;
+}

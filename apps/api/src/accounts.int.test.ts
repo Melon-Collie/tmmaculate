@@ -15,6 +15,7 @@ import { createDraftService } from "./leagues/draft.ts";
 import { createLineupService } from "./leagues/lineups.ts";
 import { createMatchupService } from "./leagues/matchups.ts";
 import { createRosterService } from "./leagues/rosters.ts";
+import { seasonAt } from "./leagues/seasons.ts";
 import { createLeagueService } from "./leagues/service.ts";
 import { MIGRATIONS_DIR } from "./paths.ts";
 import { TEST_ORIGIN, testBrowser } from "./testing.ts";
@@ -537,6 +538,8 @@ describe("creating a league", () => {
           id: league.id,
           name: "Friday Night Hoops",
           sport: "nba",
+          season: seasonAt(new Date()),
+          ended: false,
           maxTeams: 10,
           teamCount: 1,
           commissionerId: ana.id,

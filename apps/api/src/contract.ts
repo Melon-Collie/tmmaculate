@@ -54,10 +54,31 @@ export interface LeagueTeam {
   playerCount: number;
 }
 
+/** One season of a league. Every season is a league of its own, linked to the one before. */
+export interface LeagueSeason {
+  leagueId: number;
+  /** The NBA season by the year it ends in: 2027 is 2026-27. */
+  season: number;
+}
+
 export interface League {
   id: number;
   name: string;
   sport: "nba";
+  /** The NBA season the league plays, by the year it ends in: 2027 is 2026-27. */
+  season: number;
+  /**
+   * When the next season was started from this league, which made it
+   * history: nothing in it can change any more. Null for a league in play.
+   */
+  endedAt: string | null;
+  /**
+   * This league's seasons that the person asking has a team in, earliest
+   * first, this one included.
+   */
+  seasons: LeagueSeason[];
+  /** How many players a team may keep going into a draft. 0 for a fresh draft. */
+  keepers: number;
   maxTeams: number;
   /** The most players one team can hold. */
   rosterSize: number;
@@ -81,6 +102,9 @@ export interface LeagueSummary {
   id: number;
   name: string;
   sport: "nba";
+  season: number;
+  /** True for a past season: the league has moved on to its next one. */
+  ended: boolean;
   maxTeams: number;
   teamCount: number;
   commissionerId: string;
@@ -104,6 +128,8 @@ export interface NewLeague {
   teamName: string;
   maxTeams?: number | undefined;
   rosterSize?: number | undefined;
+  /** At most the roster size. Defaults to 0. */
+  keepers?: number | undefined;
   lineupSlots?: LineupSlots | undefined;
   scoringRules?: ScoringRules | undefined;
 }
@@ -112,6 +138,7 @@ export interface LeagueChanges {
   name?: string | undefined;
   maxTeams?: number | undefined;
   rosterSize?: number | undefined;
+  keepers?: number | undefined;
   lineupSlots?: LineupSlots | undefined;
   scoringRules?: ScoringRules | undefined;
 }
@@ -156,6 +183,11 @@ export interface LeaguePlayer {
   injury: InjuryStatus | null;
   /** The team in this league that has him, or null for a free agent. */
   fantasyTeam: { id: number; name: string } | null;
+  /**
+   * Before a draft, his team has marked him to keep through it; afterwards,
+   * he was kept. Always false for a free agent.
+   */
+  keeper: boolean;
   /** Regular season games he has played this season. */
   gamesPlayed: number;
   /** His fantasy points in those games, under this league's scoring rules. */
@@ -183,6 +215,13 @@ export interface TeamRoster {
   owner: { id: string; name: string };
   /** The most players the league lets a team hold. */
   rosterSize: number;
+  /** How many players the league lets a team keep going into a draft. */
+  keepers: number;
+  /**
+   * Whether keepers can be chosen now: the league has them and its draft has
+   * not started. A team that chooses none keeps its best players.
+   */
+  keepersOpen: boolean;
   /** Best first, by fantasy points this season. */
   players: LeaguePlayer[];
 }
@@ -450,6 +489,13 @@ export interface DraftTeam {
   position: number;
   /** Its picks are made for it the moment it is up. */
   autopick: boolean;
+  /**
+   * The players it keeps. Before the draft starts, the ones it has marked so
+   * far; a team that has marked none will keep its best, up to the limit.
+   */
+  keepers: { id: number; name: string; position: Position | null; nbaTeam: string | null }[];
+  /** How many players it has, keepers and picks together. */
+  playerCount: number;
 }
 
 export interface DraftPick {
@@ -487,6 +533,10 @@ export interface Draft {
   pickSeconds: number;
   /** In the order they pick in the first round. */
   teams: DraftTeam[];
+  /**
+   * How many picks the draft has in all. A team stops picking when its
+   * roster is full, so each player it keeps costs it its last pick.
+   */
   totalPicks: number;
   /** The picks made so far, first to latest. */
   picks: DraftPick[];
@@ -506,7 +556,13 @@ export interface LeagueDraft {
   myTeamId: number;
   /** The most rounds a draft can have: one per roster spot. */
   rosterSize: number;
-  /** Players on rosters now. A draft can only be set up over empty rosters. */
+  /** How many players a team may keep through the draft. 0 for a draft from empty rosters. */
+  keepers: number;
+  /**
+   * Players on rosters now. With no keepers a draft can only be set up over
+   * empty rosters; with keepers, each team is cut down to the ones it keeps
+   * when the draft starts.
+   */
   rosteredPlayers: number;
 }
 
@@ -516,7 +572,10 @@ export interface DraftSettings {
   /** 30 seconds to 24 hours. Defaults to 90 seconds. */
   pickSeconds?: number | undefined;
   order?: DraftOrder | undefined;
-  /** Releases every player on a roster first. Needed when rosters are not empty. */
+  /**
+   * Releases every player on a roster first. Needed when rosters are not
+   * empty and the league has no keepers.
+   */
   clearRosters?: boolean | undefined;
 }
 

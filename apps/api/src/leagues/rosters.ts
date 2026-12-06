@@ -1,4 +1,4 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type {
   LeaguePlayer,
   LeaguePlayerList,
@@ -16,7 +16,7 @@ import {
   type Viewer,
 } from "./access.ts";
 import { closeDueWeeks, settle } from "./closing.ts";
-import { draftOf, isDrafting } from "./drafting.ts";
+import { draftOf, isDrafting, keepersOpen } from "./drafting.ts";
 import { rankProspects } from "./draftpicks.ts";
 import { allPlayers } from "./players.ts";
 
@@ -59,6 +59,8 @@ export function createRosterService(db: Db, now: () => Date = () => new Date()) 
         ownerId: users.id,
         ownerName: users.name,
         rosterSize: leagues.rosterSize,
+        keepers: leagues.keepers,
+        endedAt: leagues.endedAt,
         rules: leagues.scoringRules,
       })
       .from(fantasyTeams)
@@ -73,6 +75,9 @@ export function createRosterService(db: Db, now: () => Date = () => new Date()) 
       name: team.name,
       owner: { id: team.ownerId, name: team.ownerName },
       rosterSize: team.rosterSize,
+      keepers: team.keepers,
+      keepersOpen:
+        team.keepers > 0 && team.endedAt === null && keepersOpen(await draftOf(tx, leagueId)),
       players: everyone.filter((player) => player.fantasyTeam?.id === teamId).sort(byPoints),
     };
   }
@@ -221,6 +226,55 @@ export function createRosterService(db: Db, now: () => Date = () => new Date()) 
           byCommissioner,
           createdAt: now(),
         });
+        return rosterOf(tx, leagueId, teamId);
+      });
+    },
+
+    /**
+     * Says which of a team's players it keeps through the league's next
+     * draft, replacing what it said before. The team's owner does it, or the
+     * commissioner for any team, until the draft starts. A team that names
+     * nobody keeps its best players.
+     */
+    async setKeepers(
+      viewer: Viewer,
+      leagueId: number,
+      teamId: number,
+      playerIds: readonly number[],
+    ): Promise<TeamRoster> {
+      return db.transaction(async (tx) => {
+        const { league, team } = await lockTeamForChange(tx, leagueId, teamId, viewer);
+        await closeDueWeeks(tx, league, now());
+        if (league.keepers === 0) {
+          throw new LeagueError("conflict", "This league has no keepers.");
+        }
+        if (!keepersOpen(await draftOf(tx, leagueId))) {
+          throw new LeagueError(
+            "conflict",
+            "The league's draft has started, so keepers can no longer change.",
+          );
+        }
+        const wanted = [...new Set(playerIds)];
+        if (wanted.length > league.keepers) {
+          throw new LeagueError(
+            "conflict",
+            `${team.name} can keep ${league.keepers} ${league.keepers === 1 ? "player" : "players"}, not ${wanted.length}.`,
+          );
+        }
+        const roster = await tx
+          .select({ playerId: rosterPlayers.playerId })
+          .from(rosterPlayers)
+          .where(and(eq(rosterPlayers.leagueId, leagueId), eq(rosterPlayers.teamId, teamId)));
+        if (wanted.some((id) => !roster.some((row) => row.playerId === id))) {
+          throw new LeagueError("not_found", "That player is not on this team.");
+        }
+        await tx
+          .update(rosterPlayers)
+          .set({
+            keeper:
+              wanted.length > 0 ? sql<boolean>`${inArray(rosterPlayers.playerId, wanted)}` : false,
+          })
+          .where(and(eq(rosterPlayers.leagueId, leagueId), eq(rosterPlayers.teamId, teamId)));
         return rosterOf(tx, leagueId, teamId);
       });
     },
