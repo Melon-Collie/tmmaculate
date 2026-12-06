@@ -139,7 +139,7 @@ export interface ProviderInjury {
 }
 
 export type ProviderErrorKind =
-  /** The provider refused us (403, 429, or a block page). Back off for a long time. */
+  /** The provider refused us (401, 403, 429, or a block page). Back off for a long time. */
   | "blocked"
   /** Network failure, timeout or a 5xx. Worth retrying after a short wait. */
   | "unavailable"

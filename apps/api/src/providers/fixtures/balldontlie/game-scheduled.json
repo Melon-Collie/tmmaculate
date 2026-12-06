@@ -1,0 +1,35 @@
+{
+  "data": {
+    "id": 5003,
+    "date": "2026-12-04",
+    "season": 2026,
+    "status": "2026-12-05T03:30:00Z",
+    "status_state": "scheduled",
+    "period": 0,
+    "time": null,
+    "period_detail": null,
+    "datetime": "2026-12-05T03:30:00.000Z",
+    "postseason": false,
+    "home_team_score": 0,
+    "visitor_team_score": 0,
+    "home_team": {
+      "id": 2,
+      "conference": "East",
+      "division": "Atlantic",
+      "city": "Boston",
+      "name": "Celtics",
+      "full_name": "Boston Celtics",
+      "abbreviation": "BOS"
+    },
+    "visitor_team": {
+      "id": 9,
+      "conference": "East",
+      "division": "Central",
+      "city": "Detroit",
+      "name": "Pistons",
+      "full_name": "Detroit Pistons",
+      "abbreviation": "DET"
+    },
+    "ist_stage": null
+  }
+}

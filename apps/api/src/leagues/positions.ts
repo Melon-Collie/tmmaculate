@@ -3,10 +3,11 @@ import type { LineupSlot, LineupSlots, Position } from "../contract.ts";
 
 /**
  * The position a roster cares about, from whatever label a data source uses.
- * ESPN only says G, F or C; finer labels from another source fold into those.
+ * ESPN only says G, F or C; finer labels from another source fold into those,
+ * and a player listed at two ("G-F") counts as the first.
  */
 export function toPosition(label: string | null): Position | null {
-  switch (label?.toUpperCase()) {
+  switch (label?.split(/[-/]/)[0]?.trim().toUpperCase()) {
     case "G":
     case "PG":
     case "SG":

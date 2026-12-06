@@ -55,15 +55,19 @@ and `CONTRIBUTING.md` for conventions.
   production has no email at all.
 - `apps/api/src/providers`: NBA data sources behind the `StatsProvider`
   interface. Tests use the synthetic fixtures in `fixtures/`; never commit
-  real provider responses. `pnpm --filter @tmmaculate/api probe` runs the
-  ESPN adapter against the real API (in a cloud session, prefix it with
+  real provider responses. `espn.ts` is ESPN's unofficial API (development;
+  it refuses rented servers) and `balldontlie.ts` the paid one a server uses,
+  written from its API description at `balldontlie.io/openapi/nba.yml`.
+  `pnpm --filter @tmmaculate/api probe [balldontlie] [day]` runs an adapter
+  against the real API (in a cloud session, prefix it with
   `NODE_USE_ENV_PROXY=1`).
 - `apps/api/src/ingest`: copies provider data into our tables. `sync.ts` has
   the single syncs, `tasks.ts` decides what is due (live poll, corrections,
   backfill), `scheduler.ts` runs jobs on timers, and `index.ts` wires them up when `STATS_PROVIDER` is not `none`
   (the default, so `pnpm dev` contacts no provider unless `.env` says so).
-  `pnpm --filter @tmmaculate/api sync [day [day]]` runs it against ESPN and
-  the database in `.env` (same proxy prefix in a cloud session).
+  `pnpm --filter @tmmaculate/api sync [day [day]]` runs it against the
+  provider and the database in `.env`, ESPN when the provider is `none` (same
+  proxy prefix in a cloud session).
 - `apps/web`: React and Vite single-page app. React Router (declarative) and
   TanStack Query; `src/api.ts` is the only place that calls `fetch`, and
   `src/pages/` has one file per screen. `src/feed.tsx` is the feed as both
@@ -161,7 +165,16 @@ and `CONTRIBUTING.md` for conventions.
 - Servers copy `deploy/` from `main` when `setup.sh` runs, but only the image
   updates by itself. A change to `deploy/compose.yaml` reaches a server when
   its owner runs `setup.sh` again, so the image must keep working with an
-  older compose file: give a new setting a default in `env.ts`.
+  older compose file: give a new setting a default in `env.ts`. Every line
+  of the server's `.env` reaches the app (`env_file`), so a new setting needs
+  no change to the compose file.
+- A provider adapter's method is not one request: balldontlie's lists come
+  in pages and some answers take a second question. Only `createGetJson`
+  keeps a provider's rate; a budget counted around the methods (catch-up's)
+  is a count of questions.
+- The balldontlie fixtures and adapter were written from its API description
+  before anyone had a key. Until it has run against the real API, a shape
+  the description got wrong shows as `invalid_response` in the server's log.
 - The `Dockerfile`'s last stage is built for ARM without emulation. It can
   only copy; a `RUN` there breaks the published image's build.
 - `openapi-typescript` does not run on TypeScript 7; that is why the web app

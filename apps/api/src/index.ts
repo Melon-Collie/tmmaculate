@@ -69,7 +69,7 @@ const ingestion =
     ? null
     : startIngestion({
         db: database.db,
-        provider: createProvider(env.STATS_PROVIDER),
+        provider: createProvider(env.STATS_PROVIDER, env),
         livePollMs: env.LIVE_POLL_SECONDS * 1000,
         pastSeasons: env.HISTORY_SEASONS,
       });

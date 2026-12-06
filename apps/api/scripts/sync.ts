@@ -1,4 +1,5 @@
-// Loads NBA data from ESPN into the database by hand: teams, rosters, the
+// Loads NBA data into the database by hand, from the provider STATS_PROVIDER
+// names (ESPN when it names none): teams, rosters, the
 // injury report, the games on each requested day, and the box score of every
 // game that has started. Safe to run repeatedly; a run with nothing new writes
 // nothing.
@@ -54,8 +55,10 @@ if (days.length === 0) {
   process.exit(2);
 }
 
-const provider = createProvider("espn");
-const database = createDb(loadEnv().DATABASE_URL);
+const env = loadEnv();
+// The provider the server is set to use; ESPN when it is set to none.
+const provider = createProvider(env.STATS_PROVIDER === "none" ? "espn" : env.STATS_PROVIDER, env);
+const database = createDb(env.DATABASE_URL);
 
 try {
   await database.migrate(MIGRATIONS_DIR);

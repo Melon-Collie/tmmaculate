@@ -7,7 +7,9 @@ describe("positions", () => {
     expect(["G", "PG", "sg"].map(toPosition)).toEqual(["G", "G", "G"]);
     expect(["F", "SF", "PF"].map(toPosition)).toEqual(["F", "F", "F"]);
     expect(toPosition("C")).toBe("C");
-    expect(toPosition("G-F")).toBeNull();
+    expect(["G-F", "F-C", "c-f", "F/C"].map(toPosition)).toEqual(["G", "F", "C", "F"]);
+    expect(toPosition("coach")).toBeNull();
+    expect(toPosition("")).toBeNull();
     expect(toPosition(null)).toBeNull();
   });
 
