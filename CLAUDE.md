@@ -67,6 +67,8 @@ and `CONTRIBUTING.md` for conventions.
   the single syncs, `tasks.ts` decides what is due (live poll, corrections,
   backfill), `scheduler.ts` runs jobs on timers, and `index.ts` wires them up when `STATS_PROVIDER` is not `none`
   (the default, so `pnpm dev` contacts no provider unless `.env` says so).
+  `positionlist.ts` is our own list of corrected positions and
+  `corrections.ts` puts it on the players (at startup and after a sync).
   `pnpm --filter @tmmaculate/api sync [day [day]]` runs it against the
   provider and the database in `.env`, ESPN when the provider is `none` (same
   proxy prefix in a cloud session).
@@ -156,7 +158,10 @@ and `CONTRIBUTING.md` for conventions.
 - `players.position` is only what the data source says. A query that reads
   a position for a league left-joins `leaguePlayerPositions` on
   `ownPositions(leagueId)` and selects `positionLabel` (`eligibility.ts`),
-  or it misses the commissioner's corrections.
+  or it misses our corrections (`players.corrected_position`) and the
+  commissioner's.
+- `ingest/positionlist.ts` finds players by name, as the provider spells it.
+  A line whose name matches nobody does nothing and says nothing.
 - A closed week's score is the frozen `lineup_locks.points`, never rescored.
   Teams cannot join or leave a league that has a schedule.
 - Integration test files share one database. They run one file at a time and

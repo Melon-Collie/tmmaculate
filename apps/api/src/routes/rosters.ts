@@ -104,12 +104,12 @@ const PlayerDetailSchema = z
       description:
         "As in the league's list of players, with `projection` and `claimRunsAt` filled in.",
     }),
-    sourcePositions: z.array(PositionSchema).openapi({
-      description: "The positions his data source gives him, whatever the league goes by.",
+    defaultPositions: z.array(PositionSchema).openapi({
+      description:
+        "The positions he has in a league whose commissioner has not changed them: the data source's, or this installation's correction of them.",
     }),
     positionsSet: z.boolean().openapi({
-      description:
-        "True when the league's commissioner gave him his positions in place of the data source's.",
+      description: "True when the league's commissioner gave him his positions in place of those.",
     }),
     jersey: z.string().nullable(),
     injury: z

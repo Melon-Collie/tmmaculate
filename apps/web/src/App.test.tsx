@@ -1221,7 +1221,7 @@ describe("a player's page", () => {
   });
   const detail = (changes: Partial<PlayerDetail> = {}): PlayerDetail => ({
     player: { ...SAM, projection: { pointsPerGame: 43.5, games: 3 } },
-    sourcePositions: ["G"],
+    defaultPositions: ["G"],
     positionsSet: false,
     jersey: "7",
     injury: null,
@@ -1432,11 +1432,11 @@ describe("a player's page", () => {
     ]);
     expect(await screen.findByText("BOS · F/C · #7")).toBeDefined();
     expect(
-      screen.getByText("His positions here were set by the commissioner. The data source says G."),
+      screen.getByText("His positions here were set by the commissioner. Otherwise he would be G."),
     ).toBeDefined();
     expect(screen.queryByRole("group", { name: "Positions in this league" })).toBeNull();
 
-    // And back to what the data source says.
+    // And back to what he is without it.
     await user.click(screen.getByRole("button", { name: "Change his positions" }));
     await user.click(screen.getByRole("button", { name: "Go back to G" }));
     expect(sent[1]).toEqual({
@@ -1453,7 +1453,7 @@ describe("a player's page", () => {
       answers(() => detail({ player: { ...SAM, positions: ["C"] }, positionsSet: true })),
     );
     expect(await screen.findByText("BOS · C · #7")).toBeDefined();
-    expect(screen.getByText(/set by the commissioner\. The data source says G\./)).toBeDefined();
+    expect(screen.getByText(/set by the commissioner\. Otherwise he would be G\./)).toBeDefined();
     expect(screen.queryByRole("button", { name: "Change his positions" })).toBeNull();
 
     // Nor can the commissioner change a season that is over.

@@ -45,8 +45,13 @@ export const players = pgTable(
     fullName: text().notNull(),
     /** Current team; null for a free agent. */
     teamId: integer().references(() => teams.id),
-    /** The provider's position label for now ("G", "PF"); not yet normalized. */
+    /** The provider's position label ("G", "PF", "F-C"), as it gave it. */
     position: text(),
+    /**
+     * Our own label for him where the provider's is wrong, from the list in
+     * `ingest/positionlist.ts`. Read positions through `leagues/eligibility.ts`.
+     */
+    correctedPosition: text(),
     jersey: text(),
     birthDate: date(),
     createdAt: createdAt(),

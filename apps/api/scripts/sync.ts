@@ -16,6 +16,7 @@
 // Requests are spaced out, so a long range takes a while.
 import { createDb } from "../src/db/client.ts";
 import { loadEnv } from "../src/env.ts";
+import { applyCorrections } from "../src/ingest/corrections.ts";
 import {
   syncBoxScore,
   syncGames,
@@ -72,6 +73,7 @@ try {
     console.log(
       `players   ${rosters.created} new, ${rosters.updated} updated, ${rosters.released} released`,
     );
+    console.log(`positions ${await applyCorrections(db)} changed to match our list`);
     const injuries = await syncInjuries(db, provider);
     console.log(
       `injuries  ${injuries.listed} listed (${injuries.created} new, ${injuries.updated} updated, ` +

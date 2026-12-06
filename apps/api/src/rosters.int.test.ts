@@ -16,6 +16,7 @@ import type {
 import { createDb } from "./db/client.ts";
 import { games, playerGameStats, playerInjuries, players, teams } from "./db/schema.ts";
 import { loadEnv } from "./env.ts";
+import { applyCorrections } from "./ingest/corrections.ts";
 import { createDraftService } from "./leagues/draft.ts";
 import { createFeedService } from "./leagues/feed.ts";
 import { createLineupService } from "./leagues/lineups.ts";
@@ -666,7 +667,7 @@ describe("a player's positions in a league", () => {
     const before = await detailOf(ana, `${base}/players/${nba.devon}`);
     expect(before).toMatchObject({
       player: { positions: ["F"] },
-      sourcePositions: ["F"],
+      defaultPositions: ["F"],
       positionsSet: false,
     });
 
@@ -674,7 +675,7 @@ describe("a player's positions in a league", () => {
     expect(res.status).toBe(200);
     expect((await res.json()) as PlayerDetail).toMatchObject({
       player: { name: "Devon Sample", positions: ["C", "F"] },
-      sourcePositions: ["F"],
+      defaultPositions: ["F"],
       positionsSet: true,
     });
 
@@ -711,7 +712,7 @@ describe("a player's positions in a league", () => {
     expect((await setPositions(ana, base, nba.max, ["G", "F"])).status).toBe(200);
     expect(await detailOf(ana, `${base}/players/${nba.max}`)).toMatchObject({
       player: { positions: ["G", "F"] },
-      sourcePositions: [],
+      defaultPositions: [],
       positionsSet: true,
     });
   });
@@ -741,6 +742,64 @@ describe("a player's positions in a league", () => {
     expect(missing.status).toBe(404);
     expect((await errorOf(missing)).message).toBe("No such player.");
     expect((await detailOf(ana, `${base}/players/${nba.devon}`)).positionsSet).toBe(false);
+  });
+});
+
+describe("a player's positions on our own list", () => {
+  it("replace the data source's in every league", async () => {
+    // Capitals and accents in the name do not matter.
+    expect(await applyCorrections(db, { "devon sample": "C", "Kit Unreal": "G-F" })).toBe(2);
+    const { ana, base } = await leagueOfTwo();
+
+    expect(await detailOf(ana, `${base}/players/${nba.devon}`)).toMatchObject({
+      player: { positions: ["C"] },
+      defaultPositions: ["C"],
+      positionsSet: false,
+    });
+    const centers = await listed(ana, `${base}/players?position=C`);
+    expect(centers.players.map((player) => player.name).sort()).toEqual([
+      "Devon Sample",
+      "Rory Mock",
+    ]);
+    const forwards = await listed(ana, `${base}/players?position=F`);
+    expect(forwards.players.map((player) => player.name).sort()).toEqual([
+      "Kit Ünreal",
+      "Lee Benchwarmer",
+    ]);
+  });
+
+  it("give way to a commissioner's, who goes back to them and not to the data source's", async () => {
+    await applyCorrections(db, { "Devon Sample": "F-C" });
+    const { ana, base } = await leagueOfTwo();
+    const positions = (value: unknown) =>
+      ana.put(`${base}/players/${nba.devon}/positions`, { positions: value });
+
+    expect((await positions(["G"])).status).toBe(200);
+    expect(await detailOf(ana, `${base}/players/${nba.devon}`)).toMatchObject({
+      player: { positions: ["G"] },
+      defaultPositions: ["F", "C"],
+      positionsSet: true,
+    });
+
+    expect((await positions(null)).status).toBe(200);
+    expect(await detailOf(ana, `${base}/players/${nba.devon}`)).toMatchObject({
+      player: { positions: ["F", "C"] },
+      positionsSet: false,
+    });
+  });
+
+  it("end when he is taken off the list, and change when his line does", async () => {
+    await applyCorrections(db, { "Devon Sample": "C", "Sam Fixture": "G-F" });
+    // The same list again changes nobody.
+    expect(await applyCorrections(db, { "Devon Sample": "C", "Sam Fixture": "G-F" })).toBe(0);
+    expect(await applyCorrections(db, { "Sam Fixture": "F-G" })).toBe(2);
+
+    const { ana, base } = await leagueOfTwo();
+    expect((await detailOf(ana, `${base}/players/${nba.devon}`)).player.positions).toEqual(["F"]);
+    expect((await detailOf(ana, `${base}/players/${nba.sam}`)).player.positions).toEqual([
+      "F",
+      "G",
+    ]);
   });
 });
 

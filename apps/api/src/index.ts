@@ -4,6 +4,7 @@ import { createAuth, resolveAuthSecret } from "./auth.ts";
 import { createDb } from "./db/client.ts";
 import { chooseMailer, createOutbox } from "./email/index.ts";
 import { loadEnv } from "./env.ts";
+import { applyCorrections } from "./ingest/corrections.ts";
 import { startIngestion } from "./ingest/index.ts";
 import { createDraftService } from "./leagues/draft.ts";
 import { createFeedService } from "./leagues/feed.ts";
@@ -21,6 +22,10 @@ const env = loadEnv();
 const database = createDb(env.DATABASE_URL);
 
 await database.migrate(MIGRATIONS_DIR);
+
+// This version's list of corrected positions may not be the last one's.
+const corrected = await applyCorrections(database.db);
+if (corrected > 0) console.log(`Positions: ${corrected} players changed to match the list`);
 
 const mailer = chooseMailer(env);
 const outbox = mailer ? createOutbox(mailer) : null;

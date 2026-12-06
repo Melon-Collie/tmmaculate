@@ -11,6 +11,7 @@ import {
   teamExternalIds,
 } from "../db/schema.ts";
 import { ProviderError, type ProviderSeason, type StatsProvider } from "../providers/types.ts";
+import { applyCorrections } from "./corrections.ts";
 import { syncBoxScore, syncGames, syncRosters, syncTeams } from "./sync.ts";
 
 const MINUTE = 60_000;
@@ -23,9 +24,15 @@ export function leagueDay(at: Date): string {
 }
 
 /** Teams and every roster. */
-export async function syncReference(db: Db, provider: StatsProvider) {
+export async function syncReference(
+  db: Db,
+  provider: StatsProvider,
+  corrections?: Readonly<Record<string, string>>,
+) {
   const teams = await syncTeams(db, provider);
   const players = await syncRosters(db, provider);
+  // A player who has just arrived may be one whose position we correct.
+  await applyCorrections(db, corrections);
   return { teams, players };
 }
 

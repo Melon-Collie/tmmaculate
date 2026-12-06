@@ -29,7 +29,7 @@ import {
   teams,
 } from "../db/schema.ts";
 import { project, SEASON_WEIGHTS, type SeasonLine } from "./draftpicks.ts";
-import { ownPositions, positionLabel } from "./eligibility.ts";
+import { defaultPositionLabel, ownPositions, positionLabel } from "./eligibility.ts";
 import { toPositions } from "./positions.ts";
 
 /**
@@ -214,7 +214,7 @@ export async function playerDetail(
       .select({
         jersey: players.jersey,
         teamId: players.teamId,
-        sourcePosition: players.position,
+        defaultPosition: defaultPositionLabel,
         ownPosition: leaguePlayerPositions.label,
         comment: playerInjuries.comment,
         expectedReturn: playerInjuries.expectedReturn,
@@ -314,7 +314,7 @@ export async function playerDetail(
 
   return {
     player,
-    sourcePositions: toPositions(extra.sourcePosition),
+    defaultPositions: toPositions(extra.defaultPosition),
     positionsSet: extra.ownPosition !== null,
     jersey: extra.jersey,
     injury:

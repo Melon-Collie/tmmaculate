@@ -142,11 +142,20 @@ browser ──▶ app container ──▶ Postgres
   data. A player listed at two ("G-F", "F-C") fits a slot of either, and
   where players are placed for him (a week's close, an automatic draft pick)
   he goes wherever lets the most players in (`seat`).
-- **A league's commissioner can correct a player's positions.** The labels
+- **We correct the provider's positions with a list of our own.** The labels
   are the provider's, and balldontlie and ESPN both call some centers
-  forwards. A correction is a row in `league_player_positions` for that
+  forwards and most wings one thing only. `ingest/positionlist.ts` names the
+  players we say otherwise about, and it ships with the app, so every
+  installation and every league starts from it and it is changed by pull
+  request. `applyCorrections` writes it to `players.corrected_position`, by
+  name, when the server starts and after players are synced; the provider's
+  own label stays in `players.position`, so a player taken off the list goes
+  back to it. Names are matched without capitals, accents or punctuation,
+  which also makes the list work for either provider.
+- **A league's commissioner can change a player's positions too**, over the
+  provider's and over ours. That is a row in `league_player_positions` for that
   league alone, written like a provider's label, and every query that reads
-  a position for a league reads it through `eligibility.ts`. It applies from
+  a position for a league reads all three through `eligibility.ts`. It applies from
   then on: games already locked stay in their slots, and a week that was due
   closes first, with the positions it was played under. A new season takes
   the corrections along.

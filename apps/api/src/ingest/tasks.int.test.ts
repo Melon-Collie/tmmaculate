@@ -1,7 +1,7 @@
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createDb } from "../db/client.ts";
-import { games, playerGameStats, seasonSchedules, statCorrections } from "../db/schema.ts";
+import { games, playerGameStats, players, seasonSchedules, statCorrections } from "../db/schema.ts";
 import { loadEnv } from "../env.ts";
 import { MIGRATIONS_DIR } from "../paths.ts";
 import { ProviderError, type ProviderPlayerLine, type StatsProvider } from "../providers/types.ts";
@@ -11,6 +11,7 @@ import {
   createLivePoll,
   leagueDay,
   sweepCorrections,
+  syncReference,
   syncSchedule,
 } from "./tasks.ts";
 import { fakeProvider, game, line } from "./testing.ts";
@@ -55,6 +56,25 @@ describe("leagueDay", () => {
     expect(leagueDay(new Date("2026-12-05T03:30:00Z"))).toBe("2026-12-04");
     // 12:30am Eastern on the 5th.
     expect(leagueDay(new Date("2026-12-05T05:30:00Z"))).toBe("2026-12-05");
+  });
+});
+
+describe("syncReference", () => {
+  it("syncs teams and players, and gives the players on our list their corrected position", async () => {
+    const { provider } = fakeProvider();
+    const result = await syncReference(db, provider, { "Devon Sample": "F-C" });
+
+    expect(result.teams.created).toBe(2);
+    expect(result.players.created).toBe(3);
+    const rows = await db
+      .select({ name: players.fullName, corrected: players.correctedPosition })
+      .from(players)
+      .orderBy(players.fullName);
+    expect(rows).toEqual([
+      { name: "Devon Sample", corrected: "F-C" },
+      { name: "Rory Example", corrected: null },
+      { name: "Sam Fixture", corrected: null },
+    ]);
   });
 });
 

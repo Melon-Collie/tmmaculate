@@ -77,7 +77,7 @@ function PositionsForm({
   onDone: () => void;
 }) {
   const queryClient = useQueryClient();
-  const { player, sourcePositions, positionsSet } = detail;
+  const { player, defaultPositions, positionsSet } = detail;
   const [chosen, setChosen] = useState<Position[]>(player.positions);
   const save = useMutation({
     mutationFn: (positions: Position[] | null) => api.setPositions(leagueId, player.id, positions),
@@ -132,7 +132,7 @@ function PositionsForm({
               disabled={save.isPending}
               onClick={() => save.mutate(null)}
             >
-              Go back to {sourcePositions.length > 0 ? sourcePositions.join("/") : "none"}
+              Go back to {defaultPositions.length > 0 ? defaultPositions.join("/") : "none"}
             </button>
           ) : null}
           <button className="button" type="button" onClick={onDone}>
@@ -201,10 +201,10 @@ export function PlayerPage() {
       <p className="muted">{facts}</p>
       {detail.data.positionsSet ? (
         <p className="muted">
-          His positions here were set by the commissioner. The data source says{" "}
-          {detail.data.sourcePositions.length > 0
-            ? detail.data.sourcePositions.join("/")
-            : "nothing"}
+          His positions here were set by the commissioner. Otherwise he would{" "}
+          {detail.data.defaultPositions.length > 0
+            ? `be ${detail.data.defaultPositions.join("/")}`
+            : "have none"}
           .
         </p>
       ) : null}

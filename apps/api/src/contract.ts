@@ -311,8 +311,8 @@ export interface PlayerSeason {
 export interface PlayerDetail {
   /** As in the league's list of players, with `projection` and `claimRunsAt` filled in. */
   player: LeaguePlayer;
-  /** The positions his data source gives him, whatever the league goes by. */
-  sourcePositions: Position[];
+  /** The positions he has in a league whose commissioner has not changed them. */
+  defaultPositions: Position[];
   /** True when the league's commissioner gave him his positions in place of those. */
   positionsSet: boolean;
   jersey: string | null;
