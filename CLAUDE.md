@@ -29,8 +29,9 @@ and `CONTRIBUTING.md` for conventions.
   (the table), `bracket.ts` (playoff pairings and tiebreaks, by seed),
   `playoffs.ts` (seeding and making each round when a week closes),
   `matchups.ts` (the schedule, matchups and standings as the API gives them),
-  `players.ts` (every NBA player as a league sees him), `draft.ts` (the
-  draft's rules), `drafting.ts` (its clock: making the picks that are due),
+  `players.ts` (every NBA player as a league sees him, and one player's
+  games), `draft.ts` (the draft's rules),
+  `drafting.ts` (its clock: making the picks that are due),
   `draftpicks.ts` (whose turn a pick is and what an automatic pick takes),
   `seasons.ts` (which season a league is, and its other seasons),
   `trades.ts` (offering, accepting and reviewing trades), `trading.ts`
@@ -70,8 +71,9 @@ and `CONTRIBUTING.md` for conventions.
   proxy prefix in a cloud session).
 - `apps/web`: React and Vite single-page app. React Router (declarative) and
   TanStack Query; `src/api.ts` is the only place that calls `fetch`, and
-  `src/pages/` has one file per screen. `src/feed.tsx` is the feed as both
-  the league page and its own page show it. `src/live.tsx` wraps every page
+  `src/pages/` has one file per screen. A player's name is shown with
+  `PlayerName` (`src/players.tsx`), which links to his page. `src/feed.tsx`
+  is the feed as both the league page and its own page show it. `src/live.tsx` wraps every page
   of a league and loads again what the server says changed.
 - `deploy/`: what a server runs (`docs/deploy.md`). `setup.sh` installs it on
   a new machine, `compose.yaml` is the app behind Caddy with its database,

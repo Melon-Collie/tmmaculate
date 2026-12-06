@@ -69,6 +69,9 @@ Left for when they are needed:
 
 - Done: a player list per league with each player's fantasy points under the
   league's rules, searchable and filtered by position (G, F, C).
+- Done: a page for each player, reached from his name wherever it is shown:
+  who has him, his NBA team's next games, each game of a season with its
+  stats and fantasy points, and his regular seasons added up.
 - Done: add a free agent, drop a player, a roster size the commissioner sets,
   commissioner edits to any team, and a history of moves.
 - Done: lineups in the "lockout" style. A league sets its slots (guards,

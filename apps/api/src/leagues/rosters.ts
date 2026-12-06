@@ -2,6 +2,7 @@ import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type {
   LeaguePlayer,
   LeaguePlayerList,
+  PlayerDetail,
   Position,
   RosterMove,
   TeamRoster,
@@ -19,9 +20,10 @@ import { closeDueWeeks, settle } from "./closing.ts";
 import { draftOf, isDrafting, keepersOpen } from "./drafting.ts";
 import { rankProspects } from "./draftpicks.ts";
 import { moveItem } from "./feeditems.ts";
-import { allPlayers } from "./players.ts";
+import { allPlayers, playerDetail } from "./players.ts";
 import { isPromised, voidBrokenTrades } from "./trading.ts";
 import { putOnWaivers, takeOffWaivers, waiverClock } from "./waiverwire.ts";
+import { easternDay } from "./weeks.ts";
 
 export { toPosition } from "./positions.ts";
 
@@ -141,6 +143,36 @@ export function createRosterService(db: Db, now: () => Date = () => new Date()) 
               : (clock.claimRunsAt(player.id, at)?.toISOString() ?? null),
         })),
         total: matching.length,
+      };
+    },
+
+    /**
+     * One player: who has him, his seasons, the games of one of them (the
+     * latest when none is asked for) and what his NBA team plays next.
+     */
+    async player(
+      viewer: Viewer,
+      leagueId: number,
+      playerId: number,
+      query: { season?: number | undefined } = {},
+    ): Promise<PlayerDetail> {
+      const { league } = await requireMember(db, leagueId, viewer);
+      // A draft pick or a waiver claim that is due changes who has him.
+      const at = now();
+      await settle(db, league, at);
+      const detail = await playerDetail(db, leagueId, league.scoringRules, playerId, {
+        season: query.season,
+        today: easternDay(at),
+      });
+      if (!detail) throw new LeagueError("not_found", "No such player.");
+      if (detail.player.fantasyTeam || isDrafting(await draftOf(db, leagueId))) return detail;
+      const clock = await waiverClock(db, league);
+      return {
+        ...detail,
+        player: {
+          ...detail.player,
+          claimRunsAt: clock.claimRunsAt(playerId, at)?.toISOString() ?? null,
+        },
       };
     },
 

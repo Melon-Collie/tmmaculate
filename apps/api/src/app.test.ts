@@ -132,6 +132,7 @@ describe("routing", () => {
       "/api/v1/leagues/{leagueId}/next-season",
       "/api/v1/leagues/{leagueId}/picks",
       "/api/v1/leagues/{leagueId}/players",
+      "/api/v1/leagues/{leagueId}/players/{playerId}",
       "/api/v1/leagues/{leagueId}/schedule",
       "/api/v1/leagues/{leagueId}/scores",
       "/api/v1/leagues/{leagueId}/standings",

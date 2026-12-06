@@ -17,7 +17,7 @@ import {
   type Position,
 } from "../api.ts";
 import { useIsLive } from "../live.tsx";
-import { PlayerRow } from "../players.tsx";
+import { PlayerName, PlayerRow } from "../players.tsx";
 import { Choice, ErrorNote, Field, LoadFailed, Loading } from "../ui.tsx";
 import { useLeague } from "./LeaguePage.tsx";
 
@@ -690,7 +690,9 @@ function Picks({ draft }: { draft: Draft }) {
               {pick.round}.{pick.pick - (pick.round - 1) * draft.teams.length} · {pick.team.name}
               {pick.from ? ` (from ${pick.from.name})` : ""}
             </span>{" "}
-            <strong>{pick.player.name}</strong>
+            <strong>
+              <PlayerName player={pick.player} />
+            </strong>
             <span className="muted">
               {[pick.player.position, pick.player.nbaTeam]
                 .filter(Boolean)

@@ -5,9 +5,9 @@
 // The zod schemas in routes/ are what validate requests and produce the
 // OpenAPI document; the route handlers are typed against both, which keeps
 // the two in step.
-import type { ScoringRules } from "@tmmaculate/scoring";
+import type { ScoringRules, StatLine } from "@tmmaculate/scoring";
 
-export type { ScoringRules };
+export type { ScoringRules, StatLine };
 
 export type ErrorCode =
   | "invalid_request"
@@ -248,6 +248,83 @@ export interface LeaguePlayerList {
   players: LeaguePlayer[];
   /** How many players match, of which `players` is one page. */
   total: number;
+}
+
+/** How far an NBA game has got. */
+export type GameStatus = "scheduled" | "live" | "final" | "postponed" | "cancelled";
+
+/**
+ * What kind of NBA game it is. Only "regular" games count toward a player's
+ * season totals. The cup final is apart because the NBA does not count it
+ * as a regular season game.
+ */
+export type GameStage = "preseason" | "regular" | "cup_final" | "play_in" | "playoffs";
+
+/** An NBA game from one player's side: a game his team has yet to play. */
+export interface PlayerGame {
+  id: number;
+  /** The game day, `YYYY-MM-DD`, US Eastern. */
+  day: string;
+  startsAt: string;
+  /** The other team's abbreviation. */
+  opponent: string;
+  /** Whether the player's team is at home. */
+  home: boolean;
+  stage: GameStage;
+  status: GameStatus;
+}
+
+/** A game the player was in the box score of, and what he did in it. */
+export interface PlayerGameLine extends PlayerGame {
+  /** The score of the team he played for. Null when the game has none. */
+  teamScore: number | null;
+  opponentScore: number | null;
+  /** False when he was listed for the game and did not play. */
+  played: boolean;
+  /** Null when the data source does not say. */
+  minutes: number | null;
+  /** His counting stats. A category that is left out is 0. */
+  stats: StatLine;
+  /** What the game is worth under this league's scoring rules. 0 when he did not play. */
+  fantasyPoints: number;
+}
+
+/** One of a player's regular seasons, added up. */
+export interface PlayerSeason {
+  /** The year the season ends in: 2027 for 2026-27. */
+  season: number;
+  gamesPlayed: number;
+  /** Minutes in the games played. */
+  minutes: number;
+  /** His stats in those games, summed. */
+  totals: StatLine;
+  /** Under this league's scoring rules. */
+  fantasyPoints: number;
+  /** To one decimal place. Null when he played no game. */
+  fantasyPointsPerGame: number | null;
+}
+
+/** Everything about one NBA player, as a league sees him. */
+export interface PlayerDetail {
+  /** As in the league's list of players, with `projection` and `claimRunsAt` filled in. */
+  player: LeaguePlayer;
+  jersey: string | null;
+  /** What the injury report says about him. Null when he is not on it. */
+  injury: {
+    status: InjuryStatus;
+    /** The data source's own note. */
+    comment: string | null;
+    /** The day he is expected back, `YYYY-MM-DD`, when the source gives one. */
+    expectedReturn: string | null;
+  } | null;
+  /** The regular seasons he was in a box score of, newest first. */
+  seasons: PlayerSeason[];
+  /** The season `games` is of: the one asked for, or the latest there is. Null with no NBA games at all. */
+  season: number | null;
+  /** That season's games he was in the box score of, of every kind, newest first. */
+  games: PlayerGameLine[];
+  /** His NBA team's next games, soonest first. Empty when he has no team. */
+  upcoming: PlayerGame[];
 }
 
 /** One team in a league and the players on it. */

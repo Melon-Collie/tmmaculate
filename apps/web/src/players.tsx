@@ -1,6 +1,21 @@
 // How an NBA player is shown in a list, wherever one appears.
 import type { ReactNode } from "react";
+import { Link, useParams } from "react-router";
 import type { LeaguePlayer } from "./api.ts";
+
+/**
+ * A player's name, as the link to his page in the league whose pages this is
+ * shown on.
+ */
+export function PlayerName({ player }: { player: { id: number; name: string } }) {
+  const { leagueId } = useParams();
+  if (!leagueId) return <>{player.name}</>;
+  return (
+    <Link className="player-name" to={`/leagues/${leagueId}/players/${player.id}`}>
+      {player.name}
+    </Link>
+  );
+}
 
 export const INJURY_LABELS: Record<NonNullable<LeaguePlayer["injury"]>, string> = {
   out: "Out",
@@ -43,7 +58,9 @@ export function PlayerRow({
     <li>
       <div className="row">
         <div>
-          <strong>{player.name}</strong>
+          <strong>
+            <PlayerName player={player} />
+          </strong>
           <span className="muted">
             {facts}
             {player.injury ? (

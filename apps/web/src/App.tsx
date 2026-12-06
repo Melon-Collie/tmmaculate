@@ -14,6 +14,7 @@ import { LineupPage } from "./pages/LineupPage.tsx";
 import { MatchupPage } from "./pages/MatchupPage.tsx";
 import { NewLeague } from "./pages/NewLeague.tsx";
 import { NewTrade } from "./pages/NewTrade.tsx";
+import { PlayerPage } from "./pages/PlayerPage.tsx";
 import { Players } from "./pages/Players.tsx";
 import { ResetPassword } from "./pages/ResetPassword.tsx";
 import { SchedulePage } from "./pages/SchedulePage.tsx";
@@ -114,6 +115,7 @@ export function App() {
             <Route index element={<LeaguePage />} />
             <Route path="settings" element={<LeagueSettings />} />
             <Route path="players" element={<Players />} />
+            <Route path="players/:playerId" element={<PlayerPage />} />
             <Route path="schedule" element={<SchedulePage />} />
             <Route path="draft" element={<DraftPage />} />
             <Route path="trades" element={<TradesPage />} />

@@ -20,6 +20,7 @@ import {
 } from "./api.ts";
 import { formatPoints } from "./lineups.ts";
 import { weekName } from "./matchups.tsx";
+import { PlayerName } from "./players.tsx";
 import { TradeSides } from "./trades.tsx";
 import { ErrorNote, Loading } from "./ui.tsx";
 
@@ -261,12 +262,17 @@ function Subject({ leagueId, item }: { leagueId: number; item: FeedItem }) {
           ) : (
             <Link to={`${league}/teams/${team.id}`}>{team.name}</Link>
           )}{" "}
-          {MOVE_VERBS[kind]} <strong>{player.name}</strong>
+          {MOVE_VERBS[kind]}{" "}
+          <strong>
+            <PlayerName player={player} />
+          </strong>
           {bid === null ? "" : ` for $${bid}`}
           {dropped ? (
             <>
               {" and dropped "}
-              <strong>{dropped.name}</strong>
+              <strong>
+                <PlayerName player={dropped} />
+              </strong>
             </>
           ) : null}
           {byCommissioner ? <span className="muted"> · by the commissioner</span> : null}

@@ -25,6 +25,7 @@ import type {
   Matchup,
   MatchupDetail,
   Me,
+  PlayerDetail,
   TeamLineup,
   TeamRoster,
   Trade,
@@ -1169,6 +1170,246 @@ describe("the players page", () => {
       request: "POST /api/v1/leagues/7/teams/2/players",
       body: { playerId: 11 },
     });
+  });
+});
+
+describe("a player's page", () => {
+  const game = (id: number, day: string, more: Partial<PlayerDetail["games"][number]> = {}) => ({
+    id,
+    day,
+    startsAt: `${day}T23:30:00.000Z`,
+    opponent: "DET",
+    home: true,
+    stage: "regular" as const,
+    status: "final" as const,
+    teamScore: 101,
+    opponentScore: 99,
+    played: true,
+    minutes: 34,
+    stats: {
+      points: 30,
+      rebounds: 5,
+      assists: 7,
+      steals: 2,
+      threePointersMade: 4,
+      fieldGoalsMade: 11,
+      fieldGoalsAttempted: 20,
+      freeThrowsMade: 4,
+      freeThrowsAttempted: 5,
+    },
+    fantasyPoints: 36,
+    ...more,
+  });
+  const detail = (changes: Partial<PlayerDetail> = {}): PlayerDetail => ({
+    player: { ...SAM, projection: { pointsPerGame: 43.5, games: 3 } },
+    jersey: "7",
+    injury: null,
+    seasons: [
+      {
+        season: 2027,
+        gamesPlayed: 2,
+        minutes: 65,
+        totals: { points: 50, rebounds: 9 },
+        fantasyPoints: 50,
+        fantasyPointsPerGame: 25,
+      },
+      {
+        season: 2026,
+        gamesPlayed: 1,
+        minutes: 30,
+        totals: { points: 99 },
+        fantasyPoints: 99,
+        fantasyPointsPerGame: 99,
+      },
+    ],
+    season: 2027,
+    games: [
+      game(31, "2027-04-20", { stage: "playoffs", home: false, teamScore: 90, opponentScore: 95 }),
+      game(30, "2026-11-02", { played: false, minutes: 0, stats: {}, fantasyPoints: 0 }),
+      game(29, "2026-10-25"),
+    ],
+    upcoming: [
+      {
+        id: 40,
+        day: "2026-12-07",
+        startsAt: "2026-12-08T00:30:00.000Z",
+        opponent: "NYK",
+        home: false,
+        stage: "regular",
+        status: "scheduled",
+      },
+    ],
+    ...changes,
+  });
+  const answers = (page: () => PlayerDetail) => ({
+    "GET /api/v1/me": () => Response.json(BEN),
+    "GET /api/v1/leagues/7": () => Response.json(LEAGUE),
+    "GET /api/v1/leagues/7/players/11": () => Response.json(page()),
+  });
+  const cells = (row: HTMLElement | undefined) =>
+    within(row as HTMLElement)
+      .getAllByRole("cell")
+      .map((cell) => cell.textContent);
+
+  it("shows who he is, what is next, his games and his seasons", async () => {
+    open("/leagues/7/players/11", answers(detail));
+
+    expect(await screen.findByRole("heading", { name: "Sam Fixture" })).toBeDefined();
+    expect(screen.getByText("BOS · G · #7")).toBeDefined();
+    expect(
+      screen.getByText(
+        "25.0 fantasy points a game this season, 50.0 in 2 games. Projected 43.5 a game.",
+      ),
+    ).toBeDefined();
+
+    const next = within(screen.getByRole("table", { name: "Next games" })).getAllByRole("row");
+    expect(next).toHaveLength(1);
+    expect(next[0]?.textContent).toContain("Mon, Dec 7");
+    expect(next[0]?.textContent).toContain("@ NYK");
+
+    const games = within(screen.getByRole("table", { name: "Games" })).getAllByRole("row");
+    // The heading row, then the newest game first.
+    expect(games).toHaveLength(4);
+    expect(within(games[1] as HTMLElement).getByRole("rowheader").textContent).toBe("Apr 20");
+    expect(cells(games[1]).slice(0, 2)).toEqual(["@ DET · Playoffs", "L 90-95"]);
+    expect(cells(games[2])).toEqual(["vs DET", "W 101-99", "Did not play"]);
+    expect(cells(games[3])).toEqual([
+      "vs DET",
+      "W 101-99",
+      "36.0",
+      "34",
+      "30",
+      "5",
+      "7",
+      "2",
+      // Nothing was said about blocks or turnovers, which is none.
+      "0",
+      "0",
+      "4",
+      "11-20",
+      "4-5",
+    ]);
+
+    const seasons = within(screen.getByRole("table", { name: "Seasons" })).getAllByRole("row");
+    expect(within(seasons[1] as HTMLElement).getByRole("rowheader").textContent).toBe("2026-27");
+    // His fantasy points a game and in all, then averages over his two games.
+    expect(cells(seasons[1]).slice(0, 6)).toEqual(["2", "25.0", "50.0", "32.5", "25.0", "4.5"]);
+    expect(within(seasons[2] as HTMLElement).getByRole("rowheader").textContent).toBe("2025-26");
+  });
+
+  it("lists another season's games when one is chosen", async () => {
+    const { user } = open("/leagues/7/players/11", {
+      ...answers(detail),
+      "GET /api/v1/leagues/7/players/11?season=2026": () =>
+        Response.json(detail({ season: 2026, games: [game(20, "2025-11-02")] })),
+    });
+
+    await user.selectOptions(await screen.findByLabelText("Season"), "2025-26");
+
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole("table", { name: "Games" })).getAllByRole("rowheader"),
+      ).toHaveLength(1),
+    );
+    expect((screen.getByLabelText("Season") as HTMLSelectElement).value).toBe("2026");
+  });
+
+  it("says who has him, or how to get him", async () => {
+    open(
+      "/leagues/7/players/11",
+      answers(() => detail({ player: KIT })),
+    );
+    expect((await screen.findByRole("link", { name: "Airballs" })).getAttribute("href")).toBe(
+      "/leagues/7/teams/2",
+    );
+    cleanup();
+
+    const { user } = open("/leagues/7/players/11", {
+      ...answers(detail),
+      "GET /api/v1/leagues/7/players?availability=available&sort=points&limit=50&offset=0&search=Sam+Fixture":
+        () => Response.json({ players: [SAM], total: 1 }),
+    });
+    expect(await screen.findByText(/^Free agent/)).toBeDefined();
+    // The list of players opens with him searched for.
+    await user.click(screen.getByRole("link", { name: "Add him from the players list" }));
+    expect(await screen.findByRole("button", { name: "Add Sam Fixture" })).toBeDefined();
+    expect((screen.getByLabelText("Search by name") as HTMLInputElement).value).toBe("Sam Fixture");
+    cleanup();
+
+    open("/leagues/7/players/11", {
+      ...answers(() => detail({ player: { ...SAM, claimRunsAt: "2026-12-09T13:00:00.000Z" } })),
+      "GET /api/v1/leagues/7": () => Response.json({ ...LEAGUE, waivers: "rolling" }),
+    });
+    expect(await screen.findByText(/^On waivers: claims for him are settled /)).toBeDefined();
+    expect(screen.getByRole("link", { name: "Claim him from the players list" })).toBeDefined();
+  });
+
+  it("shows what the injury report says, and a player with no team or games", async () => {
+    open(
+      "/leagues/7/players/11",
+      answers(() =>
+        detail({
+          player: { ...RORY, nbaTeam: null },
+          jersey: null,
+          injury: { status: "day_to_day", comment: "Sore knee.", expectedReturn: "2026-12-10" },
+          seasons: [],
+          games: [],
+          upcoming: [],
+        }),
+      ),
+    );
+
+    expect(await screen.findByText("Day-to-day")).toBeDefined();
+    expect(screen.getByText(/expected back Dec 10/)).toBeDefined();
+    expect(screen.getByText(/Sore knee\./)).toBeDefined();
+    expect(screen.getByText("No games yet this season.")).toBeDefined();
+    expect(screen.getByText("He is on no NBA team.")).toBeDefined();
+    expect(screen.getByText("No games in 2026-27.")).toBeDefined();
+    expect(screen.queryByRole("heading", { name: "Seasons" })).toBeNull();
+  });
+
+  it("says so when there is no such player", async () => {
+    open("/leagues/7/players/11", {
+      ...answers(detail),
+      "GET /api/v1/leagues/7/players/11": () =>
+        Response.json(
+          { error: { code: "not_found", message: "No such player." } },
+          { status: 404 },
+        ),
+    });
+    expect(await screen.findByRole("heading", { name: "Not found" })).toBeDefined();
+    expect(screen.getByText("No such player.")).toBeDefined();
+  });
+
+  it("is where a player's name leads from a list", async () => {
+    const { user } = open("/leagues/7/players", {
+      ...answers(detail),
+      [FREE_AGENTS]: () => Response.json({ players: [SAM, RORY], total: 2 }),
+    });
+
+    await user.click(await screen.findByRole("link", { name: "Sam Fixture" }));
+
+    expect(address()).toBe("/leagues/7/players/11");
+    expect(await screen.findByRole("heading", { name: "Sam Fixture" })).toBeDefined();
+    await user.click(screen.getByRole("link", { name: "← Players" }));
+    expect(address()).toBe("/leagues/7/players");
+  });
+
+  it("loads again when the server says the stats changed", async () => {
+    live();
+    let points = 36;
+    open(
+      "/leagues/7/players/11",
+      answers(() =>
+        detail({ games: [game(29, "2026-10-25", { status: "live", fantasyPoints: points })] }),
+      ),
+    );
+    expect(await screen.findByText("36.0")).toBeDefined();
+    expect(screen.getByText("Live 101-99")).toBeDefined();
+
+    points = 41.5;
+    FakeStream.only.change("stats");
+    expect(await screen.findByText("41.5")).toBeDefined();
   });
 });
 

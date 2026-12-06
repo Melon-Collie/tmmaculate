@@ -1,0 +1,280 @@
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { Link, useParams } from "react-router";
+import { api, type PlayerGame, type PlayerGameLine, type StatLine } from "../api.ts";
+import { describeDay, describeTime, formatPoints, monthDay } from "../lineups.ts";
+import { INJURY_LABELS } from "../players.tsx";
+import { seasonName } from "../seasons.ts";
+import { Choice, LoadFailed, Loading } from "../ui.tsx";
+import { runTime } from "../waivers.tsx";
+import { useLeague } from "./LeaguePage.tsx";
+
+/** The stats with a column of their own, in the order a box score has them. */
+const COLUMNS: { key: keyof StatLine; short: string; long: string }[] = [
+  { key: "points", short: "PTS", long: "Points" },
+  { key: "rebounds", short: "REB", long: "Rebounds" },
+  { key: "assists", short: "AST", long: "Assists" },
+  { key: "steals", short: "STL", long: "Steals" },
+  { key: "blocks", short: "BLK", long: "Blocks" },
+  { key: "turnovers", short: "TO", long: "Turnovers" },
+  { key: "threePointersMade", short: "3PM", long: "Three-pointers made" },
+];
+
+const STAGES: Record<PlayerGame["stage"], string> = {
+  preseason: "Preseason",
+  regular: "",
+  cup_final: "Cup final",
+  play_in: "Play-in",
+  playoffs: "Playoffs",
+};
+
+/** "vs DET" or "@ BOS", and what kind of game when it is not an ordinary one. */
+const versus = (game: PlayerGame) =>
+  `${game.home ? "vs" : "@"} ${game.opponent}${STAGES[game.stage] ? ` · ${STAGES[game.stage]}` : ""}`;
+
+/** "W 101-99", "Live 50-48", or nothing for a game without a score. */
+function result(game: PlayerGameLine): string {
+  if (game.teamScore === null || game.opponentScore === null) {
+    return game.status === "live" ? "Live" : "";
+  }
+  const score = `${game.teamScore}-${game.opponentScore}`;
+  if (game.status === "live") return `Live ${score}`;
+  if (game.status !== "final" || game.teamScore === game.opponentScore) return score;
+  return `${game.teamScore > game.opponentScore ? "W" : "L"} ${score}`;
+}
+
+const made = (stats: StatLine, makes: keyof StatLine, tries: keyof StatLine) =>
+  `${stats[makes] ?? 0}-${stats[tries] ?? 0}`;
+
+const Heading = ({ short, long }: { short: string; long: string }) => (
+  <th scope="col">
+    <abbr title={long}>{short}</abbr>
+  </th>
+);
+
+/**
+ * One NBA player: who has him in this league, what his team plays next, his
+ * games one by one and his seasons added up.
+ */
+export function PlayerPage() {
+  const leagueId = Number(useParams().leagueId);
+  const playerId = Number(useParams().playerId);
+  const league = useLeague(leagueId);
+  // The season whose games are listed. The latest one until another is chosen.
+  const [season, setSeason] = useState<number>();
+  const detail = useQuery({
+    queryKey: ["league", leagueId, "player", playerId, season ?? "latest"],
+    queryFn: () => api.player(leagueId, playerId, season),
+    placeholderData: keepPreviousData,
+    retry: false,
+  });
+
+  const error = league.error ?? detail.error;
+  if (error) {
+    return (
+      <LoadFailed error={error}>
+        <p>
+          <Link to={`/leagues/${leagueId}/players`}>All players</Link>
+        </p>
+      </LoadFailed>
+    );
+  }
+  if (!league.data || !detail.data) return <Loading />;
+
+  const { player, jersey, injury, seasons, games, upcoming } = detail.data;
+  const shown = detail.data.season;
+  const facts = [
+    player.nbaTeam ?? "No NBA team",
+    player.position,
+    jersey ? `#${jersey}` : null,
+    player.keeper ? "Keeper" : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  // Every season he has games in, and the one on screen even if he has none in it.
+  const choices = [...new Set([...seasons.map((line) => line.season), ...(shown ? [shown] : [])])]
+    .sort((a, b) => b - a)
+    .map((year) => [String(year), seasonName(year)] as const);
+  const perGame = (total: number, gamesPlayed: number) => formatPoints(total / gamesPlayed);
+
+  return (
+    <>
+      <p>
+        <Link to={`/leagues/${leagueId}/players`}>← Players</Link>
+      </p>
+      <h1>{player.name}</h1>
+      <p className="muted">{facts}</p>
+
+      <p>
+        {player.fantasyTeam ? (
+          <>
+            On{" "}
+            <Link to={`/leagues/${leagueId}/teams/${player.fantasyTeam.id}`}>
+              {player.fantasyTeam.name}
+            </Link>
+          </>
+        ) : (
+          <>
+            {player.claimRunsAt === null
+              ? "Free agent"
+              : `${league.data.freeAgents === "claims" ? "By claim" : "On waivers"}: claims for him are settled ${runTime(player.claimRunsAt)}`}
+            {league.data.endedAt === null ? (
+              <>
+                {" · "}
+                <Link to={`/leagues/${leagueId}/players?search=${encodeURIComponent(player.name)}`}>
+                  {player.claimRunsAt === null ? "Add him" : "Claim him"} from the players list
+                </Link>
+              </>
+            ) : null}
+          </>
+        )}
+      </p>
+      {injury ? (
+        <p>
+          <span className="injury">{INJURY_LABELS[injury.status]}</span>
+          {injury.expectedReturn ? ` · expected back ${monthDay(injury.expectedReturn)}` : ""}
+          {injury.comment ? <span className="muted"> · {injury.comment}</span> : null}
+        </p>
+      ) : null}
+      <p>
+        {player.fantasyPointsPerGame === null
+          ? "No games yet this season."
+          : `${formatPoints(player.fantasyPointsPerGame)} fantasy points a game this season, ${formatPoints(player.fantasyPoints)} in ${player.gamesPlayed} ${player.gamesPlayed === 1 ? "game" : "games"}.`}
+        {player.projection
+          ? ` Projected ${formatPoints(player.projection.pointsPerGame)} a game.`
+          : ""}
+      </p>
+
+      <section aria-labelledby="next-heading">
+        <h2 id="next-heading">Next games</h2>
+        {upcoming.length === 0 ? (
+          <p className="muted">
+            {player.nbaTeam ? "No games on the schedule." : "He is on no NBA team."}
+          </p>
+        ) : (
+          <table aria-labelledby="next-heading">
+            <tbody>
+              {upcoming.map((game) => (
+                <tr key={game.id}>
+                  <th scope="row">{describeDay(game.day)}</th>
+                  <td>{versus(game)}</td>
+                  <td>{describeTime(game.startsAt)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+
+      <section aria-labelledby="games-heading">
+        <h2 id="games-heading">Games</h2>
+        {choices.length > 1 && shown !== null ? (
+          <Choice
+            label="Season"
+            value={String(shown)}
+            options={Object.fromEntries(choices)}
+            onChange={(year) => setSeason(Number(year))}
+          />
+        ) : null}
+        {games.length === 0 ? (
+          <p className="muted">
+            {shown === null ? "No games yet." : `No games in ${seasonName(shown)}.`}
+          </p>
+        ) : (
+          <div className="wide">
+            <table className="numbers" aria-labelledby="games-heading">
+              <thead>
+                <tr>
+                  <th scope="col">Date</th>
+                  <th scope="col">Game</th>
+                  <th scope="col">Result</th>
+                  <Heading short="FPTS" long="Fantasy points in this league" />
+                  <Heading short="MIN" long="Minutes" />
+                  {COLUMNS.map((column) => (
+                    <Heading key={column.key} short={column.short} long={column.long} />
+                  ))}
+                  <Heading short="FG" long="Field goals made and attempted" />
+                  <Heading short="FT" long="Free throws made and attempted" />
+                </tr>
+              </thead>
+              <tbody>
+                {games.map((game) => (
+                  <tr key={game.id}>
+                    <th scope="row">{monthDay(game.day)}</th>
+                    <td>{versus(game)}</td>
+                    <td>{result(game)}</td>
+                    {game.played ? (
+                      <>
+                        <td>
+                          <strong>{formatPoints(game.fantasyPoints)}</strong>
+                        </td>
+                        <td>{game.minutes ?? ""}</td>
+                        {COLUMNS.map((column) => (
+                          <td key={column.key}>{game.stats[column.key] ?? 0}</td>
+                        ))}
+                        <td>{made(game.stats, "fieldGoalsMade", "fieldGoalsAttempted")}</td>
+                        <td>{made(game.stats, "freeThrowsMade", "freeThrowsAttempted")}</td>
+                      </>
+                    ) : (
+                      <td className="muted" colSpan={COLUMNS.length + 4}>
+                        Did not play
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {seasons.length > 0 ? (
+        <section aria-labelledby="seasons-heading">
+          <h2 id="seasons-heading">Seasons</h2>
+          <div className="wide">
+            <table className="numbers" aria-labelledby="seasons-heading">
+              <thead>
+                <tr>
+                  <th scope="col">Season</th>
+                  <Heading short="GP" long="Games played" />
+                  <Heading short="FPTS" long="Fantasy points a game in this league" />
+                  <Heading short="Total" long="Fantasy points over the season" />
+                  <Heading short="MIN" long="Minutes" />
+                  {COLUMNS.map((column) => (
+                    <Heading key={column.key} short={column.short} long={column.long} />
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {seasons.map((line) => (
+                  <tr key={line.season}>
+                    <th scope="row">{seasonName(line.season)}</th>
+                    <td>{line.gamesPlayed}</td>
+                    <td>
+                      <strong>
+                        {line.fantasyPointsPerGame === null
+                          ? ""
+                          : formatPoints(line.fantasyPointsPerGame)}
+                      </strong>
+                    </td>
+                    <td>{formatPoints(line.fantasyPoints)}</td>
+                    <td>{perGame(line.minutes, line.gamesPlayed)}</td>
+                    {COLUMNS.map((column) => (
+                      <td key={column.key}>
+                        {perGame(line.totals[column.key] ?? 0, line.gamesPlayed)}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="muted">
+            Regular season games only, and averages over the games he played. Fantasy points are
+            under this league's scoring rules.
+          </p>
+        </section>
+      ) : null}
+    </>
+  );
+}

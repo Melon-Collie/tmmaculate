@@ -5,7 +5,14 @@ import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "./app.ts";
 import { createAuth } from "./auth.ts";
-import type { League, LeaguePlayer, LeaguePlayerList, RosterMove, TeamRoster } from "./contract.ts";
+import type {
+  League,
+  LeaguePlayer,
+  LeaguePlayerList,
+  PlayerDetail,
+  RosterMove,
+  TeamRoster,
+} from "./contract.ts";
 import { createDb } from "./db/client.ts";
 import { games, playerGameStats, playerInjuries, players, teams } from "./db/schema.ts";
 import { loadEnv } from "./env.ts";
@@ -17,6 +24,7 @@ import { createRosterService, toPosition } from "./leagues/rosters.ts";
 import { createLeagueService } from "./leagues/service.ts";
 import { createTradeService } from "./leagues/trades.ts";
 import { createWaiverService } from "./leagues/waivers.ts";
+import { easternDay } from "./leagues/weeks.ts";
 import { createLiveService } from "./live/index.ts";
 import { MIGRATIONS_DIR } from "./paths.ts";
 import { TEST_ORIGIN, testBrowser } from "./testing.ts";
@@ -189,6 +197,8 @@ const add = (user: Browser, team: string, playerId: number) =>
 const listed = async (user: Browser, path: string) =>
   (await (await user.get(path)).json()) as LeaguePlayerList;
 const names = (list: { players: LeaguePlayer[] }) => list.players.map((player) => player.name);
+const detailOf = async (user: Browser, path: string) =>
+  (await (await user.get(path)).json()) as PlayerDetail;
 const errorOf = async (res: Response) =>
   ((await res.json()) as { error: { code: string; message: string } }).error;
 
@@ -371,6 +381,12 @@ describe("the player list", () => {
     const hundredths = lines.reduce((sum, l) => sum + Math.round(scoreStatLine(l, rules) * 100), 0);
     expect(lee?.gamesPlayed).toBe(12);
     expect(lee?.fantasyPoints).toBe(hundredths / 100);
+    // His own page adds the season up a third way, and lists the games.
+    const page = await detailOf(ana, `${base}/players/${nba.lee}`);
+    expect(page.seasons[0]).toMatchObject({ gamesPlayed: 12, fantasyPoints: hundredths / 100 });
+    expect(page.games.reduce((sum, game) => sum + Math.round(game.fantasyPoints * 100), 0)).toBe(
+      hundredths,
+    );
     // The made-up games do earn bonuses, or this would prove little.
     const plain = lines.reduce(
       (sum, l) => sum + Math.round(scoreStatLine(l, { ...rules, bonuses: [] }) * 100),
@@ -426,6 +442,209 @@ describe("the player list", () => {
     const cy = await signedUp("Cy");
     expect((await cy.get(`${base}/players`)).status).toBe(404);
     expect((await testBrowser(app).get(`${base}/players`)).status).toBe(401);
+  });
+});
+
+describe("a player's page", () => {
+  it("adds up his regular seasons and lists the latest one's games, newest first", async () => {
+    const { ana, base } = await leagueOfTwo();
+    const sam = await detailOf(ana, `${base}/players/${nba.sam}`);
+
+    expect(sam.player).toMatchObject({
+      id: nba.sam,
+      name: "Sam Fixture",
+      nbaTeam: "BOS",
+      fantasyTeam: null,
+      gamesPlayed: 2,
+      fantasyPoints: 50,
+      // Fifty points in two games that count three times, 99 in one that counts twice.
+      projection: { pointsPerGame: 43.5, games: 3 },
+    });
+    expect(sam.seasons).toEqual([
+      {
+        season: 2027,
+        gamesPlayed: 2,
+        minutes: 60,
+        totals: { points: 50 },
+        fantasyPoints: 50,
+        fantasyPointsPerGame: 25,
+      },
+      {
+        season: 2026,
+        gamesPlayed: 1,
+        minutes: 30,
+        totals: { points: 99 },
+        fantasyPoints: 99,
+        fantasyPointsPerGame: 99,
+      },
+    ]);
+    expect(sam.season).toBe(2027);
+    // Every kind of game is listed, though only the regular ones are added up.
+    expect(sam.games.map((game) => [game.day, game.stage, game.fantasyPoints])).toEqual([
+      ["2027-04-20", "playoffs", 99],
+      ["2026-11-02", "regular", 30],
+      ["2026-10-25", "regular", 20],
+      ["2026-10-05", "preseason", 99],
+    ]);
+    expect(sam.games[1]).toMatchObject({
+      opponent: "DET",
+      home: true,
+      status: "final",
+      played: true,
+      minutes: 30,
+      stats: { points: 30 },
+    });
+    expect(sam.jersey).toBeNull();
+    expect(sam.injury).toBeNull();
+  });
+
+  it("lists another season's games when asked", async () => {
+    const { ana, base } = await leagueOfTwo();
+    const sam = await detailOf(ana, `${base}/players/${nba.sam}?season=2026`);
+    expect(sam.season).toBe(2026);
+    expect(sam.games.map((game) => game.day)).toEqual(["2025-11-02"]);
+    // The seasons are the same whichever one is listed.
+    expect(sam.seasons.map((season) => season.season)).toEqual([2027, 2026]);
+
+    const none = await detailOf(ana, `${base}/players/${nba.sam}?season=2020`);
+    expect(none.season).toBe(2020);
+    expect(none.games).toEqual([]);
+  });
+
+  it("scores with the league's rules, and shows a game sat out and the other team's side", async () => {
+    await db.update(games).set({ homeScore: 101, awayScore: 99 });
+    await db
+      .update(playerInjuries)
+      .set({ comment: "Sore knee.", expectedReturn: "2026-12-10" })
+      .where(sql`${playerInjuries.playerId} = ${nba.rory}`);
+    await db.update(players).set({ jersey: "15" }).where(sql`${players.id} = ${nba.rory}`);
+    const { ana, base } = await leagueOfTwo({
+      scoringRules: { weights: { points: 0.5 }, bonuses: [] },
+    });
+    const rory = await detailOf(ana, `${base}/players/${nba.rory}`);
+
+    expect(rory.jersey).toBe("15");
+    expect(rory.injury).toEqual({
+      status: "day_to_day",
+      comment: "Sore knee.",
+      expectedReturn: "2026-12-10",
+    });
+    expect(rory.seasons).toEqual([
+      {
+        season: 2027,
+        gamesPlayed: 1,
+        minutes: 30,
+        totals: { points: 12 },
+        fantasyPoints: 6,
+        fantasyPointsPerGame: 6,
+      },
+    ]);
+    expect(rory.games).toHaveLength(2);
+    expect(rory.games[0]).toMatchObject({ day: "2026-11-02", played: false, fantasyPoints: 0 });
+    // Detroit was the away team and lost by two.
+    expect(rory.games[1]).toMatchObject({
+      opponent: "BOS",
+      home: false,
+      teamScore: 99,
+      opponentScore: 101,
+      played: true,
+      fantasyPoints: 6,
+    });
+  });
+
+  it("lists his NBA team's next games, soonest first", async () => {
+    const [bos, det] = await db.select({ id: teams.id }).from(teams).orderBy(teams.id);
+    const [nyk] = await db
+      .insert(teams)
+      .values({ abbreviation: "NYK", location: "New York", name: "Knicks" })
+      .returning({ id: teams.id });
+    if (!bos || !det || !nyk) throw new Error("teams missing");
+    const inDays = (days: number) => new Date(Date.now() + days * 24 * 60 * 60 * 1000);
+    const coming = (
+      days: number,
+      homeTeamId: number,
+      awayTeamId: number,
+      status: "scheduled" | "postponed" = "scheduled",
+    ) => ({
+      season: 2027,
+      stage: "regular" as const,
+      gameDay: easternDay(inDays(days)),
+      startsAt: inDays(days),
+      status,
+      homeTeamId,
+      awayTeamId,
+    });
+    await db.insert(games).values([
+      coming(3, nyk.id, bos.id),
+      coming(1, bos.id, det.id),
+      // Not Boston's, and one that is off.
+      coming(2, det.id, nyk.id),
+      coming(4, bos.id, nyk.id, "postponed"),
+    ]);
+    const { ana, base } = await leagueOfTwo();
+
+    const sam = await detailOf(ana, `${base}/players/${nba.sam}`);
+    expect(sam.upcoming.map((game) => [game.opponent, game.home, game.status])).toEqual([
+      ["DET", true, "scheduled"],
+      ["NYK", false, "scheduled"],
+    ]);
+    expect(sam.upcoming[0]?.day).toBe(easternDay(inDays(1)));
+    // Games that have not been played are not among the ones he played.
+    expect(sam.games).toHaveLength(4);
+
+    const max = await detailOf(ana, `${base}/players/${nba.max}`);
+    expect(max.upcoming).toEqual([]);
+    expect(max.seasons).toEqual([]);
+    expect(max.player).toMatchObject({ nbaTeam: null, gamesPlayed: 0, projection: null });
+  });
+
+  it("stops at ten games to come", async () => {
+    const [bos, det] = await db.select({ id: teams.id }).from(teams).orderBy(teams.id);
+    if (!bos || !det) throw new Error("teams missing");
+    await db.insert(games).values(
+      Array.from({ length: 12 }, (_, i) => {
+        const startsAt = new Date(Date.now() + (i + 1) * 24 * 60 * 60 * 1000);
+        return {
+          season: 2027,
+          stage: "regular" as const,
+          gameDay: easternDay(startsAt),
+          startsAt,
+          status: "scheduled" as const,
+          homeTeamId: bos.id,
+          awayTeamId: det.id,
+        };
+      }),
+    );
+    const { ana, base } = await leagueOfTwo();
+    expect((await detailOf(ana, `${base}/players/${nba.kit}`)).upcoming).toHaveLength(10);
+  });
+
+  it("says who has him, and when a claim for him would be settled", async () => {
+    const { ana, ben, base, anaTeam } = await leagueOfTwo();
+    await add(ana, anaTeam, nba.sam);
+    const held = await detailOf(ben, `${base}/players/${nba.sam}`);
+    expect(held.player.fantasyTeam).toMatchObject({ name: "Bricklayers" });
+    expect(held.player.claimRunsAt).toBeNull();
+
+    // Dropped, he is on waivers, as the list of players says too.
+    await ana.delete(`${anaTeam}/players/${nba.sam}`);
+    const dropped = await detailOf(ben, `${base}/players/${nba.sam}`);
+    const list = await listed(ben, `${base}/players?search=fixture`);
+    expect(dropped.player.fantasyTeam).toBeNull();
+    expect(dropped.player.claimRunsAt).not.toBeNull();
+    expect(dropped.player.claimRunsAt).toBe(list.players[0]?.claimRunsAt);
+  });
+
+  it("is only for people in the league, and only for players there are", async () => {
+    const { ana, base } = await leagueOfTwo();
+    const missing = await ana.get(`${base}/players/999999`);
+    expect(missing.status).toBe(404);
+    expect((await errorOf(missing)).message).toBe("No such player.");
+    expect((await ana.get(`${base}/players/${nba.sam}?season=soon`)).status).toBe(400);
+
+    const cy = await signedUp("Cy");
+    expect((await cy.get(`${base}/players/${nba.sam}`)).status).toBe(404);
+    expect((await testBrowser(app).get(`${base}/players/${nba.sam}`)).status).toBe(401);
   });
 });
 

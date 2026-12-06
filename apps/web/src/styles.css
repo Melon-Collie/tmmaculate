@@ -451,6 +451,32 @@ td {
   font-weight: 700;
 }
 
+/* A player's name where he is listed: a link to his page that reads as a name. */
+.player-name {
+  color: inherit;
+  text-decoration-color: var(--border);
+  text-underline-offset: 0.2em;
+}
+
+.player-name:hover,
+.player-name:focus-visible {
+  text-decoration-color: currentColor;
+}
+
+/* A table with more columns than a phone has room for scrolls sideways by itself. */
+.wide {
+  overflow-x: auto;
+}
+
+.numbers {
+  white-space: nowrap;
+}
+
+.numbers th,
+.numbers td {
+  padding-right: 0.9rem;
+}
+
 .standings {
   width: 100%;
 }

@@ -1,8 +1,22 @@
 // The NBA's players as one league sees them: who has whom, and what each is
 // worth under the league's scoring rules.
-import { NBA_STAT_KEYS, type ScoringRules, type StatLine, scoreTotals } from "@tmmaculate/scoring";
-import { and, eq, sql } from "drizzle-orm";
-import type { LeaguePlayer } from "../contract.ts";
+import {
+  earnsBonus,
+  NBA_STAT_KEYS,
+  type ScoringRules,
+  type StatLine,
+  scoreStatLine,
+  scoreTotals,
+} from "@tmmaculate/scoring";
+import { and, asc, desc, eq, gte, max, or, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
+import type {
+  LeaguePlayer,
+  PlayerDetail,
+  PlayerGame,
+  PlayerGameLine,
+  PlayerSeason,
+} from "../contract.ts";
 import type { Db, Tx } from "../db/client.ts";
 import {
   fantasyTeams,
@@ -23,7 +37,7 @@ import { toPosition } from "./positions.ts";
  * counted here, where the games are, with the same test as `earnsBonus` in
  * the scoring package.
  */
-async function seasonTotals(tx: Db | Tx, rules: ScoringRules, seasons: number) {
+async function seasonTotals(tx: Db | Tx, rules: ScoringRules, seasons: number, only?: number) {
   const stat = (key: string) => sql`(${playerGameStats.stats}->>${key})::int`;
   const sums = NBA_STAT_KEYS.map(
     (key) => sql`coalesce(sum(${stat(key)}), 0)::int as ${sql.identifier(key)}`,
@@ -50,6 +64,7 @@ async function seasonTotals(tx: Db | Tx, rules: ScoringRules, seasons: number) {
     join ${games} on ${games.id} = ${playerGameStats.gameId}
     where ${games.stage} = 'regular'
       and ${games.season} > ${latest} - ${seasons}::int
+      ${only === undefined ? sql`` : sql`and ${playerGameStats.playerId} = ${only}::int`}
     group by ${playerGameStats.playerId}, ${games.season}
   `);
   const byPlayer = new Map<number, SeasonLine[]>();
@@ -70,15 +85,15 @@ async function seasonTotals(tx: Db | Tx, rules: ScoringRules, seasons: number) {
 }
 
 /**
- * Every player as this league sees them, unsorted. Projections take three
- * seasons of games to work out and not one, so they are only filled in when
- * asked for.
+ * Every player as this league sees them, unsorted, or `only` the one with
+ * that id. Projections take three seasons of games to work out and not one,
+ * so they are only filled in when asked for.
  */
 export async function allPlayers(
   tx: Db | Tx,
   leagueId: number,
   rules: ScoringRules,
-  { projected = false } = {},
+  { projected = false, only }: { projected?: boolean; only?: number } = {},
 ): Promise<LeaguePlayer[]> {
   const [rows, totals] = await Promise.all([
     tx
@@ -99,8 +114,9 @@ export async function allPlayers(
         rosterPlayers,
         and(eq(rosterPlayers.playerId, players.id), eq(rosterPlayers.leagueId, leagueId)),
       )
-      .leftJoin(fantasyTeams, eq(fantasyTeams.id, rosterPlayers.teamId)),
-    seasonTotals(tx, rules, projected ? SEASON_WEIGHTS.length : 1),
+      .leftJoin(fantasyTeams, eq(fantasyTeams.id, rosterPlayers.teamId))
+      .where(only === undefined ? undefined : eq(players.id, only)),
+    seasonTotals(tx, rules, projected ? SEASON_WEIGHTS.length : 1, only),
   ]);
 
   return rows.map((row) => {
@@ -127,4 +143,183 @@ export async function allPlayers(
       claimRunsAt: null,
     };
   });
+}
+
+const homeTeam = alias(teams, "home_team");
+const awayTeam = alias(teams, "away_team");
+
+const gameColumns = {
+  id: games.id,
+  season: games.season,
+  stage: games.stage,
+  status: games.status,
+  day: games.gameDay,
+  startsAt: games.startsAt,
+  homeTeamId: games.homeTeamId,
+  homeScore: games.homeScore,
+  awayScore: games.awayScore,
+  home: homeTeam.abbreviation,
+  away: awayTeam.abbreviation,
+};
+
+/** How many of his team's next games a player's page lists. */
+const UPCOMING_GAMES = 10;
+
+/** A game as the players of one of its teams see it. */
+function fromSide(
+  game: {
+    id: number;
+    stage: PlayerGame["stage"];
+    status: PlayerGame["status"];
+    day: string;
+    startsAt: Date;
+    homeTeamId: number;
+    home: string;
+    away: string;
+  },
+  nbaTeamId: number,
+): PlayerGame {
+  const home = game.homeTeamId === nbaTeamId;
+  return {
+    id: game.id,
+    day: game.day,
+    startsAt: game.startsAt.toISOString(),
+    opponent: home ? game.away : game.home,
+    home,
+    stage: game.stage,
+    status: game.status,
+  };
+}
+
+/**
+ * One player and his games: every regular season he has a stat line in,
+ * added up, the games of one season line by line, and what his NBA team
+ * plays next. `season` is the one to list the games of, the latest there is
+ * when left out, and `today` the game day it is. Null when there is no such
+ * player.
+ */
+export async function playerDetail(
+  tx: Db | Tx,
+  leagueId: number,
+  rules: ScoringRules,
+  playerId: number,
+  { season, today }: { season?: number | undefined; today: string },
+): Promise<PlayerDetail | null> {
+  const [found, [extra], lines, [latest]] = await Promise.all([
+    allPlayers(tx, leagueId, rules, { projected: true, only: playerId }),
+    tx
+      .select({
+        jersey: players.jersey,
+        teamId: players.teamId,
+        comment: playerInjuries.comment,
+        expectedReturn: playerInjuries.expectedReturn,
+      })
+      .from(players)
+      .leftJoin(playerInjuries, eq(playerInjuries.playerId, players.id))
+      .where(eq(players.id, playerId)),
+    tx
+      .select({
+        ...gameColumns,
+        teamId: playerGameStats.teamId,
+        didNotPlay: playerGameStats.didNotPlay,
+        minutes: playerGameStats.minutes,
+        stats: playerGameStats.stats,
+      })
+      .from(playerGameStats)
+      .innerJoin(games, eq(games.id, playerGameStats.gameId))
+      .innerJoin(homeTeam, eq(homeTeam.id, games.homeTeamId))
+      .innerJoin(awayTeam, eq(awayTeam.id, games.awayTeamId))
+      .where(eq(playerGameStats.playerId, playerId))
+      .orderBy(desc(games.startsAt), desc(games.id)),
+    tx.select({ season: max(games.season) }).from(games),
+  ]);
+  const player = found[0];
+  if (!player || !extra) return null;
+
+  const bySeason = new Map<number, PlayerSeason & { earned: number[] }>();
+  for (const line of lines) {
+    if (line.stage !== "regular" || line.didNotPlay) continue;
+    const sum = bySeason.get(line.season) ?? {
+      season: line.season,
+      gamesPlayed: 0,
+      minutes: 0,
+      totals: {},
+      fantasyPoints: 0,
+      fantasyPointsPerGame: null,
+      earned: rules.bonuses.map(() => 0),
+    };
+    sum.gamesPlayed += 1;
+    sum.minutes += line.minutes ?? 0;
+    for (const key of NBA_STAT_KEYS) {
+      const value = line.stats[key];
+      if (value) sum.totals[key] = (sum.totals[key] ?? 0) + value;
+    }
+    rules.bonuses.forEach((bonus, index) => {
+      if (earnsBonus(line.stats, bonus)) sum.earned[index] = (sum.earned[index] ?? 0) + 1;
+    });
+    bySeason.set(line.season, sum);
+  }
+  const seasons = [...bySeason.values()]
+    .sort((a, b) => b.season - a.season)
+    .map(({ earned, ...sum }): PlayerSeason => {
+      // Added up the way the list of players adds a season up, so the two agree.
+      const fantasyPoints = scoreTotals(sum.totals, earned, rules);
+      return {
+        ...sum,
+        fantasyPoints,
+        fantasyPointsPerGame: Math.round((fantasyPoints / sum.gamesPlayed) * 10) / 10,
+      };
+    });
+
+  const shown = season ?? latest?.season ?? null;
+  const logged = lines
+    .filter((line) => line.season === shown)
+    .map((line): PlayerGameLine => {
+      const side = fromSide(line, line.teamId);
+      return {
+        ...side,
+        teamScore: side.home ? line.homeScore : line.awayScore,
+        opponentScore: side.home ? line.awayScore : line.homeScore,
+        played: !line.didNotPlay,
+        minutes: line.minutes,
+        stats: line.stats,
+        fantasyPoints: line.didNotPlay ? 0 : scoreStatLine(line.stats, rules),
+      };
+    });
+
+  const { teamId } = extra;
+  const upcoming =
+    teamId === null
+      ? []
+      : await tx
+          .select(gameColumns)
+          .from(games)
+          .innerJoin(homeTeam, eq(homeTeam.id, games.homeTeamId))
+          .innerJoin(awayTeam, eq(awayTeam.id, games.awayTeamId))
+          .where(
+            and(
+              or(eq(games.homeTeamId, teamId), eq(games.awayTeamId, teamId)),
+              eq(games.status, "scheduled"),
+              gte(games.gameDay, today),
+            ),
+          )
+          .orderBy(asc(games.startsAt), asc(games.id))
+          .limit(UPCOMING_GAMES);
+
+  return {
+    player,
+    jersey: extra.jersey,
+    injury:
+      player.injury === null
+        ? null
+        : {
+            status: player.injury,
+            comment: extra.comment,
+            expectedReturn: extra.expectedReturn,
+          },
+    seasons,
+    season: shown,
+    games: logged,
+    upcoming: teamId === null ? [] : upcoming.map((game) => fromSide(game, teamId)),
+  };
 }
