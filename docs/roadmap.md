@@ -43,8 +43,8 @@ Left for when they are needed:
 
 - Matching one provider's players to another's, so an installation can
   change provider without starting over.
-- Scores while games are on from balldontlie: finding out whether its stat
-  lines fill in during a game, and using its live box scores if they do not.
+- Measuring, on a game night, how far behind the broadcast balldontlie's
+  stat lines run.
 
 ## 3. Scoring
 

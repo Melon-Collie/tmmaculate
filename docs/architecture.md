@@ -574,9 +574,13 @@ follows from it:
   so a line with none is a player who did not play. A game does not carry
   its season type, so the play-in is asked for separately on April days, and
   a season's first and last day are the calendar's (October 1 to June 30),
-  not the provider's. Whether its stat lines fill in while a game is on, or
-  only once it ends, is not known yet; its GOAT plan ($39.99) has an endpoint
-  for live box scores that the adapter does not use.
+  not the provider's.
+- **Scores while games are on come from the same stat lines.** balldontlie's
+  documentation says they are "realtime for in-progress games", on ALL-STAR,
+  so the live job asks for each game's lines as it does for ESPN. Its GOAT
+  plan ($39.99) has a "live box scores" endpoint that returns the whole day
+  in one request; the adapter does not need it. How far behind the
+  broadcast the lines run has not been measured.
 - **Changing provider on a database that has data makes every player twice.**
   Teams are matched by name; players are not matched at all yet. Choose
   before the first sync, or start from an empty database.
