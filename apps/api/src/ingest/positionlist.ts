@@ -33,12 +33,15 @@ export const POSITION_CORRECTIONS: Readonly<Record<string, string>> = {
   "Wendell Carter Jr.": "C",
 
   // Bigs who play both forward and center.
+  "Aaron Gordon": "F-C",
   "Bobby Portis": "F-C",
   "DaRon Holmes II": "F-C",
   "Dominick Barlow": "F-C",
   "Draymond Green": "F-C",
   "Drew Timme": "F-C",
+  "Giannis Antetokounmpo": "F-C",
   "Isaac Jones": "F-C",
+  "Jabari Smith Jr.": "F-C",
   "Jaylin Williams": "F-C",
   "Johni Broome": "F-C",
   "Jonathan Isaac": "F-C",
@@ -50,6 +53,7 @@ export const POSITION_CORRECTIONS: Readonly<Record<string, string>> = {
   "Mouhamed Gueye": "F-C",
   "Noah Clowney": "F-C",
   "Norchad Omier": "F-C",
+  "P.J. Washington": "F-C",
   "Paul Reed": "F-C",
   "Precious Achiuwa": "F-C",
   "Sandro Mamukelashvili": "F-C",
