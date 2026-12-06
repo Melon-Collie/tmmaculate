@@ -47,6 +47,10 @@ export const LeaguePlayerSchema = z
       .object({ id: z.number().int(), name: z.string() })
       .nullable()
       .openapi({ description: "The team in this league that has him. Null for a free agent." }),
+    keeper: z.boolean().openapi({
+      description:
+        "Before a draft, his team has marked him to keep through it; afterwards, he was kept. Always false for a free agent.",
+    }),
     gamesPlayed: z.number().int().openapi({
       description: "Regular season games he has played this season.",
     }),
@@ -66,6 +70,11 @@ export const LeaguePlayerSchema = z
         description:
           'What the draft ranks him by: his fantasy points per game over this regular season and the two before it, where a game counts three times, twice or once by how recent its season is. Null when he played in none of them, and in every list but the ones the draft uses: players sorted by "draft", and draft queues.',
       }),
+    claimRunsAt: z.string().nullable().openapi({
+      format: "date-time",
+      description:
+        "When a claim for him would be settled, for a player who can only be had by one: he is on waivers, or the league gives out all its free agents by claim. Null for a free agent the first team to add him gets, for a player on a team, and in lists that are not about who is free.",
+    }),
   })
   .openapi("LeaguePlayer");
 
@@ -77,6 +86,13 @@ const TeamRosterSchema = z
     owner: z.object({ id: z.string(), name: z.string() }),
     rosterSize: z.number().int().openapi({
       description: "The most players the league lets a team hold.",
+    }),
+    keepers: z.number().int().openapi({
+      description: "How many players the league lets a team keep going into a draft.",
+    }),
+    keepersOpen: z.boolean().openapi({
+      description:
+        "Whether keepers can be chosen now: the league has them and its draft has not started.",
     }),
     players: z.array(LeaguePlayerSchema).openapi({
       description: "Best first, by fantasy points this season.",
@@ -173,7 +189,7 @@ export function registerRosterRoutes(
       tags: ["rosters"],
       summary: "Add a free agent to a team",
       description:
-        "First come, first served. Your own team, or any team if you are the commissioner.",
+        "First come, first served. Your own team, or any team if you are the commissioner. A player whose `claimRunsAt` is set has to be claimed instead (see the waivers routes); the commissioner can still put one on someone else's team.",
       security: signedIn,
       middleware: [requireUser] as const,
       request: {
@@ -186,7 +202,9 @@ export function registerRosterRoutes(
         401: unauthenticated,
         403: notYours,
         404: errorResponse("No such league, team or player."),
-        409: errorResponse("The player is on a team already, or the roster is full."),
+        409: errorResponse(
+          "The player is on a team already, the roster is full, or he has to be claimed.",
+        ),
       },
     }),
     async (c) => {
@@ -198,12 +216,52 @@ export function registerRosterRoutes(
 
   app.openapi(
     createRoute({
+      method: "put",
+      path: "/api/v1/leagues/{leagueId}/teams/{teamId}/keepers",
+      tags: ["rosters"],
+      summary: "Choose a team's keepers",
+      description:
+        "Says which of the team's players it keeps through the league's next draft, replacing what it said before. Your own team, or any team if you are the commissioner, until the draft starts. When it starts, every other player on the team is released and can be drafted. A team that names nobody keeps its best players by projection, up to the league's limit; each player kept costs the team its last pick.",
+      security: signedIn,
+      middleware: [requireUser] as const,
+      request: {
+        params: z.object({ leagueId, teamId }),
+        body: body(
+          z
+            .object({
+              playerIds: z.array(z.number().int().positive()).max(30).openapi({
+                description: "Players on the team, at most as many as the league's `keepers`.",
+              }),
+            })
+            .openapi("Keepers"),
+        ),
+      },
+      responses: {
+        200: { description: "The team, with its keepers marked.", content: json(TeamRosterSchema) },
+        400: invalid,
+        401: unauthenticated,
+        403: notYours,
+        404: errorResponse("No such league or team, or a player is not on it."),
+        409: errorResponse(
+          "The league has no keepers, that is more than it allows, or its draft has started.",
+        ),
+      },
+    }),
+    async (c) => {
+      const { leagueId: league, teamId: team } = c.req.valid("param");
+      const { playerIds } = c.req.valid("json");
+      return c.json(await rosters.setKeepers(c.get("user"), league, team, playerIds), 200);
+    },
+  );
+
+  app.openapi(
+    createRoute({
       method: "delete",
       path: "/api/v1/leagues/{leagueId}/teams/{teamId}/players/{playerId}",
       tags: ["rosters"],
       summary: "Drop a player from a team",
       description:
-        "He becomes a free agent at once. Your own team, or any team if you are the commissioner.",
+        "He becomes a free agent at once. Your own team, or any team if you are the commissioner. A player in a trade that is agreed and has not gone through yet cannot be dropped; an offer with him in it that has no answer yet ends as void.",
       security: signedIn,
       middleware: [requireUser] as const,
       request: { params: z.object({ leagueId, teamId, playerId }) },
@@ -225,7 +283,7 @@ export function registerRosterRoutes(
       method: "get",
       path: "/api/v1/leagues/{leagueId}/moves",
       tags: ["rosters"],
-      summary: "The league's latest adds and drops",
+      summary: "The league's latest adds, drops and traded players",
       security: signedIn,
       middleware: [requireUser] as const,
       request: {
@@ -246,9 +304,19 @@ export function registerRosterRoutes(
                   z
                     .object({
                       id: z.number().int(),
-                      kind: z.enum(["add", "drop"]),
+                      kind: z.enum(["add", "drop", "trade", "claim"]).openapi({
+                        description: '"claim": the team won a waiver claim for him.',
+                      }),
+                      bid: z.number().int().nullable().openapi({
+                        description:
+                          "For a claim won with a bid: what the team paid. Null otherwise.",
+                      }),
                       teamName: z.string().openapi({
-                        description: "The team's name when the move was made.",
+                        description:
+                          "The team's name when the move was made. For a trade, the team he went to.",
+                      }),
+                      fromTeamName: z.string().nullable().openapi({
+                        description: "For a trade: the team he came from. Null otherwise.",
                       }),
                       player: z.object({ id: z.number().int(), name: z.string() }),
                       byCommissioner: z.boolean().openapi({

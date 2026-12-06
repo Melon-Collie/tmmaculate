@@ -116,9 +116,9 @@ browser ──▶ app container ──▶ Postgres
   has one row per league and player, so the database refuses a second owner
   even if two requests race. The rules live in
   `apps/api/src/leagues/rosters.ts`.
-- **Free agents are first come, first served.** A member adds any player
-  nobody has and drops their own, at any time. There are no waivers yet, so a
-  dropped player is free at once.
+- **Free agents are first come, first served**, unless the league's waivers
+  say a player has to be claimed (see Waivers). A member adds any player
+  nobody has and drops their own, at any time.
 - **The commissioner can add to and drop from any team**, which is how a
   league that drafted elsewhere gets its rosters in. Those moves are marked.
 - **Every add and drop is kept** in `roster_moves`, with the team's name as it
@@ -135,17 +135,28 @@ browser ──▶ app container ──▶ Postgres
   stats and counts the games that earned each bonus, and `scoreTotals` turns
   that into points. It takes tens of milliseconds for a full season, so
   nothing is cached.
-- **Not built yet:** waivers and trades.
 
 ## Draft
 
 - **A league has at most one draft**, in the `drafts` row: set up, active,
   paused or done. The commissioner sets it up and runs it. The rules are in
   `apps/api/src/leagues/draft.ts`.
-- **It starts from empty rosters**, and from the moment it is set up until
-  its last pick, players reach rosters only through it: adds and drops are
-  refused. Setting one up over rosters that hold players needs the
-  commissioner to say so, which releases them all.
+- **From the moment it is set up until its last pick, players reach rosters
+  only through it**: adds and drops are refused. In a league without keepers
+  it starts from empty rosters, and setting one up over rosters that hold
+  players needs the commissioner to say so, which releases them all.
+- **Keepers.** A league says how many players a team may keep (`keepers`: 0
+  for a fresh draft, the roster size for a dynasty league). Until the draft
+  starts, a team's owner or the commissioner marks whom it keeps
+  (`roster_players.keeper`). When the draft starts, every other player is
+  released; a team that marked nobody keeps its best by projection, up to the
+  limit.
+- **A team stops picking when its roster is full.** Picks keep their numbers
+  and the full team's are passed over (`picksToCome` in
+  `leagues/draftpicks.ts`), so each keeper costs a team its last pick. The
+  same rule covers traded picks: a pick keeps its place in the order and is
+  made by the team that owns it now, using that team's room, so a team can
+  hold more or fewer picks than rounds.
 - **Snake or linear, in a drawn order.** The order is random and the
   commissioner can rearrange or redraw it until the draft starts. A team that
   joins before the start goes to the end of it. Once the draft is active or
@@ -181,15 +192,136 @@ browser ──▶ app container ──▶ Postgres
 - **Auto-pick is a switch per team**, set by its owner or the commissioner.
   Such a team picks the moment it is up.
 - **The commissioner can pick for any team, pause, and take back the latest
-  pick while paused.** A paused draft that is removed is undone: its players
-  are free again. Removing a finished draft only removes the record, and
+  pick while paused.** A paused draft that is removed is undone: the players
+  it gave out are free again, keepers stay, and the players released when it
+  started stay free. Removing a finished draft only removes the record, and
   so does a team leaving afterwards, since the record would have holes.
 - **A drafted player is on the team from the time of the pick**, so a lineup
   cannot use a game that began before it.
 - **Not built yet:** a rookie has no earlier season, so before his first
   game there is nothing to rank him by and he comes last. Also missing: an
-  email when a team is on the clock, which a slow draft wants; trading
-  picks; keepers; auction drafts.
+  email when a team is on the clock, which a slow draft wants; a keeper
+  costing the round he was drafted in; auction drafts.
+
+## Seasons
+
+- **Every season is a league of its own.** `leagues.season` is the NBA
+  season by the year it ends in, and `previous_league_id` links a league to
+  the same league a season earlier. Nothing else is keyed by season, so a
+  schedule, standings, a bracket and a draft belong to one season because
+  they belong to one league row. This is the model Sleeper uses, and it means
+  a league id in a link or in the public API names one season.
+- **The commissioner starts the next season** (`startNextSeason` in
+  `leagues/service.ts`) once the schedule's last week has closed and no draft
+  is under way. It makes a new league with the same settings, a team for
+  every team with the same owner (`fantasy_teams.previous_team_id`), and the
+  invite code, so links people already have lead to the season that can be
+  joined. With keepers, every roster goes along whole and is cut down when
+  the new season's draft starts; without, rosters start empty.
+- **The old league becomes history** (`ended_at`). Every change to a league
+  goes through a lock in `leagues/access.ts`, which refuses one that has
+  ended, and its weeks stop closing. It can still be read by everyone who was
+  in it, and deleted by its commissioner. Deleting the season in play opens
+  the one before it again, which is how starting a season is undone.
+- **A league's `seasons`** are the ones the person asking has a team in, so
+  someone who joined this year is not shown last year's.
+- **Not built yet:** standings and records across seasons, and ordering a
+  draft by last season's finish.
+
+## Trades
+
+- **Two teams, players and draft picks.** One team's owner offers
+  (`leagues/trades.ts`), the other's accepts or declines, and the offer can
+  be withdrawn until then. Both sides must give something. Only owners trade:
+  the commissioner cannot do it for someone else's team. An offer is private
+  to its two teams; once accepted, the whole league sees it.
+- **Review is a league setting** (`leagues.trade_review`). "none": an
+  accepted trade happens at once. "commissioner": it waits until the
+  commissioner approves or rejects it. "league": it waits
+  `trade_review_hours` and goes through unless half of the teams that are
+  not in it, rounded up, vote against it first. A trade keeps the review it
+  was accepted under if the setting changes later.
+- **No timer here either.** A trade the league reviews is carried out by the
+  next request that touches the league, stamped with the moment its review
+  ended (`closeDueWeeks` calls `tradesDue` in `leagues/trading.ts`), in
+  order with the weeks that closed in between.
+- **A trade is checked again when it is carried out.** Rosters may have
+  changed since it was offered or accepted. If a team no longer has what the
+  trade says, or would end up over the roster size, the trade ends as "void"
+  with the reason. A team that would be over names the players it drops as
+  part of the trade: the proposer when offering, the other team when
+  accepting.
+- **What is agreed is held.** A player or pick in a trade that is accepted
+  and waiting cannot be dropped or put into a second accepted trade. Offers
+  are not held: the same player can be offered to several teams, and when one
+  trade goes through the others with him in it end as void.
+- **A traded player is his new team's from the moment of the trade**
+  (`acquired_at`), so it cannot use a game that began before it, and he is no
+  longer marked as a keeper. Lineup games already locked stay with the team
+  that locked them.
+- **Picks are rounds of a season's draft, named by the team they started
+  with.** `draft_pick_owners` holds only picks that have changed hands. This
+  season's can be traded until the draft starts, and next season's at any
+  time (`FUTURE_PICK_SEASONS`); when the next season starts, its traded
+  picks move to the new league and its new team ids. In the draft a traded
+  pick keeps its place in the order and the team that owns it makes it.
+- **Trades stop for a draft.** Starting one ends every open trade, and none
+  can be offered or accepted until it is over. Starting the next season ends
+  the old season's open trades too.
+- **Not built yet:** a trade deadline, counter-offers, offers that expire,
+  picks more than one season ahead, trades among three teams, and an email
+  when a team gets an offer.
+
+## Waivers
+
+- **Three league settings** (`leagues.waivers`, `free_agents`, `waiver_days`,
+  plus `faab_budget`). `waivers` is "none" (first come, first served, as
+  before), "rolling" (a priority order) or "faab" (blind bids out of a
+  season's budget). New leagues start as "rolling"; leagues made before
+  waivers existed stay "none".
+- **Who is on waivers.** A player a team drops, also as part of a trade or a
+  claim, is on waivers for `waiver_days` days and comes off at the first
+  daily run after that (`waiver_players.clears_at`). Everyone a draft leaves
+  over is on waivers for the same time from the moment the draft ends; that
+  is worked out from `drafts.finished_at` and has no rows. With 0 days
+  nobody is held.
+- **Other free agents are a setting too.** "open": a player who is not on
+  waivers is added at once by the first team to ask. "claims": every free
+  agent has to be claimed. The player list says which it is for each player
+  (`claimRunsAt`), and `rosters.add` refuses a player who has to be claimed.
+- **Claims are settled once a day**, at 8 in the morning US Eastern time
+  (`WAIVER_HOUR` in `leagues/waiverwire.ts`). A claim waits for the first run
+  after it was made, and for the player to come off waivers. By priority,
+  the team at the front of the order gets the claim it ranks highest that
+  can still win, and goes to the back. By bids, the highest bid goes first,
+  equal bids go by the same order, a team's own equal bids by its ranking,
+  and the winner pays its bid and goes to the back (`nextClaim` and
+  `settleClaims` in `leagues/waiving.ts`). A bid of 0 is allowed.
+- **A claim is checked when it is settled**, not only when it is made: the
+  player may be gone, the team may have spent its money on an earlier claim
+  at the same run, its roster may be full, or the player it said it would
+  drop may have left. A claim that loses says why to its own team.
+- **Claims are a team's own business.** Only the owner makes them (the
+  commissioner cannot for someone else) and only that team sees them, before
+  and after. A claim that wins is in the league's moves, with the bid. The
+  waiver order and what each team has left to bid with are for everyone.
+- **No timer here either.** The next request that touches the league settles
+  every run that was due, each stamped with its own moment, in order with
+  the trades that were due and the weeks that closed in between
+  (`closeDueWeeks`). A claimed player is his team's from the run on
+  (`acquired_at`), so it cannot use a game that began before it.
+- **The order.** A team that joins goes to the back. When a draft ends the
+  order is the reverse of the draft's first round. The next season keeps the
+  order and fills every budget again.
+- **The commissioner can still put any free player on someone else's team**,
+  waivers or not, as with every other roster rule. A claim for that player
+  then loses.
+- **Waivers stop for a draft.** Setting one up ends the claims that were
+  waiting, and none can be made until it is over. Turning waivers off ends
+  them too and takes everyone off waivers.
+- **Not built yet:** a run time the league chooses, the commissioner setting
+  the order or a team's budget by hand, bids in trades, and an email when a
+  claim is settled.
 
 ## Lineups and weeks
 

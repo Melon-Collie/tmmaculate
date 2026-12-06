@@ -5,6 +5,7 @@ import { api, type League } from "../api.ts";
 import { describeWeek, formatPoints } from "../lineups.ts";
 import { MatchupList, useSchedule, weekName } from "../matchups.tsx";
 import { ScoringTable } from "../scoring.tsx";
+import { seasonName } from "../seasons.ts";
 import { useMe } from "../session.ts";
 import { ErrorNote, Field, LoadFailed, Loading } from "../ui.tsx";
 
@@ -112,7 +113,40 @@ function InviteLink({ league, canReset }: { league: League; canReset: boolean })
 
 const when = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
 
-/** The league's latest adds and drops. Nothing at all before the first one. */
+/** The way to the league's trades, saying how many of them wait for the viewer. */
+function TradesLink({ leagueId }: { leagueId: number }) {
+  const trades = useQuery({
+    queryKey: ["league", leagueId, "trades"],
+    queryFn: () => api.trades(leagueId),
+  });
+  const waiting =
+    trades.data?.trades.filter(
+      (trade) => trade.can.accept || trade.can.decide || (trade.can.veto && !trade.vetoes?.mine),
+    ).length ?? 0;
+  return (
+    <Link className="button" to={`/leagues/${leagueId}/trades`}>
+      Trades{waiting > 0 ? ` (${waiting})` : ""}
+    </Link>
+  );
+}
+
+/** The way to the league's waivers, saying how many claims the viewer has waiting. */
+function WaiversLink({ leagueId }: { leagueId: number }) {
+  const waivers = useQuery({
+    queryKey: ["league", leagueId, "waivers"],
+    queryFn: () => api.waivers(leagueId),
+  });
+  const waiting = waivers.data?.claims.length ?? 0;
+  return (
+    <Link className="button" to={`/leagues/${leagueId}/waivers`}>
+      Waivers{waiting > 0 ? ` (${waiting})` : ""}
+    </Link>
+  );
+}
+
+const MOVE_VERBS = { add: "added", drop: "dropped", trade: "got", claim: "claimed" } as const;
+
+/** The league's latest adds, drops, claims and traded players. Nothing at all before the first one. */
 function RecentMoves({ leagueId }: { leagueId: number }) {
   const moves = useQuery({
     queryKey: ["league", leagueId, "moves"],
@@ -125,8 +159,9 @@ function RecentMoves({ leagueId }: { leagueId: number }) {
       <ul className="moves">
         {moves.data.slice(0, 10).map((move) => (
           <li key={move.id}>
-            <strong>{move.teamName}</strong> {move.kind === "add" ? "added" : "dropped"}{" "}
-            {move.player.name}
+            <strong>{move.teamName}</strong> {MOVE_VERBS[move.kind]} {move.player.name}
+            {move.kind === "trade" ? ` from ${move.fromTeamName ?? "another team"} in a trade` : ""}
+            {move.kind === "claim" && move.bid !== null ? ` for $${move.bid}` : ""}
             <span className="muted">
               {" · "}
               {when.format(new Date(move.at))}
@@ -136,6 +171,40 @@ function RecentMoves({ leagueId }: { leagueId: number }) {
         ))}
       </ul>
     </section>
+  );
+}
+
+/** Which season this is, and the way to the league's other seasons. */
+function Seasons({ league }: { league: League }) {
+  const others = league.seasons.filter((one) => one.leagueId !== league.id);
+  const next = others.find((one) => one.season > league.season);
+  return (
+    <>
+      <p className="muted">
+        {seasonName(league.season)} season
+        {others.length > 0 ? (
+          <>
+            {" · "}
+            <span>
+              {others.map((one, index) => (
+                <span key={one.leagueId}>
+                  {index > 0 ? ", " : ""}
+                  <Link to={`/leagues/${one.leagueId}`}>{seasonName(one.season)}</Link>
+                </span>
+              ))}
+            </span>
+          </>
+        ) : null}
+      </p>
+      {league.endedAt ? (
+        <p className="week-total" role="status">
+          <strong>This season is over.</strong> It is kept as it ended and can no longer change.{" "}
+          {next ? (
+            <Link to={`/leagues/${next.leagueId}`}>Go to the {seasonName(next.season)} season</Link>
+          ) : null}
+        </p>
+      ) : null}
+    </>
   );
 }
 
@@ -217,6 +286,7 @@ function ThisWeek({ leagueId, isCommissioner }: { leagueId: number; isCommission
   const { week, teams } = scores.data;
   const scheduled = schedule.data.weeks.length > 0;
   const playing = schedule.data.weeks.find((candidate) => candidate.state === "open");
+  const over = scheduled && schedule.data.weeks.every((candidate) => candidate.state === "final");
   const schedulePath = `/leagues/${leagueId}/schedule`;
 
   if (playing) {
@@ -239,7 +309,17 @@ function ThisWeek({ leagueId, isCommissioner }: { leagueId: number; isCommission
       <h2>
         This week <span className="muted">({describeWeek(week)})</span>
       </h2>
-      {scheduled ? (
+      {over ? (
+        <p>
+          The season's last week has been played. <Link to={schedulePath}>See the schedule</Link>
+          {isCommissioner ? (
+            <>
+              {" or "}
+              <Link to={`/leagues/${leagueId}/settings`}>start the next season</Link>
+            </>
+          ) : null}
+        </p>
+      ) : scheduled ? (
         <p>
           No matchups this week. <Link to={schedulePath}>See the schedule</Link>
         </p>
@@ -298,12 +378,14 @@ export function LeaguePage() {
 
   const { name, teams, maxTeams, commissionerId, scoringRules, hasSchedule, draftStatus } =
     league.data;
+  const ended = league.data.endedAt !== null;
   const isCommissioner = commissionerId === me.id;
   const draftPath = `/leagues/${leagueId}/draft`;
 
   return (
     <>
       <h1>{name}</h1>
+      <Seasons league={league.data} />
 
       {draftStatus === "active" || draftStatus === "paused" ? (
         <p className="week-total" role="status">
@@ -346,7 +428,7 @@ export function LeaguePage() {
                         {` · ${team.playerCount} ${team.playerCount === 1 ? "player" : "players"}`}
                       </span>
                     </div>
-                    {mine ? (
+                    {ended ? null : mine ? (
                       <button className="button" type="button" onClick={() => setRenaming(true)}>
                         Rename
                       </button>
@@ -380,20 +462,27 @@ export function LeaguePage() {
         <Link className="button primary" to={`/leagues/${leagueId}/players`}>
           Players
         </Link>
-        {draftStatus !== null || isCommissioner ? (
+        {draftStatus !== null || (isCommissioner && !ended) ? (
           <Link className="button" to={draftPath}>
             {draftStatus === "done" ? "Draft results" : "Draft"}
+          </Link>
+        ) : null}
+        <TradesLink leagueId={leagueId} />
+        {league.data.waivers !== "none" ? <WaiversLink leagueId={leagueId} /> : null}
+        {ended && hasSchedule ? (
+          <Link className="button" to={`/leagues/${leagueId}/schedule`}>
+            Schedule
           </Link>
         ) : null}
       </p>
 
       {hasSchedule ? <Standings leagueId={leagueId} /> : null}
 
-      <ThisWeek leagueId={leagueId} isCommissioner={isCommissioner} />
+      {ended ? null : <ThisWeek leagueId={leagueId} isCommissioner={isCommissioner} />}
 
       <RecentMoves leagueId={leagueId} />
 
-      {hasSchedule ? null : <InviteLink league={league.data} canReset={isCommissioner} />}
+      {hasSchedule || ended ? null : <InviteLink league={league.data} canReset={isCommissioner} />}
 
       <section>
         <h2>Scoring</h2>
@@ -405,7 +494,7 @@ export function LeaguePage() {
           <Link className="button" to={`/leagues/${leagueId}/settings`}>
             League settings
           </Link>
-        ) : hasSchedule ? null : (
+        ) : hasSchedule || ended ? null : (
           <button
             className="button danger"
             type="button"

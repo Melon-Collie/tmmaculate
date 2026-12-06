@@ -16,6 +16,8 @@ import type {
   LeagueScores,
   LeagueStandings,
   LeagueSummary,
+  LeagueTrades,
+  LeagueWaivers,
   LineupWeek,
   Matchup,
   MatchupDetail,
@@ -23,6 +25,8 @@ import type {
   RosterMove,
   TeamLineup,
   TeamRoster,
+  Trade,
+  WaiverClaim,
 } from "./api.ts";
 import { clockText } from "./pages/DraftPage.tsx";
 import { describeTrigger } from "./scoring.tsx";
@@ -36,6 +40,16 @@ const LEAGUE: League = {
   id: 7,
   name: "Friday Night Hoops",
   sport: "nba",
+  season: 2027,
+  endedAt: null,
+  seasons: [{ leagueId: 7, season: 2027 }],
+  keepers: 0,
+  tradeReview: "none",
+  tradeReviewHours: 24,
+  waivers: "none",
+  freeAgents: "open",
+  waiverDays: 2,
+  faabBudget: 100,
   maxTeams: 10,
   rosterSize: 2,
   lineupSlots: { G: 1, F: 0, C: 1, UTIL: 0 },
@@ -93,10 +107,19 @@ const NO_SCHEDULE: LeagueSchedule = {
   canDiscard: false,
 };
 
+const NO_TRADES: Omit<LeagueTrades, "myTeamId"> = {
+  trades: [],
+  tradeReview: "none",
+  tradeReviewHours: 24,
+  closed: null,
+};
+
 const SUMMARY: LeagueSummary = {
   id: 7,
   name: "Friday Night Hoops",
   sport: "nba",
+  season: 2027,
+  ended: false,
   maxTeams: 10,
   teamCount: 2,
   commissionerId: ANA.id,
@@ -150,7 +173,12 @@ function open(path: string, given: Record<string, Answer>) {
     const request = `${init.method ?? "GET"} ${url}`;
     const body: unknown = typeof init.body === "string" ? JSON.parse(init.body) : undefined;
     if (body !== undefined) sent.push({ request, body });
-    const answer = answers[request];
+    // Every league page asks for its trades; most tests are not about them.
+    const answer =
+      answers[request] ??
+      (/^GET \/api\/v1\/leagues\/\d+\/trades$/.test(request)
+        ? () => Response.json({ ...NO_TRADES, myTeamId: 1 })
+        : undefined);
     if (!answer) throw new Error(`The test has no answer for ${request}`);
     return answer(body);
   });
@@ -411,6 +439,9 @@ describe("league settings", () => {
           name: "Friday Night Hoops",
           maxTeams: 10,
           rosterSize: 2,
+          keepers: 0,
+          tradeReview: "none",
+          waivers: "none",
           lineupSlots: { G: 1, F: 0, C: 1, UTIL: 0 },
           scoringRules: {
             weights: { points: 1, rebounds: 1.2, blocks: 3.5 },
@@ -811,10 +842,12 @@ const player = (id: number, name: string, extra: Partial<LeaguePlayer> = {}): Le
   nbaTeam: "BOS",
   injury: null,
   fantasyTeam: null,
+  keeper: false,
   gamesPlayed: 2,
   fantasyPoints: 50,
   fantasyPointsPerGame: 25,
   projection: null,
+  claimRunsAt: null,
   ...extra,
 });
 const SAM = player(11, "Sam Fixture");
@@ -959,6 +992,8 @@ describe("a team's page", () => {
     name: "Airballs",
     owner: { id: BEN.id, name: "Ben" },
     rosterSize: 2,
+    keepers: 0,
+    keepersOpen: false,
     players,
   });
   const answers = (me: Me, players: LeaguePlayer[]) => ({
@@ -1015,6 +1050,8 @@ describe("rosters on the league page", () => {
         id: 2,
         kind: "drop",
         teamName: "Airballs",
+        fromTeamName: null,
+        bid: null,
         player: { id: 13, name: "Kit Unreal" },
         byCommissioner: true,
         at: "2026-12-05T18:00:00.000Z",
@@ -1023,6 +1060,8 @@ describe("rosters on the league page", () => {
         id: 1,
         kind: "add",
         teamName: "Bricklayers",
+        fromTeamName: null,
+        bid: null,
         player: { id: 11, name: "Sam Fixture" },
         byCommissioner: false,
         at: "2026-12-04T18:00:00.000Z",
@@ -1831,10 +1870,10 @@ describe("the draft", () => {
   const AIRBALLS = { id: 2, name: "Airballs" };
   const BRICKLAYERS = { id: 1, name: "Bricklayers" };
   const TURNS = [
-    { pick: 1, round: 1, team: AIRBALLS },
-    { pick: 2, round: 1, team: BRICKLAYERS },
-    { pick: 3, round: 2, team: BRICKLAYERS },
-    { pick: 4, round: 2, team: AIRBALLS },
+    { pick: 1, round: 1, team: AIRBALLS, from: null },
+    { pick: 2, round: 1, team: BRICKLAYERS, from: null },
+    { pick: 3, round: 2, team: BRICKLAYERS, from: null },
+    { pick: 4, round: 2, team: AIRBALLS, from: null },
   ] as const;
   const draftOf = (changes: Partial<Draft> = {}): Draft => ({
     status: "setup",
@@ -1842,11 +1881,19 @@ describe("the draft", () => {
     rounds: 2,
     pickSeconds: 90,
     teams: [
-      { team: { ...AIRBALLS, owner: { id: BEN.id, name: "Ben" } }, position: 1, autopick: false },
+      {
+        team: { ...AIRBALLS, owner: { id: BEN.id, name: "Ben" } },
+        position: 1,
+        autopick: false,
+        keepers: [],
+        playerCount: 0,
+      },
       {
         team: { ...BRICKLAYERS, owner: { id: ANA.id, name: "Ana" } },
         position: 2,
         autopick: false,
+        keepers: [],
+        playerCount: 0,
       },
     ],
     totalPicks: 4,
@@ -1886,6 +1933,7 @@ describe("the draft", () => {
     canEdit: me.id === ANA.id,
     myTeamId: me.id === ANA.id ? 1 : 2,
     rosterSize: 2,
+    keepers: 0,
     rosteredPlayers: 0,
     ...changes,
   });
@@ -2254,6 +2302,8 @@ describe("the draft", () => {
           name: "Airballs",
           owner: { id: BEN.id, name: "Ben" },
           rosterSize: 2,
+          keepers: 0,
+          keepersOpen: false,
           players: [SAM],
         } satisfies TeamRoster),
     });
@@ -2294,5 +2344,866 @@ describe("describing a bonus", () => {
     expect(of(1, ["points", 30], ["threePointersMade", 6])).toBe(
       "Any 1 of 30+ points, 6+ three-pointers made",
     );
+  });
+});
+
+describe("seasons", () => {
+  const LAST: League = {
+    ...LEAGUE,
+    id: 5,
+    season: 2026,
+    endedAt: "2026-07-10T16:00:00.000Z",
+    seasons: [
+      { leagueId: 5, season: 2026 },
+      { leagueId: 7, season: 2027 },
+    ],
+  };
+  const THIS: League = { ...LEAGUE, seasons: LAST.seasons };
+
+  it("lists past seasons apart from the leagues in play", async () => {
+    open("/", {
+      "GET /api/v1/me": () => Response.json(ANA),
+      "GET /api/v1/leagues": () =>
+        Response.json({
+          leagues: [SUMMARY, { ...SUMMARY, id: 5, season: 2026, ended: true }],
+        }),
+    });
+    const current = await screen.findByRole("link", { name: /Friday Night Hoops.*2026-27/ });
+    expect(current.getAttribute("href")).toBe("/leagues/7");
+    const past = within(screen.getByRole("list", { name: "Past seasons" })).getByRole("link");
+    expect(past.getAttribute("href")).toBe("/leagues/5");
+    expect(past.textContent).toContain("2025-26 · Bricklayers");
+  });
+
+  it("names a league's season and links to its others", async () => {
+    open("/leagues/7", {
+      "GET /api/v1/me": () => Response.json(ANA),
+      "GET /api/v1/leagues/7": () => Response.json(THIS),
+    });
+    expect(await screen.findByText(/2026-27 season/)).toBeDefined();
+    expect(screen.getByRole("link", { name: "2025-26" }).getAttribute("href")).toBe("/leagues/5");
+    expect(screen.queryByText("This season is over.")).toBeNull();
+  });
+
+  it("shows a season that is over as it ended, with nothing to change", async () => {
+    open("/leagues/5", {
+      "GET /api/v1/me": () => Response.json(ANA),
+      "GET /api/v1/leagues/5": () => Response.json(LAST),
+      "GET /api/v1/leagues/5/moves": () => Response.json({ moves: [] }),
+    });
+    expect(await screen.findByText("This season is over.")).toBeDefined();
+    expect(
+      screen.getByRole("link", { name: "Go to the 2026-27 season" }).getAttribute("href"),
+    ).toBe("/leagues/7");
+    expect(screen.queryByRole("button", { name: "Rename" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Invite people" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Draft" })).toBeNull();
+  });
+
+  it("lets the commissioner start the next season, and goes to it", async () => {
+    vi.stubGlobal("confirm", () => true);
+    const NEXT: League = {
+      ...LEAGUE,
+      id: 9,
+      season: 2028,
+      seasons: [
+        { leagueId: 7, season: 2027 },
+        { leagueId: 9, season: 2028 },
+      ],
+    };
+    let started = 0;
+    const { user } = open("/leagues/7/settings", {
+      "GET /api/v1/me": () => Response.json(ANA),
+      "GET /api/v1/leagues": () => Response.json({ leagues: [] }),
+      "GET /api/v1/leagues/7": () => Response.json(LEAGUE),
+      "POST /api/v1/leagues/7/next-season": () => {
+        started += 1;
+        return Response.json(NEXT, { status: 201 });
+      },
+      "GET /api/v1/leagues/9": () => Response.json(NEXT),
+      "GET /api/v1/leagues/9/moves": () => Response.json({ moves: [] }),
+      "GET /api/v1/leagues/9/scores": () => Response.json(SCORES),
+      "GET /api/v1/leagues/9/schedule": () => Response.json(NO_SCHEDULE),
+    });
+    await user.click(await screen.findByRole("button", { name: "Start the 2027-28 season" }));
+    expect(await screen.findByText(/2027-28 season/)).toBeDefined();
+    expect(address()).toBe("/leagues/9");
+    expect(started).toBe(1);
+  });
+
+  it("says why when the next season cannot start yet", async () => {
+    vi.stubGlobal("confirm", () => true);
+    const { user } = open("/leagues/7/settings", {
+      "GET /api/v1/me": () => Response.json(ANA),
+      "GET /api/v1/leagues/7": () => Response.json(LEAGUE),
+      "POST /api/v1/leagues/7/next-season": () =>
+        Response.json(
+          {
+            error: { code: "conflict", message: "This season's schedule still has weeks to play." },
+          },
+          { status: 409 },
+        ),
+    });
+    await user.click(await screen.findByRole("button", { name: "Start the 2027-28 season" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "This season's schedule still has weeks to play.",
+    );
+  });
+
+  it("offers only deleting in the settings of a season that is over", async () => {
+    open("/leagues/5/settings", {
+      "GET /api/v1/me": () => Response.json(ANA),
+      "GET /api/v1/leagues/5": () => Response.json(LAST),
+    });
+    expect(await screen.findByRole("button", { name: "Delete season" })).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Save settings" })).toBeNull();
+  });
+});
+
+describe("keepers", () => {
+  const KEEPER_LEAGUE: League = { ...LEAGUE, keepers: 1 };
+  const SAM_ON_TEAM = player(11, "Sam Fixture", { fantasyTeam: { id: 2, name: "Airballs" } });
+  const KIT_ON_TEAM = player(13, "Kit Unreal", { fantasyTeam: { id: 2, name: "Airballs" } });
+  const roster = (kept: number[]): TeamRoster => ({
+    id: 2,
+    leagueId: 7,
+    name: "Airballs",
+    owner: { id: BEN.id, name: "Ben" },
+    rosterSize: 2,
+    keepers: 1,
+    keepersOpen: true,
+    players: [SAM_ON_TEAM, KIT_ON_TEAM].map((one) => ({ ...one, keeper: kept.includes(one.id) })),
+  });
+
+  it("are chosen on a team's page, up to the league's limit", async () => {
+    let kept: number[] = [];
+    const { sent, user } = open("/leagues/7/teams/2", {
+      "GET /api/v1/me": () => Response.json(BEN),
+      "GET /api/v1/leagues/7": () => Response.json(KEEPER_LEAGUE),
+      "GET /api/v1/leagues/7/teams/2": () => Response.json(roster(kept)),
+      "PUT /api/v1/leagues/7/teams/2/keepers": (body) => {
+        kept = (body as { playerIds: number[] }).playerIds;
+        return Response.json(roster(kept));
+      },
+    });
+    expect(await screen.findByRole("heading", { name: /Keepers.*0 of 1 chosen/ })).toBeDefined();
+    await user.click(screen.getByRole("button", { name: "Keep Sam Fixture" }));
+
+    expect(await screen.findByRole("heading", { name: /Keepers.*1 of 1 chosen/ })).toBeDefined();
+    expect(sent).toEqual([
+      { request: "PUT /api/v1/leagues/7/teams/2/keepers", body: { playerIds: [11] } },
+    ]);
+    const sam = screen.getByRole("button", { name: "Keep Sam Fixture" });
+    expect(sam.getAttribute("aria-pressed")).toBe("true");
+    expect(sam.textContent).toBe("Keeping");
+    // The limit is reached, so nobody else can be marked until Sam is not.
+    expect(screen.getByRole("button", { name: "Keep Kit Unreal" })).toHaveProperty(
+      "disabled",
+      true,
+    );
+    await user.click(sam);
+    await screen.findByRole("heading", { name: /Keepers.*0 of 1 chosen/ });
+    expect(sent[1]?.body).toEqual({ playerIds: [] });
+  });
+
+  it("cannot be chosen by another member, or once the draft has started", async () => {
+    const cy: Me = { id: "u-cy", name: "Cy", email: "cy@example.com", emailVerified: true };
+    open("/leagues/7/teams/2", {
+      "GET /api/v1/me": () => Response.json(cy),
+      "GET /api/v1/leagues/7": () => Response.json(KEEPER_LEAGUE),
+      "GET /api/v1/leagues/7/teams/2": () => Response.json(roster([11])),
+    });
+    await screen.findByRole("heading", { name: /Keepers/ });
+    expect(screen.queryByRole("button", { name: "Keep Sam Fixture" })).toBeNull();
+    cleanup();
+
+    open("/leagues/7/teams/2", {
+      "GET /api/v1/me": () => Response.json(BEN),
+      "GET /api/v1/leagues/7": () => Response.json({ ...KEEPER_LEAGUE, draftStatus: "done" }),
+      "GET /api/v1/leagues/7/teams/2": () => Response.json({ ...roster([11]), keepersOpen: false }),
+    });
+    // Who was kept still shows.
+    expect((await screen.findByText(/BOS · G · Keeper/)).textContent).toContain("Keeper");
+    expect(screen.queryByRole("heading", { name: /Keepers/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Keep Sam Fixture" })).toBeNull();
+  });
+});
+
+describe("trades", () => {
+  const SAM_T = { id: 11, name: "Sam Fixture", position: "G" as const, nbaTeam: "BOS" };
+  const KIT_T = { id: 13, name: "Kit Unreal", position: "G" as const, nbaTeam: "BOS" };
+  const RORY_T = { id: 12, name: "Rory Mock", position: "C" as const, nbaTeam: "DET" };
+  const NOTHING = { accept: false, decline: false, withdraw: false, decide: false, veto: false };
+  /** Ben's Airballs offer Kit and a pick for Ana's Sam. */
+  const tradeOf = (changes: Partial<Trade> = {}): Trade => ({
+    id: 5,
+    status: "proposed",
+    from: {
+      team: { id: 2, name: "Airballs" },
+      players: [KIT_T],
+      picks: [{ season: 2028, round: 1, originalTeam: { id: 2, name: "Airballs" } }],
+      drops: [],
+    },
+    to: { team: { id: 1, name: "Bricklayers" }, players: [SAM_T], picks: [], drops: [] },
+    review: null,
+    proposedAt: "2026-12-05T18:00:00.000Z",
+    acceptedAt: null,
+    reviewEndsAt: null,
+    closedAt: null,
+    reason: null,
+    vetoes: null,
+    can: NOTHING,
+    ...changes,
+  });
+  const listOf = (trades: Trade[], changes: Partial<LeagueTrades> = {}): LeagueTrades => ({
+    ...NO_TRADES,
+    myTeamId: 1,
+    trades,
+    ...changes,
+  });
+  const rosterOf = (id: number, name: string, players: LeaguePlayer[]): TeamRoster => ({
+    id,
+    leagueId: 7,
+    name,
+    owner: id === 1 ? { id: ANA.id, name: "Ana" } : { id: BEN.id, name: "Ben" },
+    rosterSize: 2,
+    keepers: 0,
+    keepersOpen: false,
+    players,
+  });
+  const answers = (me: Me, trades: () => LeagueTrades, league: League = LEAGUE) => ({
+    "GET /api/v1/me": () => Response.json(me),
+    "GET /api/v1/leagues/7": () => Response.json(league),
+    "GET /api/v1/leagues/7/trades": () => Response.json(trades()),
+  });
+
+  it("are a link on the league page that counts the ones waiting for you", async () => {
+    const offer = tradeOf({ can: { ...NOTHING, accept: true, decline: true } });
+    open(
+      "/leagues/7",
+      answers(ANA, () => listOf([offer, tradeOf({ id: 6, status: "completed" })])),
+    );
+    const link = await screen.findByRole("link", { name: "Trades (1)" });
+    expect(link.getAttribute("href")).toBe("/leagues/7/trades");
+    cleanup();
+
+    open(
+      "/leagues/7",
+      answers(ANA, () => listOf([])),
+    );
+    expect(await screen.findByRole("link", { name: "Trades" })).toBeDefined();
+  });
+
+  it("show an offer with what each team gives, to accept or decline", async () => {
+    vi.stubGlobal("confirm", () => true);
+    let trade = tradeOf({ can: { ...NOTHING, accept: true, decline: true } });
+    const { sent, user } = open("/leagues/7/trades", {
+      ...answers(ANA, () => listOf([trade])),
+      "POST /api/v1/leagues/7/trades/5/accept": () => {
+        trade = tradeOf({ status: "completed", review: "none", closedAt: "2026-12-05T19:00:00Z" });
+        return Response.json(trade);
+      },
+    });
+    expect(
+      await screen.findByText("A trade goes through as soon as both teams agree.", {
+        exact: false,
+      }),
+    ).toBeDefined();
+    const open1 = within(await screen.findByRole("list", { name: "Open trades" }));
+    expect(open1.getByText("Offered to you")).toBeDefined();
+    expect(open1.getByRole("heading", { name: "Airballs gives" })).toBeDefined();
+    expect(open1.getByText("2027-28 round 1 pick")).toBeDefined();
+    expect(open1.getByRole("heading", { name: "Bricklayers gives" })).toBeDefined();
+    expect(open1.getByText("Sam Fixture")).toBeDefined();
+    expect(screen.getByRole("link", { name: "Propose a trade" }).getAttribute("href")).toBe(
+      "/leagues/7/trades/new",
+    );
+
+    await user.click(open1.getByRole("button", { name: "Accept" }));
+    const earlier = within(await screen.findByRole("list", { name: "Earlier trades" }));
+    expect(earlier.getByText(/^Done Dec 5/)).toBeDefined();
+    expect(sent).toEqual([
+      { request: "POST /api/v1/leagues/7/trades/5/accept", body: { dropPlayerIds: [] } },
+    ]);
+    expect(screen.getByText("No trades are waiting for anyone.")).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Accept" })).toBeNull();
+  });
+
+  it("ask whom to drop when accepting would overfill the roster", async () => {
+    // Rosters hold two and Ana has two; the offer is two players for one.
+    const league: League = {
+      ...LEAGUE,
+      teams: LEAGUE.teams.map((team) => ({ ...team, playerCount: 2 })),
+    };
+    const offer = tradeOf({
+      from: { team: { id: 2, name: "Airballs" }, players: [KIT_T, RORY_T], picks: [], drops: [] },
+      can: { ...NOTHING, accept: true, decline: true },
+    });
+    const dee = player(14, "Dee Sample", { fantasyTeam: { id: 1, name: "Bricklayers" } });
+    const { sent, user } = open("/leagues/7/trades", {
+      ...answers(ANA, () => listOf([offer]), league),
+      "GET /api/v1/leagues/7/teams/1": () =>
+        Response.json(
+          rosterOf(1, "Bricklayers", [
+            player(11, "Sam Fixture", { fantasyTeam: { id: 1, name: "Bricklayers" } }),
+            dee,
+          ]),
+        ),
+      "POST /api/v1/leagues/7/trades/5/accept": () =>
+        Response.json(tradeOf({ status: "completed" })),
+    });
+    await user.click(await screen.findByRole("button", { name: "Accept" }));
+    expect(
+      await screen.findByText(
+        /you would have 3 players, and the league allows 2\. Choose 1 player/,
+      ),
+    ).toBeDefined();
+    // Sam leaves in the trade, so he is not one to drop.
+    expect(screen.queryByRole("checkbox", { name: "Drop Sam Fixture" })).toBeNull();
+    const go = screen.getByRole("button", { name: "Accept and drop" });
+    expect(go).toHaveProperty("disabled", true);
+    await user.click(screen.getByRole("checkbox", { name: "Drop Dee Sample" }));
+    await user.click(go);
+    await waitFor(() =>
+      expect(sent).toEqual([
+        { request: "POST /api/v1/leagues/7/trades/5/accept", body: { dropPlayerIds: [14] } },
+      ]),
+    );
+  });
+
+  it("let the other teams vote against one the league reviews", async () => {
+    const cy: Me = { id: "u-cy", name: "Cy", email: "cy@example.com", emailVerified: true };
+    let trade = tradeOf({
+      status: "accepted",
+      review: "league",
+      acceptedAt: "2026-12-05T18:00:00.000Z",
+      reviewEndsAt: "2026-12-06T18:00:00.000Z",
+      vetoes: { count: 0, needed: 2, mine: false },
+      can: { ...NOTHING, veto: true },
+    });
+    const { sent, user } = open("/leagues/7/trades", {
+      ...answers(cy, () => listOf([trade], { myTeamId: 3, tradeReview: "league" })),
+      "PUT /api/v1/leagues/7/trades/5/veto": (body) => {
+        const { veto } = body as { veto: boolean };
+        trade = { ...trade, vetoes: { count: veto ? 1 : 0, needed: 2, mine: veto } };
+        return Response.json(trade);
+      },
+    });
+    expect(
+      await screen.findByText(
+        /a trade waits 1 day and goes through unless enough of the other teams/,
+      ),
+    ).toBeDefined();
+    expect(
+      screen.getByText(/^Agreed · goes through Dec 6.*unless the league votes it down$/),
+    ).toBeDefined();
+    expect(screen.getByText("0 votes against · 2 stop it")).toBeDefined();
+    await user.click(screen.getByRole("button", { name: "Vote against" }));
+    expect(await screen.findByText("1 vote against · 2 stop it · you voted against")).toBeDefined();
+    await user.click(screen.getByRole("button", { name: "Take back your vote" }));
+    await screen.findByRole("button", { name: "Vote against" });
+    expect(sent.map((one) => one.body)).toEqual([{ veto: true }, { veto: false }]);
+  });
+
+  it("let the commissioner approve or reject one that waits for them", async () => {
+    vi.stubGlobal("confirm", () => true);
+    let trade = tradeOf({
+      status: "accepted",
+      review: "commissioner",
+      can: { ...NOTHING, decide: true },
+    });
+    let approved = 0;
+    const { user } = open("/leagues/7/trades", {
+      ...answers(ANA, () => listOf([trade], { tradeReview: "commissioner" })),
+      "POST /api/v1/leagues/7/trades/5/approve": () => {
+        approved += 1;
+        trade = tradeOf({
+          status: "void",
+          review: "commissioner",
+          closedAt: "2026-12-05T19:00:00Z",
+          reason: "Kit Unreal is not on Airballs.",
+        });
+        return Response.json(trade);
+      },
+    });
+    expect(await screen.findByText("Agreed · waiting for the commissioner")).toBeDefined();
+    expect(screen.getByRole("button", { name: "Reject" })).toBeDefined();
+    await user.click(screen.getByRole("button", { name: "Approve" }));
+    // It could no longer be carried out, and the page says why.
+    expect(await screen.findByText(/^Called off Dec 5/)).toBeDefined();
+    expect(screen.getByText("Kit Unreal is not on Airballs.")).toBeDefined();
+    expect(approved).toBe(1);
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+  });
+
+  it("are put together from both teams' players and picks", async () => {
+    const mine = rosterOf(1, "Bricklayers", [
+      player(11, "Sam Fixture", { fantasyTeam: { id: 1, name: "Bricklayers" } }),
+      player(14, "Dee Sample", { fantasyTeam: { id: 1, name: "Bricklayers" } }),
+    ]);
+    const theirs = rosterOf(2, "Airballs", [
+      player(13, "Kit Unreal", { fantasyTeam: { id: 2, name: "Airballs" } }),
+      player(12, "Rory Mock", { fantasyTeam: { id: 2, name: "Airballs" } }),
+    ]);
+    const bricklayers = { id: 1, name: "Bricklayers" };
+    const airballs = { id: 2, name: "Airballs" };
+    const { sent, user } = open("/leagues/7/trades/new?with=2", {
+      ...answers(ANA, () => listOf([])),
+      "GET /api/v1/leagues/7/teams/1": () => Response.json(mine),
+      "GET /api/v1/leagues/7/teams/2": () => Response.json(theirs),
+      "GET /api/v1/leagues/7/picks": () =>
+        Response.json({
+          seasons: [
+            {
+              season: 2028,
+              rounds: 1,
+              picks: [
+                { round: 1, originalTeam: bricklayers, owner: airballs },
+                { round: 1, originalTeam: airballs, owner: airballs },
+              ],
+            },
+          ],
+        }),
+      "POST /api/v1/leagues/7/trades": () => Response.json(tradeOf(), { status: 201 }),
+    });
+    const give = within(await screen.findByRole("group", { name: "You give" }));
+    const get = within(screen.getByRole("group", { name: "Airballs gives" }));
+    const send = screen.getByRole("button", { name: "Send the offer" });
+    expect(send).toHaveProperty("disabled", true);
+    expect(
+      screen.getByText("Both teams have to give something: a player or a draft pick."),
+    ).toBeDefined();
+    // Ana has no picks to give: hers is with Airballs already.
+    expect(give.queryByText(/Draft picks/)).toBeNull();
+
+    await user.click(give.getByRole("checkbox", { name: /Sam Fixture/ }));
+    await user.click(get.getByText(/Draft picks/));
+    await user.click(get.getByRole("checkbox", { name: "2027-28 round 1 pick (Bricklayers's)" }));
+    await user.click(get.getByRole("checkbox", { name: /Kit Unreal/ }));
+    await user.click(get.getByRole("checkbox", { name: /Rory Mock/ }));
+    // One out and two in makes three, and rosters hold two.
+    const room = within(screen.getByRole("group", { name: "Make room" }));
+    expect(room.getByText(/you would have 3 players, and the league allows 2/)).toBeDefined();
+    expect(room.getByRole("checkbox", { name: "Drop Dee Sample" })).toBeDefined();
+    expect(room.queryByRole("checkbox", { name: "Drop Sam Fixture" })).toBeNull();
+    expect(send).toHaveProperty("disabled", true);
+    await user.click(get.getByRole("checkbox", { name: /Rory Mock/ }));
+    expect(screen.queryByRole("group", { name: "Make room" })).toBeNull();
+    expect(send).toHaveProperty("disabled", false);
+
+    await user.click(send);
+    await waitFor(() => expect(address()).toBe("/leagues/7/trades"));
+    expect(sent).toEqual([
+      {
+        request: "POST /api/v1/leagues/7/trades",
+        body: {
+          toTeamId: 2,
+          give: { playerIds: [11], picks: [] },
+          get: { playerIds: [13], picks: [{ season: 2028, round: 1, originalTeamId: 1 }] },
+          dropPlayerIds: [],
+        },
+      },
+    ]);
+  });
+
+  it("are closed while the draft is under way", async () => {
+    const closed = "Trades are closed while the league's draft is under way.";
+    open(
+      "/leagues/7/trades",
+      answers(ANA, () => listOf([], { closed })),
+    );
+    expect(await screen.findByText(closed)).toBeDefined();
+    expect(screen.queryByRole("link", { name: "Propose a trade" })).toBeNull();
+    cleanup();
+
+    open(
+      "/leagues/7/trades/new",
+      answers(ANA, () => listOf([], { closed })),
+    );
+    expect(await screen.findByText(closed)).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Send the offer" })).toBeNull();
+  });
+
+  it("can be proposed from another team's page", async () => {
+    open("/leagues/7/teams/2", {
+      ...answers(ANA, () => listOf([])),
+      "GET /api/v1/leagues/7/teams/2": () => Response.json(rosterOf(2, "Airballs", [KIT])),
+    });
+    const link = await screen.findByRole("link", { name: "Propose a trade" });
+    expect(link.getAttribute("href")).toBe("/leagues/7/trades/new?with=2");
+    cleanup();
+
+    open("/leagues/7/teams/2", {
+      ...answers(BEN, () => listOf([], { myTeamId: 2 })),
+      "GET /api/v1/leagues/7/teams/2": () => Response.json(rosterOf(2, "Airballs", [KIT])),
+    });
+    await screen.findByRole("heading", { name: "Airballs" });
+    expect(screen.queryByRole("link", { name: "Propose a trade" })).toBeNull();
+  });
+
+  it("show in the league's recent moves", async () => {
+    open("/leagues/7", {
+      ...answers(ANA, () => listOf([])),
+      "GET /api/v1/leagues/7/moves": () =>
+        Response.json({
+          moves: [
+            {
+              id: 3,
+              kind: "trade",
+              teamName: "Airballs",
+              fromTeamName: "Bricklayers",
+              player: { id: 11, name: "Sam Fixture" },
+              byCommissioner: false,
+              at: "2026-12-05T18:00:00.000Z",
+            },
+          ],
+        }),
+    });
+    const moves = await screen.findByRole("heading", { name: "Recent moves" });
+    expect(moves.parentElement?.textContent).toContain(
+      "Airballs got Sam Fixture from Bricklayers in a trade · Dec 5",
+    );
+  });
+
+  it("have their review set by the commissioner", async () => {
+    const { sent, user } = open("/leagues/7/settings", {
+      ...answers(ANA, () => listOf([])),
+      "PATCH /api/v1/leagues/7": () =>
+        Response.json({ ...LEAGUE, tradeReview: "league", tradeReviewHours: 48 }),
+    });
+    const review = await screen.findByRole("combobox", { name: "Who reviews trades" });
+    expect((review as HTMLSelectElement).value).toBe("none");
+    expect(screen.queryByRole("spinbutton", { name: "Hours to vote on a trade" })).toBeNull();
+    await user.selectOptions(review, "league");
+    const hours = screen.getByRole("spinbutton", { name: "Hours to vote on a trade" });
+    await user.clear(hours);
+    await user.type(hours, "48");
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(address()).toBe("/leagues/7"));
+    expect(sent[0]?.body).toMatchObject({ tradeReview: "league", tradeReviewHours: 48 });
+  });
+});
+
+describe("waivers", () => {
+  const SAM_W = { id: 11, name: "Sam Fixture", position: "G" as const, nbaTeam: "BOS" };
+  const RORY_W = { id: 12, name: "Rory Mock", position: "C" as const, nbaTeam: "DET" };
+  const KIT_W = { id: 13, name: "Kit Unreal", position: "G" as const, nbaTeam: "BOS" };
+  /** Wednesday's run, 8 in the morning Eastern. */
+  const RUN = "2026-12-09T13:00:00.000Z";
+  const BIDS: League = { ...LEAGUE, waivers: "faab", faabBudget: 50 };
+  const ORDER: League = { ...LEAGUE, waivers: "rolling" };
+  const claimOf = (id: number, player: WaiverClaim["player"], more: Partial<WaiverClaim> = {}) =>
+    ({
+      id,
+      player,
+      drop: null,
+      bid: 0,
+      status: "pending",
+      reason: null,
+      runsAt: RUN,
+      createdAt: "2026-12-07T18:00:00.000Z",
+      processedAt: null,
+      ...more,
+    }) satisfies WaiverClaim;
+  /** Ben's Airballs are second in the order and have $30 of their $50 left. */
+  const waiversOf = (changes: Partial<LeagueWaivers> = {}): LeagueWaivers => ({
+    type: "faab",
+    freeAgents: "open",
+    waiverDays: 2,
+    faabBudget: 50,
+    nextRunAt: "2026-12-08T13:00:00.000Z",
+    myTeamId: 2,
+    closed: null,
+    teams: [
+      { team: { id: 1, name: "Bricklayers" }, priority: 1, faabLeft: 50 },
+      { team: { id: 2, name: "Airballs" }, priority: 2, faabLeft: 30 },
+    ],
+    claims: [],
+    results: [],
+    ...changes,
+  });
+  const rosterOf = (players: LeaguePlayer[]): TeamRoster => ({
+    id: 2,
+    leagueId: 7,
+    name: "Airballs",
+    owner: { id: BEN.id, name: "Ben" },
+    rosterSize: 2,
+    keepers: 0,
+    keepersOpen: false,
+    players,
+  });
+  const answers = (me: Me, league: League, waivers: () => LeagueWaivers) => ({
+    "GET /api/v1/me": () => Response.json(me),
+    "GET /api/v1/leagues/7": () => Response.json(league),
+    "GET /api/v1/leagues/7/waivers": () => Response.json(waivers()),
+  });
+  const ON_WAIVERS = player(11, "Sam Fixture", { claimRunsAt: RUN });
+
+  it("are a link on the league page that counts your claims, in a league that has them", async () => {
+    open("/leagues/7", {
+      ...answers(BEN, BIDS, () => waiversOf({ claims: [claimOf(3, SAM_W)] })),
+      "GET /api/v1/leagues/7/moves": () =>
+        Response.json({
+          moves: [
+            {
+              id: 4,
+              kind: "claim",
+              teamName: "Bricklayers",
+              fromTeamName: null,
+              bid: 12,
+              player: { id: 12, name: "Rory Mock" },
+              byCommissioner: false,
+              at: "2026-12-05T13:00:00.000Z",
+            },
+          ],
+        }),
+    });
+    const link = await screen.findByRole("link", { name: "Waivers (1)" });
+    expect(link.getAttribute("href")).toBe("/leagues/7/waivers");
+    const moves = await screen.findByRole("heading", { name: "Recent moves" });
+    expect(moves.parentElement?.textContent).toContain("Bricklayers claimed Rory Mock for $12");
+    cleanup();
+
+    open(
+      "/leagues/7",
+      answers(BEN, LEAGUE, () => waiversOf()),
+    );
+    await screen.findByRole("link", { name: "Trades" });
+    expect(screen.queryByRole("link", { name: /Waivers/ })).toBeNull();
+  });
+
+  it("make a player who is on them one to claim, with a bid and someone to drop", async () => {
+    let claims: WaiverClaim[] = [];
+    const full: League = {
+      ...BIDS,
+      teams: BIDS.teams.map((team) => ({ ...team, playerCount: 2 })),
+    };
+    const { sent, user } = open("/leagues/7/players", {
+      ...answers(BEN, full, () => waiversOf({ claims })),
+      [FREE_AGENTS]: () => Response.json({ players: [ON_WAIVERS, RORY], total: 2 }),
+      "GET /api/v1/leagues/7/teams/2": () =>
+        Response.json(rosterOf([KIT, player(14, "Lee Benchwarmer")])),
+      "POST /api/v1/leagues/7/waivers/claims": () => {
+        claims = [claimOf(3, SAM_W, { bid: 7, drop: KIT_W })];
+        return Response.json(waiversOf({ claims }), { status: 201 });
+      },
+    });
+
+    const sam = (await screen.findByText("Sam Fixture")).closest("li") as HTMLElement;
+    expect(sam.textContent).toContain("On waivers");
+    expect(within(sam).queryByRole("button", { name: "Add Sam Fixture" })).toBeNull();
+    // Rory is a plain free agent: he can be added, were the roster not full.
+    expect(screen.getByRole("button", { name: "Add Rory Mock" })).toBeDefined();
+
+    await user.click(within(sam).getByRole("button", { name: "Claim Sam Fixture" }));
+    const form = within(await screen.findByRole("form", { name: "Claim Sam Fixture" }));
+    expect(form.getByText(/You have \$30 left/)).toBeDefined();
+    const bid = form.getByRole("spinbutton", { name: "Your bid, in dollars" });
+    await user.clear(bid);
+    await user.type(bid, "7");
+    await user.selectOptions(
+      form.getByRole("combobox", { name: "Drop if you get him (your roster is full)" }),
+      "Kit Unreal",
+    );
+    await user.click(form.getByRole("button", { name: "Put in the claim" }));
+
+    await waitFor(() =>
+      expect(sent).toEqual([
+        {
+          request: "POST /api/v1/leagues/7/waivers/claims",
+          body: { playerId: 11, dropPlayerId: 13, bid: 7 },
+        },
+      ]),
+    );
+    const claimed = await within(sam).findByRole("link", { name: "Claim in" });
+    expect(claimed.getAttribute("href")).toBe("/leagues/7/waivers");
+    expect(screen.queryByRole("form", { name: "Claim Sam Fixture" })).toBeNull();
+  });
+
+  it("ask for no bid in a league that goes by its waiver order", async () => {
+    const { sent, user } = open("/leagues/7/players", {
+      ...answers(BEN, ORDER, () =>
+        waiversOf({
+          type: "rolling",
+          teams: waiversOf().teams.map((row) => ({ ...row, faabLeft: null })),
+        }),
+      ),
+      [FREE_AGENTS]: () => Response.json({ players: [ON_WAIVERS], total: 1 }),
+      "GET /api/v1/leagues/7/teams/2": () => Response.json(rosterOf([])),
+      "POST /api/v1/leagues/7/waivers/claims": () =>
+        Response.json(waiversOf({ type: "rolling" }), { status: 201 }),
+    });
+    await user.click(await screen.findByRole("button", { name: "Claim Sam Fixture" }));
+    const form = within(await screen.findByRole("form", { name: "Claim Sam Fixture" }));
+    expect(form.queryByRole("spinbutton")).toBeNull();
+    await user.click(form.getByRole("button", { name: "Put in the claim" }));
+    await waitFor(() => expect(sent[0]?.body).toEqual({ playerId: 11, dropPlayerId: null }));
+  });
+
+  it("do not stop the commissioner putting a player on someone else's team", async () => {
+    const { sent, user } = open("/leagues/7/players?team=2", {
+      ...answers(ANA, ORDER, () => waiversOf({ type: "rolling", myTeamId: 1 })),
+      [FREE_AGENTS]: () => Response.json({ players: [ON_WAIVERS], total: 1 }),
+      "POST /api/v1/leagues/7/teams/2/players": () => Response.json({}, { status: 201 }),
+    });
+    await user.click(await screen.findByRole("button", { name: "Add Sam Fixture" }));
+    expect(sent[0]?.request).toBe("POST /api/v1/leagues/7/teams/2/players");
+    // For her own team she claims like everyone else.
+    await user.selectOptions(screen.getByLabelText("Team to add players to"), "Bricklayers");
+    expect(await screen.findByRole("button", { name: "Claim Sam Fixture" })).toBeDefined();
+  });
+
+  it("show the order, what each team has left, and your claims to reorder, change or cancel", async () => {
+    let waivers = waiversOf({
+      claims: [claimOf(3, SAM_W, { bid: 7, drop: KIT_W }), claimOf(4, RORY_W, { bid: 7 })],
+      results: [
+        claimOf(1, KIT_W, {
+          status: "lost",
+          bid: 4,
+          runsAt: null,
+          reason: "Bricklayers bid $9.",
+          processedAt: "2026-12-05T13:00:00.000Z",
+        }),
+        claimOf(2, RORY_W, {
+          status: "won",
+          bid: 20,
+          runsAt: null,
+          processedAt: "2026-12-04T13:00:00.000Z",
+        }),
+      ],
+    });
+    const { sent, user } = open("/leagues/7/waivers", {
+      ...answers(BEN, BIDS, () => waivers),
+      "GET /api/v1/leagues/7/teams/2": () => Response.json(rosterOf([KIT])),
+      "PUT /api/v1/leagues/7/waivers/claims/order": () => {
+        waivers = { ...waivers, claims: [...waivers.claims].reverse() };
+        return Response.json(waivers);
+      },
+      "PATCH /api/v1/leagues/7/waivers/claims/4": () => {
+        waivers = {
+          ...waivers,
+          claims: waivers.claims.map((one) => (one.id === 4 ? { ...one, bid: 15 } : one)),
+        };
+        return Response.json(waivers);
+      },
+      "DELETE /api/v1/leagues/7/waivers/claims/3": () => {
+        waivers = { ...waivers, claims: waivers.claims.filter((one) => one.id !== 3) };
+        return Response.json(waivers);
+      },
+    });
+
+    expect(await screen.findByText(/The highest bid gets the player and pays it/)).toBeDefined();
+    expect(screen.getByText(/is on waivers for 2 days/)).toBeDefined();
+    const order = within(screen.getByRole("region", { name: "Waiver order" }));
+    expect(order.getAllByRole("listitem").map((row) => row.textContent)).toEqual([
+      "Bricklayers · $50 left",
+      "Airballs (you) · $30 left",
+    ]);
+    const mine = () =>
+      within(screen.getByRole("region", { name: "Your claims" }))
+        .getAllByRole("listitem")
+        .map((row) => row.querySelector("strong")?.textContent);
+    expect(mine()).toEqual(["1. Sam Fixture", "2. Rory Mock"]);
+    expect(screen.getByText(/Bid \$7 · Drops Kit Unreal · Settled/)).toBeDefined();
+    const settled = within(screen.getByRole("region", { name: "Your settled claims" }));
+    expect(settled.getAllByRole("listitem").map((row) => row.textContent)).toEqual([
+      "Kit Unreal lost: Bricklayers bid $9.Dec 5",
+      "Rory Mock won for $20Dec 4",
+    ]);
+
+    await user.click(screen.getByRole("button", { name: "Move the claim for Sam Fixture down" }));
+    await waitFor(() => expect(mine()).toEqual(["1. Rory Mock", "2. Sam Fixture"]));
+
+    await user.click(screen.getByRole("button", { name: "Change the claim for Rory Mock" }));
+    const form = within(
+      await screen.findByRole("form", { name: "Change the claim for Rory Mock" }),
+    );
+    const bid = form.getByRole("spinbutton", { name: "Your bid, in dollars" });
+    await user.clear(bid);
+    await user.type(bid, "15");
+    await form.findByRole("combobox", { name: "Drop if you get him" });
+    await user.click(form.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText(/Bid \$15 · Settled/)).toBeDefined();
+
+    await user.click(screen.getByRole("button", { name: "Cancel the claim for Sam Fixture" }));
+    await waitFor(() => expect(mine()).toEqual(["1. Rory Mock"]));
+    expect(sent).toEqual([
+      { request: "PUT /api/v1/leagues/7/waivers/claims/order", body: { claimIds: [4, 3] } },
+      {
+        request: "PATCH /api/v1/leagues/7/waivers/claims/4",
+        body: { dropPlayerId: null, bid: 15 },
+      },
+    ]);
+  });
+
+  it("say so when the league has none, or when claims are closed", async () => {
+    open(
+      "/leagues/7/waivers",
+      answers(BEN, LEAGUE, () =>
+        waiversOf({
+          type: "none",
+          nextRunAt: null,
+          closed: "This league has no waivers: the first team to add a free agent gets him.",
+        }),
+      ),
+    );
+    expect(
+      await screen.findByText(
+        "This league has no waivers: the first team to add a free agent gets him.",
+      ),
+    ).toBeDefined();
+    expect(screen.queryByRole("region", { name: "Waiver order" })).toBeNull();
+    cleanup();
+
+    open(
+      "/leagues/7/waivers",
+      answers(BEN, ORDER, () =>
+        waiversOf({
+          type: "rolling",
+          closed: "The league's rosters are closed until its draft is over.",
+        }),
+      ),
+    );
+    expect((await screen.findByRole("status")).textContent).toBe(
+      "The league's rosters are closed until its draft is over.",
+    );
+    expect(screen.getByText(/You have no claims waiting/)).toBeDefined();
+  });
+
+  it("are set up by the commissioner", async () => {
+    const { sent, user } = open("/leagues/7/settings", {
+      ...answers(ANA, LEAGUE, () => waiversOf()),
+      "PATCH /api/v1/leagues/7": () => Response.json(BIDS),
+    });
+    const kind = await screen.findByRole("combobox", { name: "Waivers" });
+    expect((kind as HTMLSelectElement).value).toBe("none");
+    expect(screen.queryByRole("spinbutton", { name: "Days on waivers" })).toBeNull();
+
+    await user.selectOptions(kind, "rolling");
+    expect(screen.getByRole("spinbutton", { name: "Days on waivers" })).toBeDefined();
+    expect(
+      screen.queryByRole("spinbutton", { name: "Bidding budget per team, in dollars" }),
+    ).toBeNull();
+
+    await user.selectOptions(kind, "faab");
+    const days = screen.getByRole("spinbutton", { name: "Days on waivers" });
+    await user.clear(days);
+    await user.type(days, "3");
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Other free agents are picked up" }),
+      "claims",
+    );
+    const budget = screen.getByRole("spinbutton", { name: "Bidding budget per team, in dollars" });
+    await user.clear(budget);
+    await user.type(budget, "50");
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(address()).toBe("/leagues/7"));
+    expect(sent[0]?.body).toMatchObject({
+      waivers: "faab",
+      freeAgents: "claims",
+      waiverDays: 3,
+      faabBudget: 50,
+    });
   });
 });

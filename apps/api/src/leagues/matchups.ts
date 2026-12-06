@@ -168,7 +168,7 @@ export function createMatchupService(db: Db, now: () => Date = () => new Date())
     ]);
     const base = {
       currentWeek: currentWeek(at),
-      canEdit: league.commissionerId === viewer.id,
+      canEdit: league.endedAt === null && league.commissionerId === viewer.id,
     };
     if (!schedule) return { weeks: [], playoffs: null, ...base, canDiscard: false };
 

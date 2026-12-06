@@ -31,7 +31,13 @@ and `CONTRIBUTING.md` for conventions.
   `matchups.ts` (the schedule, matchups and standings as the API gives them),
   `players.ts` (every NBA player as a league sees him), `draft.ts` (the
   draft's rules), `drafting.ts` (its clock: making the picks that are due),
-  `draftpicks.ts` (whose turn a pick is and what an automatic pick takes).
+  `draftpicks.ts` (whose turn a pick is and what an automatic pick takes),
+  `seasons.ts` (which season a league is, and its other seasons),
+  `trades.ts` (offering, accepting and reviewing trades), `trading.ts`
+  (what a trade needs to go through, and carrying one out), `waivers.ts`
+  (making and changing claims), `waiving.ts` (settling them at a run),
+  `waiverwire.ts` (the run clock and who is on waivers; it imports nothing
+  but the schema and `weeks.ts`, so anything can call it).
   Services take a `now` clock as their last argument so tests can move time.
   `src/routes/` only translates HTTP; shared route pieces are in
   `routes/shared.ts`. `src/contract.ts` has the response types the web app imports as
@@ -77,11 +83,35 @@ and `CONTRIBUTING.md` for conventions.
   The same call makes the draft picks that are due, so anything that reads
   rosters or who is free calls it too.
 - A draft has no timer. `drafts.deadline` is when the pick being waited for
-  is made, and `makeDuePicks` makes it on the next request. While a draft is
-  not `done`, rosters change only through `writePick`.
+  is made, and `makeDuePicks` makes it on the next request. Once a draft has
+  started and until it is `done`, rosters change only through `writePick`;
+  before it starts, trades can still move players.
+- A trade the league reviews has no timer either: `closeDueWeeks` carries it
+  out as of `trades.review_ends_at`. Whatever takes players off a roster
+  outside a trade must call `voidBrokenTrades` afterwards, and starting a
+  draft calls `voidOpenTrades`.
+- Waiver claims have no timer either: `closeDueWeeks` settles each run that
+  was due, as of that run. Whatever takes a player off a roster calls
+  `putOnWaivers`, and whatever puts one on calls `takeOffWaivers` (a draft
+  pick does not: starting a draft calls `clearWaivers`). A claim made on
+  the stroke of a run waits for the next one (`runAfter`).
+- New leagues default to rolling waivers, where a dropped player cannot be
+  added straight back. A test that moves players by dropping and adding
+  them makes its league with `waivers: "none"`.
+- A draft pick is made by `picksLeft(...).teamOf(pick)`, the team that owns
+  it, not by the team whose turn `turnOfPick` says it is.
 - `allPlayers` fills `projection` (three seasons, what the draft ranks by)
   only when asked with `{ projected: true }`; it reads three times the rows.
   Earlier seasons are loaded by the catch-up job (`HISTORY_SEASONS`).
+- Every season is its own `leagues` row, linked by `previous_league_id`. One
+  with `ended_at` set is history: `lockAsMember` refuses changes to it and
+  its weeks no longer close. Take a league's lock through `access.ts`, never
+  with a query of your own, or the change will reach past seasons.
+- A pick's number is its slot, not a count: a team whose roster is full is
+  passed over (`picksToCome`), so numbers can have gaps. Use `picksLeft`.
+- With no join, drizzle writes a column without its table, so a subquery in
+  `sql` that compares two columns of the same name compares one with itself.
+  Write such a subquery out with table names.
 - A closed week's score is the frozen `lineup_locks.points`, never rescored.
   Teams cannot join or leave a league that has a schedule.
 - Integration test files share one database. They run one file at a time and

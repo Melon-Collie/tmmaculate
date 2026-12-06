@@ -14,6 +14,8 @@ import { createLineupService } from "./leagues/lineups.ts";
 import { createMatchupService } from "./leagues/matchups.ts";
 import { createRosterService, toPosition } from "./leagues/rosters.ts";
 import { createLeagueService } from "./leagues/service.ts";
+import { createTradeService } from "./leagues/trades.ts";
+import { createWaiverService } from "./leagues/waivers.ts";
 import { MIGRATIONS_DIR } from "./paths.ts";
 import { TEST_ORIGIN, testBrowser } from "./testing.ts";
 
@@ -37,6 +39,8 @@ const app = createApp({
   lineups: createLineupService(db),
   matchups: createMatchupService(db),
   draft: createDraftService(db),
+  trades: createTradeService(db),
+  waivers: createWaiverService(db),
 });
 
 /** Ids of the made-up players, by first name. */
@@ -214,11 +218,13 @@ describe("the player list", () => {
       nbaTeam: "BOS",
       injury: null,
       fantasyTeam: null,
+      keeper: false,
       gamesPlayed: 2,
       fantasyPoints: 50,
       fantasyPointsPerGame: 25,
       // Only the lists the draft uses work this out.
       projection: null,
+      claimRunsAt: null,
     });
     // 10 points and 5 rebounds at 1.2 each.
     expect(list.players[2]).toMatchObject({ position: "F", fantasyPoints: 16, gamesPlayed: 1 });
@@ -235,10 +241,12 @@ describe("the player list", () => {
       nbaTeam: null,
       injury: null,
       fantasyTeam: null,
+      keeper: false,
       gamesPlayed: 0,
       fantasyPoints: 0,
       fantasyPointsPerGame: null,
       projection: null,
+      claimRunsAt: null,
     });
   });
 

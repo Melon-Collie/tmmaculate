@@ -57,6 +57,27 @@
       "when": 1796510321017,
       "tag": "0007_draft",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796518153631,
+      "tag": "0008_seasons",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796519598096,
+      "tag": "0009_trades",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796522008270,
+      "tag": "0010_waivers",
+      "breakpoints": true
     }
   ]
 }

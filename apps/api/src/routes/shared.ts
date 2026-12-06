@@ -35,3 +35,19 @@ export const signedIn = [{ session: [] }];
 export const unauthenticated = errorResponse("Nobody is signed in.");
 export const invalid = errorResponse("The request failed validation.");
 export const noLeague = errorResponse("No such league, or you do not have a team in it.");
+
+export const TradeReviewSchema = z.enum(["none", "commissioner", "league"]).openapi("TradeReview", {
+  description:
+    'Who has to let a trade through once two teams have agreed on it. "none": nobody, it happens at once. "commissioner": the commissioner approves or rejects it. "league": it waits, and goes through unless enough of the other teams vote against it.',
+});
+export const WaiverTypeSchema = z.enum(["none", "rolling", "faab"]).openapi("WaiverType", {
+  description:
+    'How players nobody has are shared out. "none": they are not; the first team to add a player gets him. "rolling": by a priority order, and a team that wins a claim goes to the back of it. "faab": by blind bids out of a budget for the season, the highest winning and the priority order deciding between equal bids.',
+});
+export const FreeAgentRuleSchema = z.enum(["open", "claims"]).openapi("FreeAgentRule", {
+  description:
+    'How a player who is not on waivers is picked up. "open": at once, by the first team to add him. "claims": by a claim, settled with the rest at the next daily run.',
+});
+export const WaiverDays = z.number().int().min(0).max(7).openapi({ example: 2 });
+export const FaabBudget = z.number().int().min(0).max(10000).openapi({ example: 100 });
+export const TradeReviewHours = z.number().int().min(1).max(168).openapi({ example: 24 });

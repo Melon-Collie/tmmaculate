@@ -21,6 +21,8 @@ import { createLineupService } from "./leagues/lineups.ts";
 import { createMatchupService } from "./leagues/matchups.ts";
 import { createRosterService } from "./leagues/rosters.ts";
 import { createLeagueService } from "./leagues/service.ts";
+import { createTradeService } from "./leagues/trades.ts";
+import { createWaiverService } from "./leagues/waivers.ts";
 import { MIGRATIONS_DIR } from "./paths.ts";
 import { TEST_ORIGIN, testBrowser } from "./testing.ts";
 
@@ -54,6 +56,8 @@ const app = createApp({
   lineups: createLineupService(db, now),
   matchups: createMatchupService(db, now),
   draft: createDraftService(db, now),
+  trades: createTradeService(db, now),
+  waivers: createWaiverService(db, now),
 });
 
 /**
@@ -206,6 +210,8 @@ async function leagueOf(size = 3) {
     teamName: "Team Ana",
     rosterSize: 3,
     lineupSlots: { G: 1, F: 1, C: 1, UTIL: 0 },
+    // Waivers after a draft have tests of their own.
+    waivers: "none",
   });
   expect(created.status).toBe(201);
   let league = (await created.json()) as League;
@@ -261,6 +267,7 @@ describe("setting a draft up", () => {
       canEdit: true,
       myTeamId: teamIds[0],
       rosterSize: 3,
+      keepers: 0,
       rosteredPlayers: 0,
     });
     expect(league.draftStatus).toBeNull();
@@ -449,6 +456,7 @@ describe("picking", () => {
         pick: 1,
         round: 1,
         team: { id: teamIds[0], name: "Team Ana" },
+        from: null,
         player: { id: idOf["Ace Guard"], name: "Ace Guard", position: "G", nbaTeam: "BOS" },
         auto: false,
         byCommissioner: false,

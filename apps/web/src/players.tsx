@@ -23,9 +23,22 @@ function production(player: LeaguePlayer): string {
   return `${oneDecimal.format(player.fantasyPointsPerGame)} a game · ${oneDecimal.format(player.fantasyPoints)} pts`;
 }
 
-/** One player as a list row. `children` is what can be done with him, if anything. */
-export function PlayerRow({ player, children }: { player: LeaguePlayer; children?: ReactNode }) {
-  const facts = [player.nbaTeam ?? "No NBA team", player.position].filter(Boolean).join(" · ");
+/**
+ * One player as a list row. `children` is what can be done with him, if
+ * anything, and `below` what opens under the row when that needs more room.
+ */
+export function PlayerRow({
+  player,
+  children,
+  below,
+}: {
+  player: LeaguePlayer;
+  children?: ReactNode;
+  below?: ReactNode;
+}) {
+  const facts = [player.nbaTeam ?? "No NBA team", player.position, player.keeper ? "Keeper" : null]
+    .filter(Boolean)
+    .join(" · ");
   return (
     <li>
       <div className="row">
@@ -50,6 +63,7 @@ export function PlayerRow({ player, children }: { player: LeaguePlayer; children
         </div>
         {children}
       </div>
+      {below}
     </li>
   );
 }

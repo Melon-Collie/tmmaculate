@@ -19,6 +19,12 @@ export function TeamPage() {
     retry: false,
   });
 
+  const keep = useMutation({
+    mutationFn: (playerIds: number[]) => api.setKeepers(leagueId, teamId, playerIds),
+    onSuccess: (roster) => queryClient.setQueryData(["league", leagueId, "team", teamId], roster),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["league", leagueId] }),
+  });
+
   const drop = useMutation({
     mutationFn: (player: LeaguePlayer) => api.dropPlayer(leagueId, teamId, player.id),
     onSuccess: (roster) => queryClient.setQueryData(["league", leagueId, "team", teamId], roster),
@@ -29,12 +35,23 @@ export function TeamPage() {
   if (error) return <LoadFailed error={error} />;
   if (!league.data || !team.data || !me) return <Loading />;
 
-  const { name, owner, players, rosterSize } = team.data;
+  const { name, owner, players, rosterSize, keepers, keepersOpen } = team.data;
   const mine = owner.id === me.id;
-  const { draftStatus } = league.data;
+  const { draftStatus, waivers, waiverDays, freeAgents } = league.data;
+  /** What becomes of a player the team lets go. */
+  const afterDrop =
+    waivers !== "none" && waiverDays > 0
+      ? `He goes on waivers for ${waiverDays} ${waiverDays === 1 ? "day" : "days"}, and any team can claim him.`
+      : waivers !== "none" && freeAgents === "claims"
+        ? "Any team can then claim him."
+        : "Anyone can then add him.";
+  const ended = league.data.endedAt !== null;
+  const allowed = !ended && (mine || league.data.commissionerId === me.id);
   // Until a draft is over, it is the only way onto or off a roster.
   const drafting = draftStatus !== null && draftStatus !== "done";
-  const canChange = !drafting && (mine || league.data.commissionerId === me.id);
+  const canChange = !drafting && allowed;
+  const canKeep = keepersOpen && allowed;
+  const kept = players.filter((player) => player.keeper).map((player) => player.id);
 
   return (
     <>
@@ -50,12 +67,38 @@ export function TeamPage() {
         <Link className="button" to={`/leagues/${leagueId}/teams/${teamId}/lineup`}>
           This week's lineup
         </Link>
+        {mine || ended || draftStatus === "active" || draftStatus === "paused" ? null : (
+          <Link className="button" to={`/leagues/${leagueId}/trades/new?with=${teamId}`}>
+            Propose a trade
+          </Link>
+        )}
       </p>
 
-      <ErrorNote error={drop.error} />
+      {keepersOpen && players.length > 0 ? (
+        <section>
+          <h2>
+            Keepers{" "}
+            <span className="muted">
+              ({kept.length} of {keepers} chosen)
+            </span>
+          </h2>
+          <p className="muted">
+            When the league's draft starts, {mine ? "you keep" : "this team keeps"} the players
+            marked here and everyone else can be drafted. With none marked, the best{" "}
+            {keepers === 1 ? "one is" : `${keepers} are`} kept. Each keeper costs the team's last
+            pick.
+          </p>
+        </section>
+      ) : null}
+
+      <ErrorNote error={keep.error ?? drop.error} />
       {players.length === 0 ? (
         <p>
-          {mine ? "You have no players yet." : "This team has no players yet."}
+          {ended
+            ? "This team had no players."
+            : mine
+              ? "You have no players yet."
+              : "This team has no players yet."}
           {drafting ? (
             <>
               {" "}
@@ -67,6 +110,22 @@ export function TeamPage() {
         <ul className="cards">
           {players.map((player) => (
             <PlayerRow key={player.id} player={player}>
+              {canKeep ? (
+                <button
+                  className="button"
+                  type="button"
+                  aria-pressed={player.keeper}
+                  aria-label={`Keep ${player.name}`}
+                  disabled={keep.isPending || (!player.keeper && kept.length >= keepers)}
+                  onClick={() =>
+                    keep.mutate(
+                      player.keeper ? kept.filter((id) => id !== player.id) : [...kept, player.id],
+                    )
+                  }
+                >
+                  {player.keeper ? "Keeping" : "Keep"}
+                </button>
+              ) : null}
               {canChange ? (
                 <button
                   className="button danger"
@@ -74,7 +133,7 @@ export function TeamPage() {
                   aria-label={`Drop ${player.name}`}
                   disabled={drop.isPending}
                   onClick={() => {
-                    if (window.confirm(`Drop ${player.name}? Anyone can then add him.`)) {
+                    if (window.confirm(`Drop ${player.name}? ${afterDrop}`)) {
                       drop.mutate(player);
                     }
                   }}

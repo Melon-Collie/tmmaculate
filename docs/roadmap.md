@@ -76,7 +76,16 @@ Left for when they are needed:
   week closes. Each team has a score for the week.
 - Left: the "free" lock style, where a team keeps a starting lineup and only
   starters' games can be locked, as a league setting.
-- Left: waivers (rolling priority and FAAB), trades.
+- Done: trades of players and draft picks between two teams, reviewed by
+  nobody, the commissioner or a league vote, as each league sets it.
+- Done: waivers, as each league sets them: none, a rolling priority order
+  or blind bids out of a season's budget, with dropped and undrafted players
+  held for a number of days and other free agents either added at once or
+  claimed. Claims are settled once a day.
+- Left: a waiver run time the league chooses, the commissioner setting the
+  order or a budget by hand, and an email when a claim is settled.
+- Left: a trade deadline, counter-offers, and an email when a team gets an
+  offer.
 
 ## 5. Draft (started)
 
@@ -85,9 +94,21 @@ Left for when they are needed:
   pausing, and taking a pick back.
 - Done: players ranked for the draft on three seasons under the league's
   rules, recent games counting more, so a draft before opening night works.
+- Done: keepers, from none to the whole roster (dynasty). Each costs the
+  team its last pick.
 - Left: a way to rank rookies before their first game.
 - Left: an email when you are on the clock, for slow drafts.
-- Left: trading picks, keepers and dynasty options, auction drafts.
+- Done: traded picks. The team that owns a pick makes it, in the place of
+  the team it started with.
+- Left: a keeper costing the round he was drafted in, auction drafts.
+
+## 5a. Seasons (started)
+
+- Done: the commissioner starts the next season, a new league with the same
+  settings, teams and owners; the old one stays as read-only history.
+- Done: picks of next season's draft can be traded ahead of time and follow
+  the league into it.
+- Left: records across seasons, and a draft order from last season's finish.
 
 ## 6. Public API
 

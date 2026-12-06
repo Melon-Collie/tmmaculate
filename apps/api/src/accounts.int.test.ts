@@ -15,7 +15,10 @@ import { createDraftService } from "./leagues/draft.ts";
 import { createLineupService } from "./leagues/lineups.ts";
 import { createMatchupService } from "./leagues/matchups.ts";
 import { createRosterService } from "./leagues/rosters.ts";
+import { seasonAt } from "./leagues/seasons.ts";
 import { createLeagueService } from "./leagues/service.ts";
+import { createTradeService } from "./leagues/trades.ts";
+import { createWaiverService } from "./leagues/waivers.ts";
 import { MIGRATIONS_DIR } from "./paths.ts";
 import { TEST_ORIGIN, testBrowser } from "./testing.ts";
 
@@ -45,6 +48,8 @@ const app = createApp({
   lineups: createLineupService(db),
   matchups: createMatchupService(db),
   draft: createDraftService(db),
+  trades: createTradeService(db),
+  waivers: createWaiverService(db),
 });
 
 /** The same app as an installation with no mail server would run it. */
@@ -65,6 +70,8 @@ const appWithoutEmail = createApp({
   lineups: createLineupService(db),
   matchups: createMatchupService(db),
   draft: createDraftService(db),
+  trades: createTradeService(db),
+  waivers: createWaiverService(db),
 });
 
 beforeAll(() => database.migrate(MIGRATIONS_DIR));
@@ -537,6 +544,8 @@ describe("creating a league", () => {
           id: league.id,
           name: "Friday Night Hoops",
           sport: "nba",
+          season: seasonAt(new Date()),
+          ended: false,
           maxTeams: 10,
           teamCount: 1,
           commissionerId: ana.id,

@@ -20,6 +20,43 @@ export function turnOfPick(pick: number, teams: number, order: DraftOrder): numb
   return backwards ? teams - 1 - place : place;
 }
 
+/** The pick a place in the order has in a round: `turnOfPick` the other way round. */
+export function pickOfTurn(round: number, turn: number, teams: number, order: DraftOrder): number {
+  const backwards = order === "snake" && round % 2 === 0;
+  return (round - 1) * teams + (backwards ? teams - 1 - turn : turn) + 1;
+}
+
+/**
+ * The picks still to be made, in order: every pick after `after` whose team
+ * has room for another player when it comes up. `room` is how many more
+ * players each team can take, in the order of the first round.
+ *
+ * A team whose roster is full is passed over from then on. That is what a
+ * kept player costs: the team fills up sooner and loses its last pick.
+ *
+ * `owners` has the picks that were traded: the pick's number, and the place
+ * in the order of the team that makes it now. It is that team's room a
+ * traded pick uses.
+ */
+export function picksToCome(
+  after: number,
+  rounds: number,
+  order: DraftOrder,
+  room: readonly number[],
+  owners: ReadonlyMap<number, number> = new Map(),
+): number[] {
+  const left = [...room];
+  const picks: number[] = [];
+  for (let pick = after + 1; pick <= rounds * left.length; pick++) {
+    const turn = owners.get(pick) ?? turnOfPick(pick, left.length, order);
+    const has = left[turn] ?? 0;
+    if (has <= 0) continue;
+    left[turn] = has - 1;
+    picks.push(pick);
+  }
+  return picks;
+}
+
 /**
  * How much one game counts in a projection: three times in the current
  * season, twice in the one before, once in the one before that.

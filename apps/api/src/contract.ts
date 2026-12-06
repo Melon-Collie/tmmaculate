@@ -54,10 +54,43 @@ export interface LeagueTeam {
   playerCount: number;
 }
 
+/** One season of a league. Every season is a league of its own, linked to the one before. */
+export interface LeagueSeason {
+  leagueId: number;
+  /** The NBA season by the year it ends in: 2027 is 2026-27. */
+  season: number;
+}
+
 export interface League {
   id: number;
   name: string;
   sport: "nba";
+  /** The NBA season the league plays, by the year it ends in: 2027 is 2026-27. */
+  season: number;
+  /**
+   * When the next season was started from this league, which made it
+   * history: nothing in it can change any more. Null for a league in play.
+   */
+  endedAt: string | null;
+  /**
+   * This league's seasons that the person asking has a team in, earliest
+   * first, this one included.
+   */
+  seasons: LeagueSeason[];
+  /** How many players a team may keep going into a draft. 0 for a fresh draft. */
+  keepers: number;
+  /** Who has to let a trade two teams agreed on through. */
+  tradeReview: TradeReview;
+  /** How long the league has to vote a trade down, when `tradeReview` is "league". */
+  tradeReviewHours: number;
+  /** How players nobody has are shared out when more than one team wants them. */
+  waivers: WaiverType;
+  /** How a player who is not on waivers is picked up. */
+  freeAgents: FreeAgentRule;
+  /** How many days a dropped player, and everyone a draft leaves over, stays on waivers. */
+  waiverDays: number;
+  /** What each team has to bid with over the season, when `waivers` is "faab". */
+  faabBudget: number;
   maxTeams: number;
   /** The most players one team can hold. */
   rosterSize: number;
@@ -81,6 +114,9 @@ export interface LeagueSummary {
   id: number;
   name: string;
   sport: "nba";
+  season: number;
+  /** True for a past season: the league has moved on to its next one. */
+  ended: boolean;
   maxTeams: number;
   teamCount: number;
   commissionerId: string;
@@ -104,6 +140,20 @@ export interface NewLeague {
   teamName: string;
   maxTeams?: number | undefined;
   rosterSize?: number | undefined;
+  /** At most the roster size. Defaults to 0. */
+  keepers?: number | undefined;
+  /** Defaults to "none". */
+  tradeReview?: TradeReview | undefined;
+  /** 1 to 168. Defaults to 24. */
+  tradeReviewHours?: number | undefined;
+  /** Defaults to "rolling". */
+  waivers?: WaiverType | undefined;
+  /** Defaults to "open". */
+  freeAgents?: FreeAgentRule | undefined;
+  /** 0 to 7. Defaults to 2. */
+  waiverDays?: number | undefined;
+  /** 0 to 10000. Defaults to 100. */
+  faabBudget?: number | undefined;
   lineupSlots?: LineupSlots | undefined;
   scoringRules?: ScoringRules | undefined;
 }
@@ -112,8 +162,16 @@ export interface LeagueChanges {
   name?: string | undefined;
   maxTeams?: number | undefined;
   rosterSize?: number | undefined;
+  keepers?: number | undefined;
   lineupSlots?: LineupSlots | undefined;
   scoringRules?: ScoringRules | undefined;
+  tradeReview?: TradeReview | undefined;
+  tradeReviewHours?: number | undefined;
+  /** Turning waivers off ends the claims that are waiting. */
+  waivers?: WaiverType | undefined;
+  freeAgents?: FreeAgentRule | undefined;
+  waiverDays?: number | undefined;
+  faabBudget?: number | undefined;
 }
 
 export type Position = "G" | "F" | "C";
@@ -156,6 +214,11 @@ export interface LeaguePlayer {
   injury: InjuryStatus | null;
   /** The team in this league that has him, or null for a free agent. */
   fantasyTeam: { id: number; name: string } | null;
+  /**
+   * Before a draft, his team has marked him to keep through it; afterwards,
+   * he was kept. Always false for a free agent.
+   */
+  keeper: boolean;
   /** Regular season games he has played this season. */
   gamesPlayed: number;
   /** His fantasy points in those games, under this league's scoring rules. */
@@ -167,6 +230,13 @@ export interface LeaguePlayer {
    * the ones the draft uses: players sorted by "draft", and draft queues.
    */
   projection: PlayerProjection | null;
+  /**
+   * When a claim for him would be settled, for a player who can only be had
+   * by one: he is on waivers, or the league gives out all its free agents by
+   * claim. Null for a free agent the first team to add him gets, for a
+   * player on a team, and in lists that are not about who is free.
+   */
+  claimRunsAt: string | null;
 }
 
 export interface LeaguePlayerList {
@@ -183,16 +253,27 @@ export interface TeamRoster {
   owner: { id: string; name: string };
   /** The most players the league lets a team hold. */
   rosterSize: number;
+  /** How many players the league lets a team keep going into a draft. */
+  keepers: number;
+  /**
+   * Whether keepers can be chosen now: the league has them and its draft has
+   * not started. A team that chooses none keeps its best players.
+   */
+  keepersOpen: boolean;
   /** Best first, by fantasy points this season. */
   players: LeaguePlayer[];
 }
 
-/** An add or a drop, as the league's history shows it. */
+/** An add, a drop, a claim won or a player traded, as the league's history shows it. */
 export interface RosterMove {
   id: number;
-  kind: "add" | "drop";
-  /** The team's name when the move was made. */
+  kind: "add" | "drop" | "trade" | "claim";
+  /** For a claim won with a bid: what the team paid. Null otherwise. */
+  bid: number | null;
+  /** The team's name when the move was made. For a trade, the team he went to. */
   teamName: string;
+  /** For a trade: the team he came from. Null otherwise. */
+  fromTeamName: string | null;
   player: { id: number; name: string };
   /** True when the commissioner made the move for someone else's team. */
   byCommissioner: boolean;
@@ -450,6 +531,13 @@ export interface DraftTeam {
   position: number;
   /** Its picks are made for it the moment it is up. */
   autopick: boolean;
+  /**
+   * The players it keeps. Before the draft starts, the ones it has marked so
+   * far; a team that has marked none will keep its best, up to the limit.
+   */
+  keepers: { id: number; name: string; position: Position | null; nbaTeam: string | null }[];
+  /** How many players it has, keepers and picks together. */
+  playerCount: number;
 }
 
 export interface DraftPick {
@@ -457,6 +545,8 @@ export interface DraftPick {
   pick: number;
   round: number;
   team: { id: number; name: string };
+  /** The team the pick started out with, when it was traded. Null otherwise. */
+  from: { id: number; name: string } | null;
   player: { id: number; name: string; position: Position | null; nbaTeam: string | null };
   /** Made for the team: its time ran out, or it has auto-pick on. */
   auto: boolean;
@@ -469,7 +559,10 @@ export interface DraftPick {
 export interface DraftTurn {
   pick: number;
   round: number;
+  /** The team that makes it. */
   team: { id: number; name: string };
+  /** The team the pick started out with, when it was traded. Null otherwise. */
+  from: { id: number; name: string } | null;
 }
 
 export interface DraftClock extends DraftTurn {
@@ -487,6 +580,10 @@ export interface Draft {
   pickSeconds: number;
   /** In the order they pick in the first round. */
   teams: DraftTeam[];
+  /**
+   * How many picks the draft has in all. A team stops picking when its
+   * roster is full, so each player it keeps costs it its last pick.
+   */
   totalPicks: number;
   /** The picks made so far, first to latest. */
   picks: DraftPick[];
@@ -506,7 +603,13 @@ export interface LeagueDraft {
   myTeamId: number;
   /** The most rounds a draft can have: one per roster spot. */
   rosterSize: number;
-  /** Players on rosters now. A draft can only be set up over empty rosters. */
+  /** How many players a team may keep through the draft. 0 for a draft from empty rosters. */
+  keepers: number;
+  /**
+   * Players on rosters now. With no keepers a draft can only be set up over
+   * empty rosters; with keepers, each team is cut down to the ones it keeps
+   * when the draft starts.
+   */
   rosteredPlayers: number;
 }
 
@@ -516,7 +619,10 @@ export interface DraftSettings {
   /** 30 seconds to 24 hours. Defaults to 90 seconds. */
   pickSeconds?: number | undefined;
   order?: DraftOrder | undefined;
-  /** Releases every player on a roster first. Needed when rosters are not empty. */
+  /**
+   * Releases every player on a roster first. Needed when rosters are not
+   * empty and the league has no keepers.
+   */
   clearRosters?: boolean | undefined;
 }
 
@@ -524,4 +630,229 @@ export interface DraftSettings {
 export interface DraftQueue {
   teamId: number;
   players: LeaguePlayer[];
+}
+
+/**
+ * Who has to let a trade through once two teams have agreed on it. "none":
+ * nobody, it happens at once. "commissioner": the commissioner approves or
+ * rejects it. "league": it waits a while, and goes through unless enough of
+ * the other teams vote against it.
+ */
+export type TradeReview = "none" | "commissioner" | "league";
+
+/**
+ * "proposed": waiting for the other team. "accepted": agreed, and waiting
+ * for the commissioner or for the league's time to vote it down.
+ * "completed": the players and picks have moved. The rest ended without
+ * that: "declined" by the other team, "withdrawn" by the one that proposed
+ * it, "rejected" by the commissioner, "vetoed" by the league, or "void"
+ * because it could no longer be carried out.
+ */
+export type TradeStatus =
+  | "proposed"
+  | "accepted"
+  | "completed"
+  | "declined"
+  | "withdrawn"
+  | "rejected"
+  | "vetoed"
+  | "void";
+
+/**
+ * A draft pick: a round of one season's draft, named by the team it started
+ * out with, whose place in the order it keeps.
+ */
+export interface PickRef {
+  /** The season by the year it ends in: 2027 is 2026-27. */
+  season: number;
+  round: number;
+  originalTeamId: number;
+}
+
+export interface TradePlayer {
+  id: number;
+  name: string;
+  position: Position | null;
+  nbaTeam: string | null;
+}
+
+export interface TradePick {
+  season: number;
+  round: number;
+  /** The team it started out with. */
+  originalTeam: { id: number; name: string };
+}
+
+/** One team's half of a trade. */
+export interface TradeSide {
+  team: { id: number; name: string };
+  /** The players it gives the other team. */
+  players: TradePlayer[];
+  /** The draft picks it gives the other team. */
+  picks: TradePick[];
+  /** The players it releases to make room for what it gets. */
+  drops: TradePlayer[];
+}
+
+export interface Trade {
+  id: number;
+  status: TradeStatus;
+  /** The team that proposed it. */
+  from: TradeSide;
+  to: TradeSide;
+  /** How it is reviewed, as the league had it when it was accepted. Null before that. */
+  review: TradeReview | null;
+  proposedAt: string;
+  acceptedAt: string | null;
+  /**
+   * For a trade the league reviews: when it goes through unless it is voted
+   * down first.
+   */
+  reviewEndsAt: string | null;
+  /** When it was completed or ended some other way. */
+  closedAt: string | null;
+  /** Why it is void. */
+  reason: string | null;
+  /** For a trade the league reviews: the votes against it. */
+  vetoes: {
+    count: number;
+    /** How many stop the trade. */
+    needed: number;
+    /** Whether the person asking has voted against it. */
+    mine: boolean;
+  } | null;
+  /** What the person asking may do with it now. */
+  can: {
+    accept: boolean;
+    decline: boolean;
+    withdraw: boolean;
+    /** Approve or reject it, as the commissioner. */
+    decide: boolean;
+    /** Vote against it, or take that vote back. */
+    veto: boolean;
+  };
+}
+
+export interface LeagueTrades {
+  /** The ones still open first, then the latest that ended. */
+  trades: Trade[];
+  myTeamId: number;
+  tradeReview: TradeReview;
+  tradeReviewHours: number;
+  /** Null when trades can be proposed; otherwise why not. */
+  closed: string | null;
+}
+
+/** What one team puts into a trade. */
+export interface TradeOffer {
+  playerIds?: number[] | undefined;
+  picks?: PickRef[] | undefined;
+}
+
+export interface NewTrade {
+  /** The team the offer goes to. */
+  toTeamId: number;
+  /** What your team gives. */
+  give: TradeOffer;
+  /** What you ask for. */
+  get: TradeOffer;
+  /** Players of yours to release when the trade goes through, to make room. */
+  dropPlayerIds?: number[] | undefined;
+}
+
+/** Who owns the draft picks that can be traded now. */
+export interface LeaguePicks {
+  seasons: {
+    season: number;
+    /** How many rounds the draft has, as far as is known: a roster's worth until it is set up. */
+    rounds: number;
+    picks: {
+      round: number;
+      originalTeam: { id: number; name: string };
+      owner: { id: number; name: string };
+    }[];
+  }[];
+}
+
+/**
+ * How players nobody has are shared out. "none": they are not; the first
+ * team to add a player gets him. "rolling": by a priority order, and a team
+ * that wins a claim goes to the back of it. "faab": by blind bids out of a
+ * budget for the season, the highest winning.
+ */
+export type WaiverType = "none" | "rolling" | "faab";
+
+/**
+ * How a player who is not on waivers is picked up. "open": at once, by the
+ * first team to add him. "claims": by a claim, settled with the rest at the
+ * next daily run.
+ */
+export type FreeAgentRule = "open" | "claims";
+
+/**
+ * "pending": waiting for its run. "won": the team got the player. "lost":
+ * it did not, and `reason` says why. "cancelled": the team took it back.
+ */
+export type ClaimStatus = "pending" | "won" | "lost" | "cancelled";
+
+/** A team's claim for a player. Only the team itself sees its claims. */
+export interface WaiverClaim {
+  id: number;
+  player: TradePlayer;
+  /** The player the team releases if it gets this one. */
+  drop: TradePlayer | null;
+  /** What the team offers. Null in a league that does not settle waivers by bids. */
+  bid: number | null;
+  status: ClaimStatus;
+  /** Why it lost. */
+  reason: string | null;
+  /**
+   * For a pending claim: the daily run that settles it. Nothing happens at
+   * that moment on its own; the next request to the league settles it as of
+   * then. Null once it is settled.
+   */
+  runsAt: string | null;
+  createdAt: string;
+  processedAt: string | null;
+}
+
+export interface WaiverTeam {
+  team: { id: number; name: string };
+  /** Its place in the waiver order, 1 being served first. */
+  priority: number;
+  /** What it has left to bid with. Null in a league that does not use bids. */
+  faabLeft: number | null;
+}
+
+/** A league's waivers as one of its teams sees them. */
+export interface LeagueWaivers {
+  type: WaiverType;
+  freeAgents: FreeAgentRule;
+  waiverDays: number;
+  faabBudget: number;
+  /** The next daily run. Null when the league has no waivers. */
+  nextRunAt: string | null;
+  myTeamId: number;
+  /** Null when claims can be made; otherwise why not. */
+  closed: string | null;
+  /** Every team, in the waiver order. */
+  teams: WaiverTeam[];
+  /** Your team's pending claims, the one it wants most first. */
+  claims: WaiverClaim[];
+  /** Your team's latest claims that were settled, newest first. */
+  results: WaiverClaim[];
+}
+
+export interface NewClaim {
+  playerId: number;
+  /** A player on your team to release if you get him. Needed when your roster is full. */
+  dropPlayerId?: number | null | undefined;
+  /** 0 or more, at most what your team has left. Only in a league that settles waivers by bids. */
+  bid?: number | undefined;
+}
+
+export interface ClaimChanges {
+  /** Null to drop nobody. */
+  dropPlayerId?: number | null | undefined;
+  bid?: number | undefined;
 }

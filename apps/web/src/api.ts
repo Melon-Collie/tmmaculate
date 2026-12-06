@@ -1,6 +1,7 @@
 // Every call the web app makes to the API. Body types come from the API's own
 // contract, so a change there that this file does not follow fails typecheck.
 import type {
+  ClaimChanges,
   Draft,
   DraftClock,
   DraftPick,
@@ -10,17 +11,21 @@ import type {
   DraftTurn,
   ErrorBody,
   ErrorCode,
+  FreeAgentRule,
   Instance,
   Invite,
   League,
   LeagueChanges,
   LeagueDraft,
+  LeaguePicks,
   LeaguePlayer,
   LeaguePlayerList,
   LeagueSchedule,
   LeagueScores,
   LeagueStandings,
   LeagueSummary,
+  LeagueTrades,
+  LeagueWaivers,
   LineupCandidate,
   LineupGame,
   LineupLock,
@@ -31,8 +36,11 @@ import type {
   MatchupDetail,
   MatchupLineup,
   Me,
+  NewClaim,
   NewLeague,
   NewSchedule,
+  NewTrade,
+  PickRef,
   Playoffs,
   Position,
   RosterMove,
@@ -40,10 +48,18 @@ import type {
   Standing,
   TeamLineup,
   TeamRoster,
+  Trade,
+  TradePick,
+  TradeReview,
+  TradeSide,
+  WaiverClaim,
+  WaiverTeam,
+  WaiverType,
   WeekState,
 } from "@tmmaculate/api/contract";
 
 export type {
+  ClaimChanges,
   Draft,
   DraftClock,
   DraftPick,
@@ -51,17 +67,21 @@ export type {
   DraftSettings,
   DraftStatus,
   DraftTurn,
+  FreeAgentRule,
   Instance,
   Invite,
   League,
   LeagueChanges,
   LeagueDraft,
+  LeaguePicks,
   LeaguePlayer,
   LeaguePlayerList,
   LeagueSchedule,
   LeagueScores,
   LeagueStandings,
   LeagueSummary,
+  LeagueTrades,
+  LeagueWaivers,
   LineupCandidate,
   LineupGame,
   LineupLock,
@@ -72,8 +92,11 @@ export type {
   MatchupDetail,
   MatchupLineup,
   Me,
+  NewClaim,
   NewLeague,
   NewSchedule,
+  NewTrade,
+  PickRef,
   Playoffs,
   Position,
   RosterMove,
@@ -81,6 +104,13 @@ export type {
   Standing,
   TeamLineup,
   TeamRoster,
+  Trade,
+  TradePick,
+  TradeReview,
+  TradeSide,
+  WaiverClaim,
+  WaiverTeam,
+  WaiverType,
   WeekState,
 };
 
@@ -200,6 +230,8 @@ export const api = {
     request<League>("PATCH", `/leagues/${id}`, changes),
   deleteLeague: (id: number) => request<void>("DELETE", `/leagues/${id}`),
   resetInviteCode: (id: number) => request<League>("POST", `/leagues/${id}/invite-code`),
+  /** Answers with the new season's league. */
+  startNextSeason: (id: number) => request<League>("POST", `/leagues/${id}/next-season`),
   renameTeam: (leagueId: number, teamId: number, name: string) =>
     request<League>("PATCH", `/leagues/${leagueId}/teams/${teamId}`, { name }),
   removeTeam: (leagueId: number, teamId: number) =>
@@ -223,6 +255,8 @@ export const api = {
     request<TeamRoster>("POST", `/leagues/${leagueId}/teams/${teamId}/players`, { playerId }),
   dropPlayer: (leagueId: number, teamId: number, playerId: number) =>
     request<TeamRoster>("DELETE", `/leagues/${leagueId}/teams/${teamId}/players/${playerId}`),
+  setKeepers: (leagueId: number, teamId: number, playerIds: number[]) =>
+    request<TeamRoster>("PUT", `/leagues/${leagueId}/teams/${teamId}/keepers`, { playerIds }),
   moves: async (leagueId: number) =>
     (await request<{ moves: RosterMove[] }>("GET", `/leagues/${leagueId}/moves`)).moves,
 
@@ -272,6 +306,38 @@ export const api = {
     request<DraftQueue>("GET", `/leagues/${leagueId}/teams/${teamId}/draft/queue`),
   setDraftQueue: (leagueId: number, teamId: number, playerIds: number[]) =>
     request<DraftQueue>("PUT", `/leagues/${leagueId}/teams/${teamId}/draft/queue`, { playerIds }),
+
+  /** The trades the viewer may see: their own team's offers and every agreed trade. */
+  trades: (leagueId: number) => request<LeagueTrades>("GET", `/leagues/${leagueId}/trades`),
+  /** Who owns each draft pick that can be traded now. */
+  picks: async (leagueId: number) =>
+    (await request<LeaguePicks>("GET", `/leagues/${leagueId}/picks`)).seasons,
+  proposeTrade: (leagueId: number, trade: NewTrade) =>
+    request<Trade>("POST", `/leagues/${leagueId}/trades`, trade),
+  acceptTrade: (leagueId: number, tradeId: number, dropPlayerIds: number[]) =>
+    request<Trade>("POST", `/leagues/${leagueId}/trades/${tradeId}/accept`, { dropPlayerIds }),
+  declineTrade: (leagueId: number, tradeId: number) =>
+    request<Trade>("POST", `/leagues/${leagueId}/trades/${tradeId}/decline`),
+  withdrawTrade: (leagueId: number, tradeId: number) =>
+    request<Trade>("DELETE", `/leagues/${leagueId}/trades/${tradeId}`),
+  /** The commissioner's answer to a trade that waits for it. */
+  decideTrade: (leagueId: number, tradeId: number, answer: "approve" | "reject") =>
+    request<Trade>("POST", `/leagues/${leagueId}/trades/${tradeId}/${answer}`),
+  /** Votes against a trade the league reviews, or takes the vote back. */
+  vetoTrade: (leagueId: number, tradeId: number, veto: boolean) =>
+    request<Trade>("PUT", `/leagues/${leagueId}/trades/${tradeId}/veto`, { veto }),
+
+  /** The waiver order and budgets, and the viewer's own claims. */
+  waivers: (leagueId: number) => request<LeagueWaivers>("GET", `/leagues/${leagueId}/waivers`),
+  claimPlayer: (leagueId: number, claim: NewClaim) =>
+    request<LeagueWaivers>("POST", `/leagues/${leagueId}/waivers/claims`, claim),
+  changeClaim: (leagueId: number, claimId: number, changes: ClaimChanges) =>
+    request<LeagueWaivers>("PATCH", `/leagues/${leagueId}/waivers/claims/${claimId}`, changes),
+  cancelClaim: (leagueId: number, claimId: number) =>
+    request<LeagueWaivers>("DELETE", `/leagues/${leagueId}/waivers/claims/${claimId}`),
+  /** Puts the viewer's pending claims in this order, the one wanted most first. */
+  orderClaims: (leagueId: number, claimIds: number[]) =>
+    request<LeagueWaivers>("PUT", `/leagues/${leagueId}/waivers/claims/order`, { claimIds }),
 
   invite: (code: string) => request<Invite>("GET", `/invites/${encodeURIComponent(code)}`),
   join: (code: string, teamName: string) =>

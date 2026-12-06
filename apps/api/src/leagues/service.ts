@@ -35,6 +35,15 @@ import { closeDueWeeks, settle } from "./closing.ts";
 import { draftOf, isDrafting } from "./drafting.ts";
 import { hasSchedule } from "./matchups.ts";
 import { DEFAULT_LINEUP_SLOTS, lineupSize, SLOT_NAMES, SLOT_ORDER } from "./positions.ts";
+import { hasWeeksLeft, seasonAt, seasonsOf } from "./seasons.ts";
+import {
+  carryPicksOver,
+  DEFAULT_REVIEW_HOURS,
+  voidOpenTrades,
+  voidTradesOfPicksFrom,
+} from "./trading.ts";
+import { clearWaivers, DEFAULT_FAAB_BUDGET, DEFAULT_WAIVER_DAYS } from "./waiverwire.ts";
+import { failPendingClaims } from "./waiving.ts";
 import { currentWeek } from "./weeks.ts";
 
 export { LeagueError, type LeagueErrorCode, type Viewer } from "./access.ts";
@@ -54,6 +63,16 @@ function requireLineupFits(slots: LineupSlots, rosterSize: number) {
     throw new LeagueError(
       "conflict",
       `A lineup of ${size} does not fit a roster of ${rosterSize}. Make the lineup smaller or the roster larger.`,
+    );
+  }
+}
+
+/** A team cannot keep more players than it can hold. */
+function requireKeepersFit(keepers: number, rosterSize: number) {
+  if (keepers > rosterSize) {
+    throw new LeagueError(
+      "conflict",
+      `A team cannot keep ${keepers} players on a roster of ${rosterSize}.`,
     );
   }
 }
@@ -80,13 +99,23 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
     }));
   }
 
-  async function detail(tx: Db | Tx, leagueId: number): Promise<League> {
+  async function detail(tx: Db | Tx, leagueId: number, viewer: Viewer): Promise<League> {
     const [league] = await tx.select().from(leagues).where(eq(leagues.id, leagueId));
     if (!league) throw noSuchLeague();
     return {
       id: league.id,
       name: league.name,
       sport: league.sport,
+      season: league.season,
+      endedAt: league.endedAt?.toISOString() ?? null,
+      seasons: await seasonsOf(tx, leagueId, viewer.id),
+      keepers: league.keepers,
+      tradeReview: league.tradeReview,
+      tradeReviewHours: league.tradeReviewHours,
+      waivers: league.waivers,
+      freeAgents: league.freeAgents,
+      waiverDays: league.waiverDays,
+      faabBudget: league.faabBudget,
       maxTeams: league.maxTeams,
       rosterSize: league.rosterSize,
       lineupSlots: league.lineupSlots,
@@ -119,6 +148,7 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
       const rosterSize = input.rosterSize ?? DEFAULT_ROSTER_SIZE;
       const lineupSlots = input.lineupSlots ?? DEFAULT_LINEUP_SLOTS;
       requireLineupFits(lineupSlots, rosterSize);
+      requireKeepersFit(input.keepers ?? 0, rosterSize);
       return db.transaction(async (tx) => {
         const [league] = await tx
           .insert(leagues)
@@ -127,18 +157,29 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
             sport: "nba",
             maxTeams: input.maxTeams ?? DEFAULT_MAX_TEAMS,
             rosterSize,
+            keepers: input.keepers ?? 0,
+            tradeReview: input.tradeReview ?? "none",
+            tradeReviewHours: input.tradeReviewHours ?? DEFAULT_REVIEW_HOURS,
+            waivers: input.waivers ?? "rolling",
+            freeAgents: input.freeAgents ?? "open",
+            waiverDays: input.waiverDays ?? DEFAULT_WAIVER_DAYS,
+            faabBudget: input.faabBudget ?? DEFAULT_FAAB_BUDGET,
             lineupSlots,
             scoringRules: input.scoringRules ?? DEFAULT_NBA_RULES,
             commissionerId: viewer.id,
             inviteCode: newInviteCode(),
+            season: seasonAt(now()),
             createdAt: now(),
           })
           .returning({ id: leagues.id });
         if (!league) throw new Error("Insert returned no league");
-        await tx
-          .insert(fantasyTeams)
-          .values({ leagueId: league.id, ownerId: viewer.id, name: input.teamName });
-        return detail(tx, league.id);
+        await tx.insert(fantasyTeams).values({
+          leagueId: league.id,
+          ownerId: viewer.id,
+          name: input.teamName,
+          waiverPriority: 1,
+        });
+        return detail(tx, league.id, viewer);
       });
     },
 
@@ -150,6 +191,8 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
           name: leagues.name,
           sport: leagues.sport,
           maxTeams: leagues.maxTeams,
+          season: leagues.season,
+          endedAt: leagues.endedAt,
           commissionerId: leagues.commissionerId,
           teamId: fantasyTeams.id,
           teamName: fantasyTeams.name,
@@ -164,6 +207,8 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
         name: row.name,
         sport: row.sport,
         maxTeams: row.maxTeams,
+        season: row.season,
+        ended: row.endedAt !== null,
         teamCount: row.teamCount,
         commissionerId: row.commissionerId,
         myTeam: { id: row.teamId, name: row.teamName },
@@ -175,7 +220,7 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
       const { league } = await requireMember(db, leagueId, viewer);
       // Draft picks that are due change the teams' player counts.
       await settle(db, league, now());
-      return detail(db, leagueId);
+      return detail(db, leagueId, viewer);
     },
 
     /** Commissioner only. */
@@ -213,15 +258,35 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
             );
           }
         }
+        if (changes.keepers !== undefined || changes.rosterSize !== undefined) {
+          requireKeepersFit(
+            changes.keepers ?? league.keepers,
+            changes.rosterSize ?? league.rosterSize,
+          );
+        }
         if (changes.lineupSlots !== undefined || changes.rosterSize !== undefined) {
           requireLineupFits(
             changes.lineupSlots ?? league.lineupSlots,
             changes.rosterSize ?? league.rosterSize,
           );
         }
-        if (changes.lineupSlots !== undefined || changes.scoringRules !== undefined) {
-          // Weeks that are due close under the old lineup and the old rules.
+        const waiversChange =
+          changes.waivers !== undefined ||
+          changes.freeAgents !== undefined ||
+          changes.waiverDays !== undefined ||
+          changes.faabBudget !== undefined;
+        if (
+          changes.lineupSlots !== undefined ||
+          changes.scoringRules !== undefined ||
+          waiversChange
+        ) {
+          // Weeks that are due close under the old lineup and the old rules,
+          // and claims that are due are settled the way they were made.
           await closeDueWeeks(tx, league, now());
+        }
+        if (changes.waivers === "none" && league.waivers !== "none") {
+          await failPendingClaims(tx, leagueId, "The league turned waivers off.", now());
+          await clearWaivers(tx, leagueId);
         }
         if (changes.lineupSlots !== undefined) {
           // A slot holding a locked game this week cannot be taken away.
@@ -249,6 +314,17 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
           ...(changes.name !== undefined ? { name: changes.name } : {}),
           ...(changes.maxTeams !== undefined ? { maxTeams: changes.maxTeams } : {}),
           ...(changes.rosterSize !== undefined ? { rosterSize: changes.rosterSize } : {}),
+          ...(changes.keepers !== undefined ? { keepers: changes.keepers } : {}),
+          // A trade already agreed on keeps the review it was accepted under.
+          ...(changes.tradeReview !== undefined ? { tradeReview: changes.tradeReview } : {}),
+          ...(changes.tradeReviewHours !== undefined
+            ? { tradeReviewHours: changes.tradeReviewHours }
+            : {}),
+          // A player already on waivers stays there for as long as he was put there for.
+          ...(changes.waivers !== undefined ? { waivers: changes.waivers } : {}),
+          ...(changes.freeAgents !== undefined ? { freeAgents: changes.freeAgents } : {}),
+          ...(changes.waiverDays !== undefined ? { waiverDays: changes.waiverDays } : {}),
+          ...(changes.faabBudget !== undefined ? { faabBudget: changes.faabBudget } : {}),
           ...(changes.lineupSlots !== undefined ? { lineupSlots: changes.lineupSlots } : {}),
           ...(changes.scoringRules !== undefined ? { scoringRules: changes.scoringRules } : {}),
         };
@@ -258,7 +334,7 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
             .set({ ...set, updatedAt: new Date() })
             .where(eq(leagues.id, leagueId));
         }
-        return detail(tx, leagueId);
+        return detail(tx, leagueId, viewer);
       });
     },
 
@@ -270,15 +346,120 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
           .update(leagues)
           .set({ inviteCode: newInviteCode(), updatedAt: new Date() })
           .where(eq(leagues.id, leagueId));
-        return detail(tx, leagueId);
+        return detail(tx, leagueId, viewer);
       });
     },
 
-    /** Commissioner only. Deletes the league and every team in it. */
+    /**
+     * Commissioner only. Deletes the league and every team in it: this season
+     * of it, and no other. Deleting the season in play opens the one before
+     * it again, which undoes having started this one.
+     */
     async remove(viewer: Viewer, leagueId: number): Promise<void> {
       await db.transaction(async (tx) => {
-        await lockAsCommissioner(tx, leagueId, viewer);
+        const { league } = await lockAsCommissioner(tx, leagueId, viewer, { evenIfEnded: true });
+        if (league.previousLeagueId !== null && league.endedAt === null) {
+          await tx
+            .update(leagues)
+            .set({ endedAt: null, updatedAt: new Date() })
+            .where(eq(leagues.id, league.previousLeagueId));
+        }
         await tx.delete(leagues).where(eq(leagues.id, leagueId));
+      });
+    },
+
+    /**
+     * Commissioner only. Starts the league's next season: a new league with
+     * the same settings, teams and owners, and this one becomes history.
+     *
+     * With keepers, every team takes its whole roster along, to be cut down
+     * to the players it keeps when the new season's draft starts. Invite
+     * links go on working: they lead to the new season.
+     */
+    async startNextSeason(viewer: Viewer, leagueId: number): Promise<League> {
+      return db.transaction(async (tx) => {
+        const { league, teams } = await lockAsCommissioner(tx, leagueId, viewer);
+        const at = now();
+        await closeDueWeeks(tx, league, at);
+        if (isDrafting(await draftOf(tx, leagueId))) {
+          throw new LeagueError(
+            "conflict",
+            "The league's draft is not over. Finish or remove it before starting the next season.",
+          );
+        }
+        if (await hasWeeksLeft(tx, leagueId)) {
+          throw new LeagueError(
+            "conflict",
+            "This season's schedule still has weeks to play. The next season can start once its last week has closed.",
+          );
+        }
+
+        await voidOpenTrades(tx, leagueId, "The season ended before it went through.", at);
+        await failPendingClaims(tx, leagueId, "The season ended before it was settled.", at);
+
+        // The invite code moves on with the league, so links people already
+        // have lead to the season that can be joined.
+        await tx
+          .update(leagues)
+          .set({ endedAt: at, inviteCode: newInviteCode(), updatedAt: new Date() })
+          .where(eq(leagues.id, leagueId));
+        const [next] = await tx
+          .insert(leagues)
+          .values({
+            name: league.name,
+            sport: league.sport,
+            maxTeams: league.maxTeams,
+            rosterSize: league.rosterSize,
+            keepers: league.keepers,
+            tradeReview: league.tradeReview,
+            tradeReviewHours: league.tradeReviewHours,
+            waivers: league.waivers,
+            freeAgents: league.freeAgents,
+            waiverDays: league.waiverDays,
+            faabBudget: league.faabBudget,
+            lineupSlots: league.lineupSlots,
+            scoringRules: league.scoringRules,
+            commissionerId: league.commissionerId,
+            inviteCode: league.inviteCode,
+            season: league.season + 1,
+            previousLeagueId: league.id,
+            createdAt: at,
+          })
+          .returning({ id: leagues.id });
+        if (!next) throw new Error("Insert returned no league");
+
+        const carried = await tx
+          .insert(fantasyTeams)
+          .values(
+            [...teams]
+              .sort((a, b) => a.id - b.id)
+              .map((team) => ({
+                leagueId: next.id,
+                ownerId: team.ownerId,
+                name: team.name,
+                previousTeamId: team.id,
+                // The waiver order carries over; every budget starts full again.
+                waiverPriority: team.waiverPriority,
+              })),
+          )
+          .returning({ id: fantasyTeams.id, previousTeamId: fantasyTeams.previousTeamId });
+        const newTeamOf = new Map(carried.map((team) => [team.previousTeamId, team.id]));
+        // Picks of the new season's draft that were traded ahead of time.
+        await carryPicksOver(tx, league, next.id, newTeamOf);
+        if (league.keepers > 0) {
+          const held = await tx
+            .select({ teamId: rosterPlayers.teamId, playerId: rosterPlayers.playerId })
+            .from(rosterPlayers)
+            .where(eq(rosterPlayers.leagueId, leagueId));
+          const rows = held.flatMap((row) => {
+            const teamId = newTeamOf.get(row.teamId);
+            return teamId === undefined
+              ? []
+              : [{ leagueId: next.id, teamId, playerId: row.playerId, acquiredAt: at }];
+          });
+          if (rows.length > 0) await tx.insert(rosterPlayers).values(rows);
+        }
+        return detail(tx, next.id, viewer);
       });
     },
 
@@ -326,7 +507,9 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
           .from(leagues)
           .where(eq(leagues.inviteCode, inviteCode))
           .for("update");
-        if (!league) throw new LeagueError("not_found", "This invite link is no longer valid.");
+        if (!league || league.endedAt) {
+          throw new LeagueError("not_found", "This invite link is no longer valid.");
+        }
 
         const teams = await tx
           .select()
@@ -358,7 +541,13 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
 
         const [team] = await tx
           .insert(fantasyTeams)
-          .values({ leagueId: league.id, ownerId: viewer.id, name: teamName })
+          .values({
+            leagueId: league.id,
+            ownerId: viewer.id,
+            name: teamName,
+            // A new team goes to the back of the waiver order.
+            waiverPriority: Math.max(0, ...teams.map((other) => other.waiverPriority)) + 1,
+          })
           .returning({ id: fantasyTeams.id });
         if (!team) throw new Error("Insert returned no team");
         if (draft?.status === "setup") {
@@ -372,7 +561,7 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
             .insert(draftTeams)
             .values({ leagueId: league.id, teamId: team.id, position: (last?.position ?? 0) + 1 });
         }
-        return detail(tx, league.id);
+        return detail(tx, league.id, viewer);
       });
     },
 
@@ -398,7 +587,7 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
           .update(fantasyTeams)
           .set({ name, updatedAt: new Date() })
           .where(and(eq(fantasyTeams.id, teamId), ne(fantasyTeams.name, name)));
-        return detail(tx, leagueId);
+        return detail(tx, leagueId, viewer);
       });
     },
 
@@ -443,6 +632,7 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
           await tx.delete(draftQueue).where(eq(draftQueue.leagueId, leagueId));
           await tx.delete(drafts).where(eq(drafts.leagueId, leagueId));
         }
+        await voidTradesOfPicksFrom(tx, teamId, now());
         await tx.delete(fantasyTeams).where(eq(fantasyTeams.id, teamId));
       });
     },
