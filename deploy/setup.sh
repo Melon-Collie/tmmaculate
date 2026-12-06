@@ -75,6 +75,14 @@ if [ ! -f "$DIR/.env" ]; then
   else
     SITE_ADDRESS=":80"
     APP_URL="http://$ADDRESS"
+    case "$ADDRESS" in
+      10.* | 192.168.* | 172.1[6-9].* | 172.2[0-9].* | 172.3[01].* | "")
+        # Some providers give the machine a private address and pass the
+        # public one on to it. Sign-in only works from the address in APP_URL.
+        ADDRESS_NOTE="This server's own address ($ADDRESS) is not one the internet can reach.
+Set APP_URL in $DIR/.env to http:// and its public address, then:   tmmaculate restart"
+        ;;
+    esac
   fi
   # The password is in it, so nobody but root may read it.
   touch "$DIR/.env"
@@ -187,7 +195,9 @@ tmmaculate is running at $RUNNING_AT
      everyone after that signs up from a league's invite link.
   2. When your domain's DNS points at this server:   tmmaculate domain NAME
   3. For email, fill in the SMTP lines in $DIR/.env, then:   tmmaculate restart
-
+${ADDRESS_NOTE:+
+$ADDRESS_NOTE
+}
 Run \`tmmaculate\` to see what else it can do. The database is saved every
 night into $DIR/backups; turn on your provider's own backups as well, so a
 copy exists somewhere other than this disk.

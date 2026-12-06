@@ -70,6 +70,10 @@ It takes a few minutes. The script
 Running it again later is safe. It refreshes the three files and leaves your
 settings and data alone.
 
+At a provider whose servers have a private address of their own (AWS, Google
+Cloud, Oracle), the script cannot know the public one and says so. Give it:
+`... | PUBLIC_IP=203.0.113.7 bash`, or start on a domain.
+
 ## 3. Make your account
 
 Open the address the script printed and create your account. **Do this right
