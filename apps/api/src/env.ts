@@ -47,6 +47,11 @@ const EnvSchema = z
      * provider is contacted unless the operator chooses one.
      */
     STATS_PROVIDER: z.enum(["none", ...PROVIDER_IDS]).default("none"),
+    /**
+     * How many seasons before the current one to load as well. The draft
+     * ranks players on this season and the two before it.
+     */
+    HISTORY_SEASONS: z.coerce.number().int().min(0).max(5).default(2),
     /** How often to refresh games that are in progress. */
     LIVE_POLL_SECONDS: z.coerce.number().int().min(10).max(3600).default(30),
     /**

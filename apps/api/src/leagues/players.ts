@@ -13,15 +13,17 @@ import {
   rosterPlayers,
   teams,
 } from "../db/schema.ts";
+import { project, SEASON_WEIGHTS, type SeasonLine } from "./draftpicks.ts";
 import { toPosition } from "./positions.ts";
 
 /**
- * Each player's regular season in progress: games played, summed stats, and
- * in how many games he earned each of the league's bonuses. A bonus depends
- * on single games, so those are counted here, where the games are, with the
- * same test as `earnsBonus` in the scoring package.
+ * Each player's latest regular seasons, the current one and as many before it
+ * as asked for: games played, summed stats, and in how many games he earned
+ * each of the league's bonuses. A bonus depends on single games, so those are
+ * counted here, where the games are, with the same test as `earnsBonus` in
+ * the scoring package.
  */
-async function seasonTotals(tx: Db | Tx, rules: ScoringRules) {
+async function seasonTotals(tx: Db | Tx, rules: ScoringRules, seasons: number) {
   const stat = (key: string) => sql`(${playerGameStats.stats}->>${key})::int`;
   const sums = NBA_STAT_KEYS.map(
     (key) => sql`coalesce(sum(${stat(key)}), 0)::int as ${sql.identifier(key)}`,
@@ -36,37 +38,47 @@ async function seasonTotals(tx: Db | Tx, rules: ScoringRules) {
     );
     return sql`(count(*) filter (where ${passed} >= ${bonus.required}::int))::int as ${sql.identifier(`bonus_${index}`)}`;
   });
-  type Row = { player_id: number; games_played: number } & StatLine & Record<string, number>;
+  const latest = sql`(select max(${games.season}) from ${games})`;
+  type Row = { player_id: number; back: number; games_played: number } & StatLine &
+    Record<string, number>;
   const rows = await tx.execute<Row>(sql`
     select ${playerGameStats.playerId} as player_id,
+           (${latest} - ${games.season})::int as back,
            (count(*) filter (where not ${playerGameStats.didNotPlay}))::int as games_played,
            ${sql.join([...sums, ...earned], sql`, `)}
     from ${playerGameStats}
     join ${games} on ${games.id} = ${playerGameStats.gameId}
     where ${games.stage} = 'regular'
-      and ${games.season} = (select max(${games.season}) from ${games})
-    group by ${playerGameStats.playerId}
+      and ${games.season} > ${latest} - ${seasons}::int
+    group by ${playerGameStats.playerId}, ${games.season}
   `);
-  return new Map(
-    rows.map((row) => [
-      row.player_id,
-      {
-        gamesPlayed: row.games_played,
-        fantasyPoints: scoreTotals(
-          row,
-          rules.bonuses.map((_, index) => row[`bonus_${index}`] ?? 0),
-          rules,
-        ),
-      },
-    ]),
-  );
+  const byPlayer = new Map<number, SeasonLine[]>();
+  for (const row of rows) {
+    const lines = byPlayer.get(row.player_id) ?? [];
+    lines.push({
+      back: row.back,
+      gamesPlayed: row.games_played,
+      fantasyPoints: scoreTotals(
+        row,
+        rules.bonuses.map((_, index) => row[`bonus_${index}`] ?? 0),
+        rules,
+      ),
+    });
+    byPlayer.set(row.player_id, lines);
+  }
+  return byPlayer;
 }
 
-/** Every player as this league sees them, unsorted. */
+/**
+ * Every player as this league sees them, unsorted. Projections take three
+ * seasons of games to work out and not one, so they are only filled in when
+ * asked for.
+ */
 export async function allPlayers(
   tx: Db | Tx,
   leagueId: number,
   rules: ScoringRules,
+  { projected = false } = {},
 ): Promise<LeaguePlayer[]> {
   const [rows, totals] = await Promise.all([
     tx
@@ -87,11 +99,12 @@ export async function allPlayers(
         and(eq(rosterPlayers.playerId, players.id), eq(rosterPlayers.leagueId, leagueId)),
       )
       .leftJoin(fantasyTeams, eq(fantasyTeams.id, rosterPlayers.teamId)),
-    seasonTotals(tx, rules),
+    seasonTotals(tx, rules, projected ? SEASON_WEIGHTS.length : 1),
   ]);
 
   return rows.map((row) => {
-    const season = totals.get(row.id);
+    const seasons = totals.get(row.id) ?? [];
+    const season = seasons.find((line) => line.back === 0);
     const gamesPlayed = season?.gamesPlayed ?? 0;
     const fantasyPoints = season?.fantasyPoints ?? 0;
     return {
@@ -108,6 +121,7 @@ export async function allPlayers(
       fantasyPoints,
       fantasyPointsPerGame:
         gamesPlayed === 0 ? null : Math.round((fantasyPoints / gamesPlayed) * 10) / 10,
+      projection: projected ? project(seasons) : null,
     };
   });
 }

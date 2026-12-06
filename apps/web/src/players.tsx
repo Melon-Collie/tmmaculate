@@ -40,6 +40,12 @@ export function PlayerRow({ player, children }: { player: LeaguePlayer; children
               </>
             ) : null}
           </span>
+          {player.projection ? (
+            <span className="muted">
+              Projected {oneDecimal.format(player.projection.pointsPerGame)} a game · from{" "}
+              {player.projection.games} {player.projection.games === 1 ? "game" : "games"}
+            </span>
+          ) : null}
           <span className="muted">{production(player)}</span>
         </div>
         {children}

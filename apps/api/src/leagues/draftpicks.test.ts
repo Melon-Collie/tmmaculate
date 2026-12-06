@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Position } from "../contract.ts";
-import { automaticPick, rankProspects, roundOfPick, turnOfPick } from "./draftpicks.ts";
+import { automaticPick, project, rankProspects, roundOfPick, turnOfPick } from "./draftpicks.ts";
 
 const turns = (teams: number, picks: number, order: "snake" | "linear") =>
   Array.from({ length: picks }, (_, index) => turnOfPick(index + 1, teams, order));
@@ -28,15 +28,54 @@ describe("turnOfPick", () => {
   });
 });
 
-const player = (
-  id: number,
-  position: Position | null,
-  gamesPlayed: number,
-  fantasyPoints: number,
-) => ({ id, name: `Player ${id}`, position, gamesPlayed, fantasyPoints });
+/** A player with this many games behind him and this many points in them. */
+const player = (id: number, position: Position | null, games: number, points: number) => ({
+  id,
+  name: `Player ${id}`,
+  position,
+  projection: games === 0 ? null : { pointsPerGame: points / games, games },
+});
+
+describe("project", () => {
+  it("is the plain average when there is one season", () => {
+    expect(project([{ back: 0, gamesPlayed: 4, fantasyPoints: 100 }])).toEqual({
+      pointsPerGame: 25,
+      games: 4,
+    });
+  });
+
+  it("counts a game three times, twice or once by its season", () => {
+    const seasons = [
+      { back: 0, gamesPlayed: 2, fantasyPoints: 80 },
+      { back: 1, gamesPlayed: 2, fantasyPoints: 20 },
+      { back: 2, gamesPlayed: 4, fantasyPoints: 4 },
+    ];
+    // (3 x 80 + 2 x 20 + 1 x 4) / (3 x 2 + 2 x 2 + 1 x 4)
+    expect(project(seasons)).toEqual({ pointsPerGame: 20.29, games: 8 });
+  });
+
+  it("lets a season count for as much as was played of it", () => {
+    // Three hot games this season against seventy ordinary ones last season.
+    const projection = project([
+      { back: 0, gamesPlayed: 3, fantasyPoints: 180 },
+      { back: 1, gamesPlayed: 70, fantasyPoints: 2100 },
+    ]);
+    expect(projection).toEqual({ pointsPerGame: 31.81, games: 73 });
+  });
+
+  it("uses whatever seasons a player has, and ignores older ones", () => {
+    expect(project([{ back: 2, gamesPlayed: 10, fantasyPoints: 150 }])).toEqual({
+      pointsPerGame: 15,
+      games: 10,
+    });
+    expect(project([{ back: 3, gamesPlayed: 10, fantasyPoints: 150 }])).toBeNull();
+    expect(project([{ back: 0, gamesPlayed: 0, fantasyPoints: 0 }])).toBeNull();
+    expect(project([])).toBeNull();
+  });
+});
 
 describe("rankProspects", () => {
-  it("goes by points per game", () => {
+  it("goes by projected points per game", () => {
     const ranked = rankProspects([player(1, "G", 20, 600), player(2, "F", 10, 400)]);
     expect(ranked.map((one) => one.id)).toEqual([2, 1]);
   });
@@ -50,8 +89,17 @@ describe("rankProspects", () => {
       player(5, "F", 0, 0),
     ]);
     // 20 games is the most, so 5 are enough: 2 and 3 by average, then the
-    // others by total.
+    // others by what they have scored in all.
     expect(ranked.map((one) => one.id)).toEqual([2, 3, 4, 1, 5]);
+  });
+
+  it("never asks for more than ten games, however many the busiest has", () => {
+    const ranked = rankProspects([
+      player(1, "G", 200, 6000),
+      player(2, "F", 10, 400),
+      player(3, "C", 9, 450),
+    ]);
+    expect(ranked.map((one) => one.id)).toEqual([2, 1, 3]);
   });
 
   it("falls back to the name when nobody has played", () => {

@@ -55,7 +55,7 @@ and `CONTRIBUTING.md` for conventions.
   TanStack Query; `src/api.ts` is the only place that calls `fetch`, and
   `src/pages/` has one file per screen.
 - `packages/scoring`: pure scoring rules and math, used by both apps. The
-  season query in `apps/api/src/leagues/rosters.ts` repeats the bonus test in
+  season query in `apps/api/src/leagues/players.ts` repeats the bonus test in
   SQL; change the two together (an integration test compares them).
 
 ## Things that will bite
@@ -79,6 +79,9 @@ and `CONTRIBUTING.md` for conventions.
 - A draft has no timer. `drafts.deadline` is when the pick being waited for
   is made, and `makeDuePicks` makes it on the next request. While a draft is
   not `done`, rosters change only through `writePick`.
+- `allPlayers` fills `projection` (three seasons, what the draft ranks by)
+  only when asked with `{ projected: true }`; it reads three times the rows.
+  Earlier seasons are loaded by the catch-up job (`HISTORY_SEASONS`).
 - A closed week's score is the frozen `lineup_locks.points`, never rescored.
   Teams cannot join or leave a league that has a schedule.
 - Integration test files share one database. They run one file at a time and

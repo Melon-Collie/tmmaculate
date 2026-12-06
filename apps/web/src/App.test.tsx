@@ -814,6 +814,7 @@ const player = (id: number, name: string, extra: Partial<LeaguePlayer> = {}): Le
   gamesPlayed: 2,
   fantasyPoints: 50,
   fantasyPointsPerGame: 25,
+  projection: null,
   ...extra,
 });
 const SAM = player(11, "Sam Fixture");
@@ -2054,7 +2055,10 @@ describe("the draft", () => {
       [TO_DRAFT]: () =>
         Response.json(
           draft.picks.length === 0
-            ? { players: [SAM, RORY], total: 2 }
+            ? {
+                players: [{ ...SAM, projection: { pointsPerGame: 31.81, games: 73 } }, RORY],
+                total: 2,
+              }
             : { players: [RORY], total: 1 },
         ),
       "GET /api/v1/leagues/7/teams/2/draft/queue": () =>
@@ -2074,6 +2078,11 @@ describe("the draft", () => {
 
     expect((await screen.findByRole("status")).textContent).toBe("Your pick");
     expect(screen.getByText("Round 1 of 2 · pick 1 of 4")).toBeDefined();
+    const board = await screen.findByRole("list", { name: "Players to draft" });
+    expect(within(board).getAllByRole("listitem")[0]?.textContent).toContain(
+      "Projected 31.8 a game · from 73 games25.0 a game · 50.0 pts",
+    );
+    expect(within(board).getAllByRole("listitem")[1]?.textContent).not.toContain("Projected");
     expect(screen.getByText("Then Bricklayers, Bricklayers, Airballs")).toBeDefined();
 
     await user.click(await screen.findByRole("button", { name: "Queue Rory Mock" }));

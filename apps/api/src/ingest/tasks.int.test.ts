@@ -344,6 +344,84 @@ describe("catch-up", () => {
     expect(state.calls).toEqual(["season"]);
   });
 
+  it("then loads the seasons before it, latest first, and only their regular season box scores", async () => {
+    const { provider, state } = shortSeason();
+    state.earlierSeasons = [
+      { year: 2026, startDay: "2026-05-01", endDay: "2026-05-04" },
+      { year: 2025, startDay: "2025-11-30", endDay: "2025-12-03" },
+      { year: 2024, startDay: "2025-07-01", endDay: "2025-07-04" },
+    ];
+    const old = (ref: string, day: string, season: number, stage = "regular") => ({
+      ...game(ref, "final", `${day}T23:00:00.000Z`),
+      season,
+      stage: stage as "regular",
+    });
+    state.gamesByDay = {
+      "2026-05-02": [old("g-last", "2026-05-02", 2026)],
+      "2026-05-03": [old("g-playoff", "2026-05-03", 2026, "playoffs")],
+      "2025-12-01": [old("g-before", "2025-12-01", 2025)],
+    };
+    const catchUp = createCatchUp(db, provider, { maxRequests: 9, pastSeasons: 2 });
+
+    // This season comes first: learning it and its seven days use eight
+    // requests, and the last one finds the season before.
+    const first = await catchUp(NOW);
+    expect(first).toMatchObject({
+      scheduleDays: 7,
+      scheduleComplete: true,
+      earlier: [{ season: { year: 2026 }, scheduleDays: 0, scheduleComplete: false }],
+    });
+    expect(state.calls.at(-1)).toBe("season");
+
+    state.calls.length = 0;
+    const second = await catchUp(NOW);
+    expect(second.earlier).toEqual([
+      { season: state.earlierSeasons[0], scheduleDays: 4, scheduleComplete: true },
+      { season: state.earlierSeasons[1], scheduleDays: 4, scheduleComplete: true },
+    ]);
+    expect(state.calls).toEqual([
+      "games:2026-05-01",
+      "games:2026-05-02",
+      "games:2026-05-03",
+      "games:2026-05-04",
+      "season",
+      "games:2025-11-30",
+      "games:2025-12-01",
+      "games:2025-12-02",
+      "games:2025-12-03",
+    ]);
+
+    // The season before those two is never asked about, and a playoff game
+    // of a season that is over is not worth a request.
+    state.calls.length = 0;
+    const third = await catchUp(NOW);
+    expect(third).toMatchObject({ boxScores: 2, boxScoresLeft: 0 });
+    expect(state.calls).toEqual(["box:g-last", "box:g-before"]);
+    const stored = await db
+      .select({ season: games.season, synced: games.boxScoreSyncedAt })
+      .from(games)
+      .orderBy(games.startsAt);
+    expect(stored.map((row) => [row.season, row.synced !== null])).toEqual([
+      [2025, true],
+      [2026, true],
+      [2026, false],
+    ]);
+
+    state.calls.length = 0;
+    await catchUp(later(MINUTE));
+    expect(state.calls).toEqual([]);
+  });
+
+  it("stops looking back when the provider has no earlier season", async () => {
+    const { provider, state } = shortSeason();
+    const catchUp = createCatchUp(db, provider, { pastSeasons: 2 });
+    expect(await catchUp(NOW)).toMatchObject({ scheduleComplete: true, earlier: [] });
+    expect(state.calls.filter((call) => call === "season")).toHaveLength(2);
+    state.calls.length = 0;
+    await catchUp(later(MINUTE));
+    expect(state.calls).toEqual([]);
+  });
+
   it("fetches earlier box scores newest first, within its request limit", async () => {
     const { provider, state } = shortSeason();
     state.gamesByDay["2026-10-01"] = [

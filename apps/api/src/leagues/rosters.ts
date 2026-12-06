@@ -107,7 +107,9 @@ export function createRosterService(db: Db, now: () => Date = () => new Date()) 
 
       // The draft order ranks a player against everyone, not against the
       // ones that match, so the same player always has the same place.
-      const everyone = await allPlayers(db, leagueId, league.scoringRules);
+      const everyone = await allPlayers(db, leagueId, league.scoringRules, {
+        projected: sort === "draft",
+      });
       const matching = (sort === "draft" ? rankProspects(everyone) : everyone).filter(
         (player) =>
           (search === "" || searchable(player.name).includes(search)) &&

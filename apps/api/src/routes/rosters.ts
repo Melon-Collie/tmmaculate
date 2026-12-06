@@ -56,6 +56,16 @@ export const LeaguePlayerSchema = z
     fantasyPointsPerGame: z.number().nullable().openapi({
       description: "The same per game played, to one decimal place. Null before his first game.",
     }),
+    projection: z
+      .object({
+        pointsPerGame: z.number(),
+        games: z.number().int().openapi({ description: "How many games it is worked out from." }),
+      })
+      .nullable()
+      .openapi({
+        description:
+          'What the draft ranks him by: his fantasy points per game over this regular season and the two before it, where a game counts three times, twice or once by how recent its season is. Null when he played in none of them, and in every list but the ones the draft uses: players sorted by "draft", and draft queues.',
+      }),
   })
   .openapi("LeaguePlayer");
 
@@ -106,7 +116,7 @@ export function registerRosterRoutes(
           }),
           sort: z.enum(["points", "average", "draft", "name"]).optional().openapi({
             description:
-              'Season fantasy points (the default), fantasy points per game, or name. "draft" is the order an automatic draft pick goes by: points per game, with players who have barely played after the rest.',
+              'Season fantasy points (the default), fantasy points per game, or name. "draft" is the order an automatic draft pick goes by: `projection.pointsPerGame`, with players who have barely played after the rest.',
           }),
           limit: z.coerce.number().int().min(1).max(100).optional().openapi({
             description: "Defaults to 50.",

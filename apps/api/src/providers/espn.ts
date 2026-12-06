@@ -115,7 +115,11 @@ const SummarySchema = z.object({
               keys: z.array(z.string()),
               athletes: z.array(
                 z.object({
-                  athlete: z.object({ id: z.string(), displayName: z.string() }),
+                  // A player ESPN has since dropped keeps his row and loses his id.
+                  athlete: z.object({
+                    id: z.string().optional(),
+                    displayName: z.string().optional(),
+                  }),
                   starter: z.boolean().optional(),
                   didNotPlay: z.boolean().optional(),
                   stats: z.array(z.string()),
@@ -414,14 +418,17 @@ export function createEspnProvider({
             );
           }
           for (const row of table.athletes) {
-            const name = row.athlete.displayName;
+            const { id, displayName: name } = row.athlete;
+            // Without an id the row belongs to nobody we know, and nobody can
+            // have him on a team: ESPN no longer lists him as a player at all.
+            if (id === undefined || name === undefined) continue;
             // Players who have not entered the game have an empty row.
             const played = row.stats.length > 0;
             const { stats, minutes } = played
               ? toStatLine(table.keys, row.stats, name)
               : { stats: {}, minutes: null };
             players.push({
-              playerRef: row.athlete.id,
+              playerRef: id,
               playerName: name,
               teamRef: team.team.id,
               starter: row.starter ?? false,

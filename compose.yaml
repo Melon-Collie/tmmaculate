@@ -56,6 +56,7 @@ services:
       EMAIL_FROM: ${EMAIL_FROM:-}
       STATS_PROVIDER: ${STATS_PROVIDER:-none}
       LIVE_POLL_SECONDS: ${LIVE_POLL_SECONDS:-30}
+      HISTORY_SEASONS: ${HISTORY_SEASONS:-2}
     ports:
       - "${PORT:-3000}:3000"
 

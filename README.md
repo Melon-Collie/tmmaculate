@@ -41,7 +41,8 @@ http://localhost:3000/api/auth/reference.
 | `pnpm --filter @tmmaculate/api sync` | Load NBA teams, players, games and box scores from ESPN by hand |
 
 NBA data is off by default. Set `STATS_PROVIDER=espn` in `.env` and the API
-loads the season so far, then keeps teams, rosters, injuries, the schedule and
+loads the season so far and the two seasons before it (`HISTORY_SEASONS`),
+then keeps teams, rosters, injuries, the schedule and
 box scores current while it runs, including games in progress. ESPN's API is unofficial; read
 ["NBA data"](docs/architecture.md#nba-data) before you turn it on.
 
