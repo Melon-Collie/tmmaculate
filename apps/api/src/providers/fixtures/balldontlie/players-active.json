@@ -1,0 +1,76 @@
+{
+  "data": [
+    {
+      "id": 101,
+      "first_name": "Sam",
+      "last_name": "Fixture",
+      "position": "G",
+      "height": "6-6",
+      "weight": "210",
+      "jersey_number": "7",
+      "college": "Fixture State",
+      "country": "USA",
+      "draft_year": 2020,
+      "draft_round": 1,
+      "draft_number": 9,
+      "team": {
+        "id": 2,
+        "conference": "East",
+        "division": "Atlantic",
+        "city": "Boston",
+        "name": "Celtics",
+        "full_name": "Boston Celtics",
+        "abbreviation": "BOS"
+      }
+    },
+    {
+      "id": 102,
+      "first_name": "Devon",
+      "last_name": "Sample Jr.",
+      "position": "F-C",
+      "height": "6-6",
+      "weight": "210",
+      "jersey_number": "12",
+      "college": "Fixture State",
+      "country": "USA",
+      "draft_year": 2020,
+      "draft_round": 1,
+      "draft_number": 9,
+      "team": {
+        "id": 2,
+        "conference": "East",
+        "division": "Atlantic",
+        "city": "Boston",
+        "name": "Celtics",
+        "full_name": "Boston Celtics",
+        "abbreviation": "BOS"
+      }
+    },
+    {
+      "id": 103,
+      "first_name": "Lee",
+      "last_name": "Placeholder",
+      "position": "",
+      "height": "6-6",
+      "weight": "210",
+      "jersey_number": null,
+      "college": "Fixture State",
+      "country": "USA",
+      "draft_year": 2020,
+      "draft_round": 1,
+      "draft_number": 9,
+      "team": {
+        "id": 2,
+        "conference": "East",
+        "division": "Atlantic",
+        "city": "Boston",
+        "name": "Celtics",
+        "full_name": "Boston Celtics",
+        "abbreviation": "BOS"
+      }
+    }
+  ],
+  "meta": {
+    "per_page": 100
+  }
+}

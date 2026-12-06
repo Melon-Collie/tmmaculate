@@ -560,9 +560,26 @@ follows from it:
   no key, and has live box scores and injuries. It is also unofficial: ESPN
   can change or block it at any time, and its terms of use do not permit
   automated access. Self-hosters who use it do so on their own responsibility.
-- **balldontlie is the planned licensed provider.** Its terms allow free
-  fantasy apps and caching. It needs a paid key per operator ($9.99 a month
-  for box scores, $39.99 for live, as of December 2026).
+  It refuses rented servers: the first tmmaculate server, at DigitalOcean,
+  got HTTP 403 for every request (December 2026) while a developer's machine
+  got answers.
+- **balldontlie is the provider for a server** (`STATS_PROVIDER=balldontlie`).
+  Its terms allow free fantasy apps and keeping the data. Each operator needs
+  a key of their own (`BALLDONTLIE_API_KEY`): its ALL-STAR plan ($9.99 a
+  month, 60 requests a minute, as of December 2026) has active players,
+  per-game stat lines and injuries, which is what a league needs. The free
+  plan has teams and games only.
+- **What balldontlie does not say, the adapter does not make up.** It has no
+  birth dates and no starters. It does not say why a player has no minutes,
+  so a line with none is a player who did not play. A game does not carry
+  its season type, so the play-in is asked for separately on April days, and
+  a season's first and last day are the calendar's (October 1 to June 30),
+  not the provider's. Whether its stat lines fill in while a game is on, or
+  only once it ends, is not known yet; its GOAT plan ($39.99) has an endpoint
+  for live box scores that the adapter does not use.
+- **Changing provider on a database that has data makes every player twice.**
+  Teams are matched by name; players are not matched at all yet. Choose
+  before the first sync, or start from an empty database.
 - **The NBA's own endpoints are not used.** Their terms prohibit fantasy use
   and they block cloud servers. The app will not ship proxy or
   block-evasion support for any provider.
@@ -605,8 +622,11 @@ the rest, so that the live poll does not wait for it.
 
 ### How NBA data is kept current
 
-Set `STATS_PROVIDER=espn` and the API process does the syncing itself
-(`apps/api/src/ingest/index.ts`). The default is `none`, so a fresh install
+Set `STATS_PROVIDER` to `balldontlie` or `espn` and the API process does the
+syncing itself (`apps/api/src/ingest/index.ts`). The figures below are
+ESPN's; balldontlie is asked no faster than its plan allows
+(`BALLDONTLIE_REQUESTS_PER_MINUTE`, 60 unless changed), so a first load of
+three seasons takes it over an hour. The default is `none`, so a fresh install
 contacts no provider until its operator chooses one.
 
 | Job         | Runs                    | What it does                                                  |
@@ -660,8 +680,8 @@ one-off repair or to load a few days without starting the server.
 
 Each of these is deliberately left open until a feature needs it.
 
-- **Which provider the public instance runs on**: ESPN or balldontlie. Until
-  that is settled it runs on ESPN with sign-up by invitation. Decide
+- **Opening the public instance to everyone.** It runs on balldontlie, since
+  ESPN refuses the server, with sign-up by invitation. Decide
   before opening it up, once balldontlie has answered whether its cheaper tier
   updates during games and ESPN's stability has been watched for a while.
 - **API tokens.** How scripts and other apps sign in. Today only the browser

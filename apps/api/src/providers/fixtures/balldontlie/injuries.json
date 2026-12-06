@@ -1,0 +1,63 @@
+{
+  "data": [
+    {
+      "player": {
+        "id": 101,
+        "first_name": "Sam",
+        "last_name": "Fixture",
+        "position": "G",
+        "height": "6-6",
+        "weight": "210",
+        "jersey_number": "7",
+        "college": "Fixture State",
+        "country": "USA",
+        "draft_year": 2020,
+        "draft_round": 1,
+        "draft_number": 9,
+        "team": {
+          "id": 2,
+          "conference": "East",
+          "division": "Atlantic",
+          "city": "Boston",
+          "name": "Celtics",
+          "full_name": "Boston Celtics",
+          "abbreviation": "BOS"
+        }
+      },
+      "return_date": "Dec 10",
+      "description": "Dec 3: Fixture (ankle) is out for Friday's game.",
+      "status": "Out"
+    },
+    {
+      "player": {
+        "id": 201,
+        "first_name": "Rory",
+        "last_name": "Example",
+        "position": "G-F",
+        "height": "6-6",
+        "weight": "210",
+        "jersey_number": "3",
+        "college": "Fixture State",
+        "country": "USA",
+        "draft_year": 2020,
+        "draft_round": 1,
+        "draft_number": 9,
+        "team": {
+          "id": 9,
+          "conference": "East",
+          "division": "Central",
+          "city": "Detroit",
+          "name": "Pistons",
+          "full_name": "Detroit Pistons",
+          "abbreviation": "DET"
+        }
+      },
+      "return_date": "Jan 2",
+      "description": "",
+      "status": "Day-To-Day"
+    }
+  ],
+  "meta": {
+    "per_page": 100
+  }
+}

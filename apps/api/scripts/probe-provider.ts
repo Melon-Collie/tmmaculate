@@ -1,20 +1,26 @@
-// Manual smoke test against the real ESPN API. The automated tests only use
-// fixtures, so run this when the adapter's output looks wrong:
+// Manual smoke test against a provider's real API. The automated tests only
+// use fixtures, so run this when an adapter's output looks wrong:
 //
-//   pnpm --filter @tmmaculate/api probe              (today, US Eastern)
+//   pnpm --filter @tmmaculate/api probe                          (ESPN, today in US Eastern)
 //   pnpm --filter @tmmaculate/api probe 2026-12-04
+//   pnpm --filter @tmmaculate/api probe balldontlie 2026-12-04   (needs BALLDONTLIE_API_KEY)
 //
 // It makes one request for teams, one for the day's games, and one per game
 // that has started.
 import { DEFAULT_NBA_RULES, scoreStatLine } from "@tmmaculate/scoring";
-import { createEspnProvider } from "../src/providers/espn.ts";
+import { createProvider, isProviderId } from "../src/providers/index.ts";
 
 const TOP_N = 5;
 
 const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
-const day = process.argv[2] ?? today;
+const args = process.argv.slice(2);
+const providerId = isProviderId(args[0]) ? args.shift() : undefined;
+const day = args[0] ?? today;
 
-const provider = createEspnProvider();
+const provider = createProvider(isProviderId(providerId) ? providerId : "espn", {
+  BALLDONTLIE_API_KEY: process.env.BALLDONTLIE_API_KEY,
+  BALLDONTLIE_REQUESTS_PER_MINUTE: Number(process.env.BALLDONTLIE_REQUESTS_PER_MINUTE) || 60,
+});
 const teams = new Map((await provider.getTeams()).map((team) => [team.ref, team.abbreviation]));
 const abbr = (ref: string) => teams.get(ref) ?? `?${ref}`;
 

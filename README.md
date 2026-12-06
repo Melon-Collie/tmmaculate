@@ -36,21 +36,25 @@ The API's OpenAPI document is at http://localhost:3000/api/openapi.json, and
 the reference for the sign-in endpoints at
 http://localhost:3000/api/auth/reference.
 
-| Command                              | What it does                                                    |
-| ------------------------------------ | --------------------------------------------------------------- |
-| `pnpm dev`                           | API and web app with reload                                     |
-| `pnpm check`                         | Lint, typecheck and unit tests                                  |
-| `pnpm test:int`                      | Integration tests against the Postgres in `.env`                |
-| `pnpm format`                        | Fix formatting and lint issues                                  |
-| `pnpm build`                         | Production builds of the API and web app                        |
-| `pnpm db:generate`                   | Write a migration after editing `apps/api/src/db/schema.ts`     |
-| `pnpm --filter @tmmaculate/api sync` | Load NBA teams, players, games and box scores from ESPN by hand |
+| Command                              | What it does                                                |
+| ------------------------------------ | ----------------------------------------------------------- |
+| `pnpm dev`                           | API and web app with reload                                 |
+| `pnpm check`                         | Lint, typecheck and unit tests                              |
+| `pnpm test:int`                      | Integration tests against the Postgres in `.env`            |
+| `pnpm format`                        | Fix formatting and lint issues                              |
+| `pnpm build`                         | Production builds of the API and web app                    |
+| `pnpm db:generate`                   | Write a migration after editing `apps/api/src/db/schema.ts` |
+| `pnpm --filter @tmmaculate/api sync` | Load NBA teams, players, games and box scores by hand       |
 
-NBA data is off by default. Set `STATS_PROVIDER=espn` in `.env` and the API
+NBA data is off by default. Set `STATS_PROVIDER` in `.env` and the API
 loads the season so far and the two seasons before it (`HISTORY_SEASONS`),
 then keeps teams, rosters, injuries, the schedule and
-box scores current while it runs, including games in progress. ESPN's API is unofficial; read
-["NBA data"](docs/architecture.md#nba-data) before you turn it on.
+box scores current while it runs. There are two sources. `espn` is ESPN's
+unofficial API: free, no key, fine on your own computer, and refused from
+most rented servers. `balldontlie` is a paid service whose terms allow
+fantasy apps; it needs your own key (`BALLDONTLIE_API_KEY`) and is the one
+for a server. Read ["NBA data"](docs/architecture.md#nba-data) before you
+turn either on.
 
 ## Self-host it
 
@@ -70,7 +74,7 @@ POSTGRES_PASSWORD=change-me docker compose up -d --build
 ```
 
 Then open http://localhost:3000. Database migrations are applied on startup.
-Add `STATS_PROVIDER=espn` to load NBA data.
+Add `STATS_PROVIDER=espn` to load NBA data (or `balldontlie` and your key).
 
 If people reach it at any other address, set `APP_URL` to that address
 (`APP_URL=https://fantasy.example.com`), or signing in will be refused. Behind

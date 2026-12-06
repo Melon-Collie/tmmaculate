@@ -53,6 +53,10 @@ const EnvSchema = z
      * provider is contacted unless the operator chooses one.
      */
     STATS_PROVIDER: z.enum(["none", ...PROVIDER_IDS]).default("none"),
+    /** The operator's own key, for STATS_PROVIDER=balldontlie. */
+    BALLDONTLIE_API_KEY: z.string().min(1).optional(),
+    /** What that key's plan allows: 5 on the free plan, 60 on ALL-STAR, 600 on GOAT. */
+    BALLDONTLIE_REQUESTS_PER_MINUTE: z.coerce.number().int().min(1).max(6000).default(60),
     /**
      * How many seasons before the current one to load as well. The draft
      * ranks players on this season and the two before it.
@@ -83,6 +87,10 @@ const EnvSchema = z
       })
       .optional(),
     NODE_ENV: z.string().optional(),
+  })
+  .refine((env) => env.STATS_PROVIDER !== "balldontlie" || env.BALLDONTLIE_API_KEY, {
+    path: ["BALLDONTLIE_API_KEY"],
+    error: "Required when STATS_PROVIDER is balldontlie: your key from balldontlie.io",
   })
   .refine((env) => !env.SMTP_HOST || env.EMAIL_FROM, {
     path: ["EMAIL_FROM"],
