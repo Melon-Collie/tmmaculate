@@ -170,7 +170,11 @@ async function closeWeek(tx: Tx, league: LeagueRow, week: string): Promise<void>
  */
 async function freezePoints(tx: Tx, league: LeagueRow, week: string): Promise<void> {
   const locks = await tx
-    .select({ id: lineupLocks.id, stats: playerGameStats.stats })
+    .select({
+      id: lineupLocks.id,
+      stats: playerGameStats.stats,
+      didNotPlay: playerGameStats.didNotPlay,
+    })
     .from(lineupLocks)
     .leftJoin(
       playerGameStats,
@@ -181,7 +185,12 @@ async function freezePoints(tx: Tx, league: LeagueRow, week: string): Promise<vo
     )
     .where(and(eq(lineupLocks.leagueId, league.id), eq(lineupLocks.week, week)));
   for (const lock of locks) {
-    const points = lock.stats ? scoreStatLine(lock.stats, league.scoringRules as ScoringRules) : 0;
+    // A line corrected to "did not play" after the lock is worth nothing, not
+    // the bonuses an empty line would pass.
+    const points =
+      lock.stats && !lock.didNotPlay
+        ? scoreStatLine(lock.stats, league.scoringRules as ScoringRules)
+        : 0;
     await tx
       .update(lineupLocks)
       .set({ points: Math.round(points * 100) })

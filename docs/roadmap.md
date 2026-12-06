@@ -51,14 +51,17 @@ Left for when they are needed:
 - Done: per-league custom rules for points leagues, built on
   `packages/scoring`.
 - Done: bonuses a commissioner builds (double-doubles, 40-point games, 5x5 or
-  anything made of "at least N of a stat").
+  anything made of "at least N of a stat" and "at most N of a stat").
+- Done: free throws missed as a category, worked out from the stored ones.
 - Done: weekly head-to-head matchups on a round-robin schedule the
   commissioner makes, results frozen when the week closes, and standings
   (wins, losses, ties, points for and against).
 - Done: playoffs after the regular season. Single elimination, a week a
   round, for as many teams as the commissioner picks, with a fixed or a
   reseeded bracket and a game for third place.
-- Bonus tests for "at most" and for shooting percentages.
+- Bonus tests for shooting percentages and for minutes played.
+- Flagrant and technical fouls. They need play-by-play, which takes a higher
+  balldontlie plan and one more request for every game.
 - Standings tiebreakers beyond points scored (head-to-head, divisions).
 - Two-week playoff rounds and a consolation bracket.
 - Handing a team to a new owner mid-season, and changing a schedule once

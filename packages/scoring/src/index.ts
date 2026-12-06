@@ -1,8 +1,8 @@
 import { z } from "zod";
 
 /**
- * Box-score categories a rule can award points for. NBA only for now; other
- * sports get their own category lists.
+ * Box-score categories a data source counts and we store. NBA only for now;
+ * other sports get their own category lists.
  */
 export const NBA_STAT_KEYS = [
   "points",
@@ -24,29 +24,67 @@ export const NBA_STAT_KEYS = [
 
 export type NbaStatKey = (typeof NBA_STAT_KEYS)[number];
 
+/** Categories worked out from the stored ones. They are never stored themselves. */
+export const NBA_DERIVED_KEYS = ["freeThrowsMissed"] as const;
+export type NbaDerivedKey = (typeof NBA_DERIVED_KEYS)[number];
+
+/** Every category a rule can award points for: the stored ones, then the derived. */
+export const NBA_SCORING_KEYS = [...NBA_STAT_KEYS, ...NBA_DERIVED_KEYS] as const;
+export type NbaScoringKey = (typeof NBA_SCORING_KEYS)[number];
+
 const statKey = z.enum(NBA_STAT_KEYS);
+const scoringKey = z.enum(NBA_SCORING_KEYS);
 
 /** One player's counting stats for one game. Missing categories count as 0. */
 export const StatLineSchema = z.partialRecord(statKey, z.number().int().nonnegative());
 export type StatLine = z.infer<typeof StatLineSchema>;
 
 /**
+ * How each derived category comes from the stored ones: what is added and
+ * what is taken away. Nothing else may go into one, so that a derived
+ * category of summed stats is the sum of it over the games (`scoreTotals`
+ * relies on that), and so that SQL can repeat it.
+ */
+export const NBA_DERIVED_FROM: Record<NbaDerivedKey, { plus: NbaStatKey; minus: NbaStatKey }> = {
+  freeThrowsMissed: { plus: "freeThrowsAttempted", minus: "freeThrowsMade" },
+};
+
+const isDerived = (key: NbaScoringKey): key is NbaDerivedKey =>
+  (NBA_DERIVED_KEYS as readonly string[]).includes(key);
+
+/** How many of a category a stat line has, stored or derived. */
+export function statValue(stats: StatLine, key: NbaScoringKey): number {
+  if (!isDerived(key)) return stats[key] ?? 0;
+  const { plus, minus } = NBA_DERIVED_FROM[key];
+  return (stats[plus] ?? 0) - (stats[minus] ?? 0);
+}
+
+/**
  * Fantasy points awarded per unit of each category. Weights are limited to two
  * decimal places so totals can be computed exactly in integer hundredths.
  */
-export const StatWeightsSchema = z.partialRecord(statKey, z.number().multipleOf(0.01));
+export const StatWeightsSchema = z.partialRecord(scoringKey, z.number().multipleOf(0.01));
 export type StatWeights = z.infer<typeof StatWeightsSchema>;
 
 export const MAX_BONUSES = 20;
 export const MAX_BONUS_CONDITIONS = 10;
 export const MAX_BONUS_NAME_LENGTH = 40;
 
-/** One test a game can pass: at least this many of a stat. */
-export const BonusConditionSchema = z.object({
-  stat: statKey,
-  atLeast: z.number().int().min(1).max(999),
-});
+/**
+ * One test a game can pass: at least this many of a stat, or at most this
+ * many. "No missed free throws" is at most 0 and "fewer than 2 turnovers" is
+ * at most 1.
+ */
+export const BonusConditionSchema = z.union([
+  z.strictObject({ stat: scoringKey, atLeast: z.number().int().min(1).max(999) }),
+  z.strictObject({ stat: scoringKey, atMost: z.number().int().min(0).max(999) }),
+]);
 export type BonusCondition = z.infer<typeof BonusConditionSchema>;
+
+/** Whether a count of a condition's stat passes it. */
+export function passes(value: number, condition: BonusCondition): boolean {
+  return "atMost" in condition ? value <= condition.atMost : value >= condition.atLeast;
+}
 
 /**
  * Extra fantasy points for a game that passes enough of the bonus's tests.
@@ -54,6 +92,11 @@ export type BonusCondition = z.infer<typeof BonusConditionSchema>;
  * `required` is how many of `conditions` the game must pass. A 40-point game
  * is one condition; a double-double is 10 or more in any 2 of five stats; a
  * 5x5 is 5 or more in all 5 of them.
+ *
+ * Anyone who played passes an "at most" test by doing nothing, so one worth
+ * having is paired with a test that takes some doing: 5 or more free throws
+ * attempted and none missed. A player who did not play has no game to score;
+ * callers keep his line away from here.
  */
 export const BonusSchema = z
   .object({
@@ -99,11 +142,11 @@ export const DEFAULT_NBA_RULES: ScoringRules = {
 
 const hundredths = (points: number) => Math.round(points * 100);
 
-/** Whether a game's stat line earns the bonus. */
+/** Whether the stat line of a game he played in earns the bonus. */
 export function earnsBonus(stats: StatLine, bonus: Bonus): boolean {
   let passed = 0;
   for (const condition of bonus.conditions) {
-    if ((stats[condition.stat] ?? 0) >= condition.atLeast) passed += 1;
+    if (passes(statValue(stats, condition.stat), condition)) passed += 1;
   }
   return passed >= bonus.required;
 }
@@ -126,8 +169,8 @@ export function scoreTotals(
   rules: ScoringRules,
 ): number {
   let sum = 0;
-  for (const key of NBA_STAT_KEYS) {
-    sum += (totals[key] ?? 0) * hundredths(rules.weights[key] ?? 0);
+  for (const key of NBA_SCORING_KEYS) {
+    sum += statValue(totals, key) * hundredths(rules.weights[key] ?? 0);
   }
   rules.bonuses.forEach((bonus, index) => {
     sum += (timesEarned[index] ?? 0) * hundredths(bonus.points);
@@ -135,7 +178,10 @@ export function scoreTotals(
   return sum / 100;
 }
 
-/** Fantasy points for one game's stat line: its weighted stats plus every bonus it earns. */
+/**
+ * Fantasy points for the stat line of a game he played in: its weighted stats
+ * plus every bonus it earns.
+ */
 export function scoreStatLine(stats: StatLine, rules: ScoringRules): number {
   return scoreTotals(
     stats,

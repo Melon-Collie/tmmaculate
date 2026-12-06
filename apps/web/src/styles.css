@@ -266,17 +266,28 @@ select {
 
 .conditions {
   display: grid;
-  gap: 0.5rem;
+  gap: 1rem;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
+/* Two rows: "at least" and how many, then the stat with room for its whole name. */
 .conditions li {
   display: grid;
-  grid-template-columns: auto 3.75rem minmax(0, 1fr) 2.75rem;
+  grid-template-columns: minmax(0, 1fr) 4.5rem 2.75rem;
   align-items: center;
   gap: 0.5rem;
+}
+
+.conditions .stat {
+  grid-row: 2;
+  grid-column: 1 / -1;
+}
+
+.conditions .button {
+  grid-row: 1;
+  grid-column: 3;
 }
 
 .conditions input {

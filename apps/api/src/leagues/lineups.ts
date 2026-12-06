@@ -136,6 +136,7 @@ export async function locksOf(
       nbaTeam: teams.abbreviation,
       playedFor: playerGameStats.teamId,
       stats: playerGameStats.stats,
+      didNotPlay: playerGameStats.didNotPlay,
       game: gameColumns,
     })
     .from(lineupLocks)
@@ -175,7 +176,7 @@ export async function locksOf(
       fantasyPoints:
         row.points !== null
           ? row.points / 100
-          : row.stats
+          : row.stats && !row.didNotPlay
             ? scoreStatLine(row.stats, league.scoringRules as ScoringRules)
             : 0,
       auto: row.auto,

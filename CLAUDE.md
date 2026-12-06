@@ -85,6 +85,8 @@ and `CONTRIBUTING.md` for conventions.
 - `packages/scoring`: pure scoring rules and math, used by both apps. The
   season query in `apps/api/src/leagues/players.ts` repeats the bonus test in
   SQL; change the two together (an integration test compares them).
+  Categories in `NBA_DERIVED_KEYS` (free throws missed) are worked out from
+  the stored ones and never appear in a stat line.
 
 ## Things that will bite
 
@@ -162,6 +164,9 @@ and `CONTRIBUTING.md` for conventions.
   commissioner's.
 - `ingest/positionlist.ts` finds players by name, as the provider spells it.
   A line whose name matches nobody does nothing and says nothing.
+- `scoreStatLine` and `earnsBonus` must not be given the line of a player who
+  did not play: an empty line passes every "at most" bonus test. Check
+  `didNotPlay` first, as the callers in `leagues/` do.
 - A closed week's score is the frozen `lineup_locks.points`, never rescored.
   Teams cannot join or leave a league that has a schedule.
 - Integration test files share one database. They run one file at a time and

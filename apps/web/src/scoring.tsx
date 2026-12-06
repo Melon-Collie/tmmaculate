@@ -1,15 +1,16 @@
 import {
   type Bonus,
+  type BonusCondition,
   MAX_BONUS_CONDITIONS,
   MAX_BONUS_NAME_LENGTH,
   MAX_BONUSES,
-  NBA_STAT_KEYS,
-  type NbaStatKey,
+  NBA_SCORING_KEYS,
+  type NbaScoringKey,
   type ScoringRules,
 } from "@tmmaculate/scoring";
 import { useId } from "react";
 
-export const STAT_LABELS: Record<NbaStatKey, string> = {
+export const STAT_LABELS: Record<NbaScoringKey, string> = {
   points: "Points",
   rebounds: "Rebounds",
   offensiveRebounds: "Offensive rebounds",
@@ -25,9 +26,10 @@ export const STAT_LABELS: Record<NbaStatKey, string> = {
   fieldGoalsAttempted: "Field goals attempted",
   freeThrowsMade: "Free throws made",
   freeThrowsAttempted: "Free throws attempted",
+  freeThrowsMissed: "Free throws missed",
 };
 
-const lower = (stat: NbaStatKey) => STAT_LABELS[stat].toLowerCase();
+const lower = (stat: NbaScoringKey) => STAT_LABELS[stat].toLowerCase();
 
 /** "a, b and c" */
 function listed(items: string[]): string {
@@ -35,28 +37,37 @@ function listed(items: string[]): string {
   return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 }
 
+/** One test in words: "40+ points", "no free throws missed", "1 or fewer turnovers". */
+function describeCondition(condition: BonusCondition): string {
+  if (!("atMost" in condition)) return `${condition.atLeast}+ ${lower(condition.stat)}`;
+  if (condition.atMost === 0) return `no ${lower(condition.stat)}`;
+  return `${condition.atMost} or fewer ${lower(condition.stat)}`;
+}
+
 /**
  * What a game has to do to earn a bonus, in words: "40+ points",
- * "10+ in any 2 of points, rebounds and assists", "20+ points and 10+ rebounds".
+ * "10+ in any 2 of points, rebounds and assists", "20+ points and 10+ rebounds",
+ * "5+ free throws attempted and no free throws missed".
  */
 export function describeTrigger({ conditions, required }: Pick<Bonus, "conditions" | "required">) {
   const [first] = conditions;
   if (!first) return "";
-  if (conditions.length === 1) return `${first.atLeast}+ ${lower(first.stat)}`;
+  if (conditions.length === 1) return describeCondition(first);
 
   const all = required >= conditions.length;
-  if (conditions.every((condition) => condition.atLeast === first.atLeast)) {
+  const mark = "atLeast" in first ? first.atLeast : null;
+  if (mark !== null && conditions.every((c) => "atLeast" in c && c.atLeast === mark)) {
     const stats = listed(conditions.map((condition) => lower(condition.stat)));
-    return `${first.atLeast}+ in ${all ? "each" : `any ${required}`} of ${stats}`;
+    return `${mark}+ in ${all ? "each" : `any ${required}`} of ${stats}`;
   }
-  const each = conditions.map((condition) => `${condition.atLeast}+ ${lower(condition.stat)}`);
+  const each = conditions.map(describeCondition);
   return all ? listed(each) : `Any ${required} of ${each.join(", ")}`;
 }
 
 const signed = (points: number) => (points > 0 ? `+${points}` : String(points));
 
 const scored = (rules: ScoringRules) =>
-  NBA_STAT_KEYS.filter((key) => rules.weights[key] !== undefined && rules.weights[key] !== 0);
+  NBA_SCORING_KEYS.filter((key) => rules.weights[key] !== undefined && rules.weights[key] !== 0);
 
 /** The categories a league scores and what each is worth, then its bonuses. */
 export function ScoringTable({ rules }: { rules: ScoringRules }) {
@@ -98,11 +109,32 @@ export function ScoringTable({ rules }: { rules: ScoringRules }) {
   );
 }
 
+type ConditionKind = "atLeast" | "atMost";
+
 interface ConditionDraft {
   id: number;
-  stat: NbaStatKey;
-  atLeast: string;
+  stat: NbaScoringKey;
+  /** Whether the game needs this many or more, or this many or fewer. */
+  kind: ConditionKind;
+  amount: string;
 }
+
+/** The fewest a test of each kind can ask for: "at most 0" is "none". */
+const LEAST: Record<ConditionKind, number> = { atLeast: 1, atMost: 0 };
+const MOST = 999;
+
+const isCount = (condition: Pick<ConditionDraft, "kind" | "amount">) => {
+  const amount = Number(condition.amount);
+  return /^\d+$/.test(condition.amount.trim()) && amount >= LEAST[condition.kind] && amount <= MOST;
+};
+
+const conditionOf = ({ stat, kind, amount }: Omit<ConditionDraft, "id">): BonusCondition =>
+  kind === "atMost" ? { stat, atMost: Number(amount) } : { stat, atLeast: Number(amount) };
+
+const draftOfCondition = (condition: BonusCondition): Omit<ConditionDraft, "id"> =>
+  "atMost" in condition
+    ? { stat: condition.stat, kind: "atMost", amount: String(condition.atMost) }
+    : { stat: condition.stat, kind: "atLeast", amount: String(condition.atLeast) };
 
 /** What the person has typed. Numbers stay text until the form is saved. */
 export interface BonusDraft {
@@ -116,7 +148,7 @@ export interface BonusDraft {
 
 export interface ScoringDraft {
   /** Blank means "not scored". */
-  weights: Record<NbaStatKey, string>;
+  weights: Record<NbaScoringKey, string>;
   bonuses: BonusDraft[];
 }
 
@@ -124,19 +156,15 @@ let nextId = 1;
 const newId = () => nextId++;
 
 export function draftOf(rules: ScoringRules): ScoringDraft {
-  const weights = {} as Record<NbaStatKey, string>;
-  for (const key of NBA_STAT_KEYS) weights[key] = rules.weights[key]?.toString() ?? "";
+  const weights = {} as Record<NbaScoringKey, string>;
+  for (const key of NBA_SCORING_KEYS) weights[key] = rules.weights[key]?.toString() ?? "";
   return {
     weights,
     bonuses: rules.bonuses.map((bonus) => ({
       id: newId(),
       name: bonus.name,
       points: String(bonus.points),
-      conditions: bonus.conditions.map((c) => ({
-        id: newId(),
-        stat: c.stat,
-        atLeast: String(c.atLeast),
-      })),
+      conditions: bonus.conditions.map((c) => ({ id: newId(), ...draftOfCondition(c) })),
       required: bonus.required,
     })),
   };
@@ -145,7 +173,7 @@ export function draftOf(rules: ScoringRules): ScoringDraft {
 /** The rules a draft describes. Blank and zero categories are left out. */
 export function rulesOf(draft: ScoringDraft): ScoringRules {
   const weights: ScoringRules["weights"] = {};
-  for (const key of NBA_STAT_KEYS) {
+  for (const key of NBA_SCORING_KEYS) {
     const value = Number(draft.weights[key]);
     if (draft.weights[key].trim() !== "" && Number.isFinite(value) && value !== 0) {
       weights[key] = value;
@@ -156,7 +184,7 @@ export function rulesOf(draft: ScoringDraft): ScoringRules {
     bonuses: draft.bonuses.map((bonus) => ({
       name: bonus.name.trim(),
       points: Number(bonus.points),
-      conditions: bonus.conditions.map((c) => ({ stat: c.stat, atLeast: Number(c.atLeast) })),
+      conditions: bonus.conditions.map(conditionOf),
       required: Math.min(bonus.required, bonus.conditions.length),
     })),
   };
@@ -167,7 +195,7 @@ const isAmount = (text: string) => /^-?\d+(\.\d{1,2})?$/.test(text.trim());
 
 /** Why a draft cannot be saved yet, in words for the person, or null when it can. */
 export function problemIn(draft: ScoringDraft): string | null {
-  for (const key of NBA_STAT_KEYS) {
+  for (const key of NBA_SCORING_KEYS) {
     const text = draft.weights[key];
     if (text.trim() !== "" && !isAmount(text)) {
       return `${STAT_LABELS[key]}: use a number with at most two decimal places.`;
@@ -186,19 +214,24 @@ export function problemIn(draft: ScoringDraft): string | null {
       return `Say how many fantasy points “${name}” is worth: a number other than 0, with at most two decimal places.`;
     }
     for (const condition of bonus.conditions) {
-      const atLeast = Number(condition.atLeast);
-      if (!/^\d+$/.test(condition.atLeast.trim()) || atLeast < 1 || atLeast > 999) {
-        return `In “${name}”, say how many ${lower(condition.stat)} it takes: a whole number of 1 or more.`;
-      }
+      if (isCount(condition)) continue;
+      return condition.kind === "atMost"
+        ? `In “${name}”, say how many ${lower(condition.stat)} are allowed: a whole number, 0 for none.`
+        : `In “${name}”, say how many ${lower(condition.stat)} it takes: a whole number of 1 or more.`;
     }
   }
   return null;
 }
 
-const BIG_FIVE: NbaStatKey[] = ["points", "rebounds", "assists", "steals", "blocks"];
-const inAny = (required: number, atLeast: number) => ({
+const BIG_FIVE: NbaScoringKey[] = ["points", "rebounds", "assists", "steals", "blocks"];
+const atLeast = (stat: NbaScoringKey, amount: number | "") => ({
+  stat,
+  kind: "atLeast" as const,
+  amount: String(amount),
+});
+const inAny = (required: number, mark: number) => ({
   required,
-  conditions: BIG_FIVE.map((stat) => ({ stat, atLeast: String(atLeast) })),
+  conditions: BIG_FIVE.map((stat) => atLeast(stat, mark)),
 });
 
 interface Preset extends Omit<BonusDraft, "id" | "conditions"> {
@@ -213,16 +246,25 @@ const PRESETS: Preset[] = [
     name: "40-point game",
     points: "2",
     required: 1,
-    conditions: [{ stat: "points", atLeast: "40" }],
+    conditions: [atLeast("points", 40)],
   },
   { name: "5x5", points: "10", ...inAny(5, 5) },
+  {
+    name: "Perfect at the line",
+    points: "1",
+    required: 2,
+    conditions: [
+      atLeast("freeThrowsAttempted", 5),
+      { stat: "freeThrowsMissed", kind: "atMost", amount: "0" },
+    ],
+  },
 ];
 
 const BLANK: Preset = {
   name: "",
   points: "",
   required: 1,
-  conditions: [{ stat: "points", atLeast: "" }],
+  conditions: [atLeast("points", "")],
 };
 
 function BonusCard({
@@ -238,7 +280,7 @@ function BonusCard({
   const title = bonus.name.trim() || "New bonus";
   const count = bonus.conditions.length;
   const used = new Set(bonus.conditions.map((condition) => condition.stat));
-  const unused = NBA_STAT_KEYS.filter((key) => !used.has(key));
+  const unused = NBA_SCORING_KEYS.filter((key) => !used.has(key));
 
   const setCondition = (index: number, change: Partial<ConditionDraft>) =>
     onChange({
@@ -253,7 +295,12 @@ function BonusCard({
       ...bonus,
       conditions: [
         ...bonus.conditions,
-        { id: newId(), stat, atLeast: bonus.conditions[0]?.atLeast ?? "" },
+        {
+          id: newId(),
+          stat,
+          kind: bonus.conditions[0]?.kind ?? "atLeast",
+          amount: bonus.conditions[0]?.amount ?? "",
+        },
       ],
       // A bonus that needed all of its conditions still needs all of them.
       required: bonus.required >= count ? count + 1 : bonus.required,
@@ -268,7 +315,7 @@ function BonusCard({
     });
   }
 
-  const ready = bonus.conditions.every((c) => /^\d+$/.test(c.atLeast.trim()));
+  const ready = bonus.conditions.every(isCount);
 
   return (
     <fieldset className="bonus">
@@ -302,24 +349,37 @@ function BonusCard({
       <ul className="conditions" aria-labelledby={`${id}-when`}>
         {bonus.conditions.map((condition, index) => (
           <li key={condition.id}>
-            <span className="muted">at least</span>
+            <select
+              className="kind"
+              aria-label={`At least or at most, for stat ${index + 1}`}
+              value={condition.kind}
+              onChange={(event) =>
+                setCondition(index, { kind: event.target.value as ConditionKind })
+              }
+            >
+              <option value="atLeast">at least</option>
+              <option value="atMost">at most</option>
+            </select>
             <input
               type="number"
-              min={1}
-              max={999}
+              min={LEAST[condition.kind]}
+              max={MOST}
               step={1}
               inputMode="numeric"
-              aria-label={`At least how many ${lower(condition.stat)}`}
-              value={condition.atLeast}
-              onChange={(event) => setCondition(index, { atLeast: event.target.value })}
+              aria-label={`${condition.kind === "atMost" ? "At most" : "At least"} how many ${lower(condition.stat)}`}
+              value={condition.amount}
+              onChange={(event) => setCondition(index, { amount: event.target.value })}
             />
             <select
+              className="stat"
               aria-label={`Stat ${index + 1}`}
               value={condition.stat}
-              onChange={(event) => setCondition(index, { stat: event.target.value as NbaStatKey })}
+              onChange={(event) =>
+                setCondition(index, { stat: event.target.value as NbaScoringKey })
+              }
             >
               {[condition.stat, ...unused]
-                .sort((a, b) => NBA_STAT_KEYS.indexOf(a) - NBA_STAT_KEYS.indexOf(b))
+                .sort((a, b) => NBA_SCORING_KEYS.indexOf(a) - NBA_SCORING_KEYS.indexOf(b))
                 .map((key) => (
                   <option key={key} value={key}>
                     {lower(key)}
@@ -342,7 +402,7 @@ function BonusCard({
 
       {count > 1 ? (
         <div className="field">
-          <label htmlFor={`${id}-required`}>How many of these a game must reach</label>
+          <label htmlFor={`${id}-required`}>How many of these a game must meet</label>
           <select
             id={`${id}-required`}
             value={Math.min(bonus.required, count)}
@@ -385,7 +445,7 @@ function BonusCard({
 
 const rulesOfBonus = (bonus: BonusDraft) => ({
   required: Math.min(bonus.required, bonus.conditions.length),
-  conditions: bonus.conditions.map((c) => ({ stat: c.stat, atLeast: Number(c.atLeast) })),
+  conditions: bonus.conditions.map(conditionOf),
 });
 
 function BonusEditor({
@@ -406,8 +466,13 @@ function BonusEditor({
     <fieldset className="scoring bonuses">
       <legend>Bonuses</legend>
       <p className="muted">
-        Extra points for a game that reaches a mark. A game collects every bonus it earns, so a
-        triple-double also gets the double-double bonus.
+        Extra points for a game that reaches a mark, or stays under one. A game collects every bonus
+        it earns, so a triple-double also gets the double-double bonus.
+      </p>
+      <p className="muted">
+        Anyone who plays at all stays under a mark, so pair “at most” with something that takes some
+        doing: at least 5 free throws attempted and at most 0 missed. A player who sits a game out
+        earns nothing.
       </p>
       {bonuses.map((bonus) => (
         <BonusCard
@@ -454,7 +519,7 @@ export function ScoringEditor({
           “Rebounds” counts every rebound, so only also score offensive or defensive ones if you
           want them to be worth extra.
         </p>
-        {NBA_STAT_KEYS.map((key) => (
+        {NBA_SCORING_KEYS.map((key) => (
           <label key={key}>
             <span>{STAT_LABELS[key]}</span>
             <input

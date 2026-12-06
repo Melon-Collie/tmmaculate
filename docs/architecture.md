@@ -546,18 +546,32 @@ browser ──▶ app container ──▶ Postgres
 - **Rules are two things**: `weights`, the fantasy points for one of each
   stat, and `bonuses`, extra points for a game that reaches a mark.
   `packages/scoring` holds the schema and the math, and both apps use it.
+- **Some categories are worked out, not stored.** Free throws missed is free
+  throws attempted less free throws made. A derived category is a difference
+  of two stored ones and nothing else (`NBA_DERIVED_FROM`), so it can be
+  scored from summed stats and repeated in SQL, and games stored before it
+  existed need no backfill. A stat line never carries one.
+- **Flagrant and technical fouls are not scored**, because no box score we
+  can get has them. balldontlie's only source for them is its play-by-play,
+  which the plan a server uses does not include (it answers 401).
 - **A bonus is a name, a point value, a list of tests and how many of them a
-  game must pass.** A test is "at least N of a stat". That one shape covers a
-  40-point game (one test), a double-double (10 or more in any 2 of five
-  stats), a 5x5 (5 or more in all five) and a 20-and-10 game. Points can be
-  negative, to take points away.
+  game must pass.** A test is "at least N of a stat" or "at most N of a
+  stat". That one shape covers a 40-point game (one test), a double-double
+  (10 or more in any 2 of five stats), a 5x5 (5 or more in all five), a
+  20-and-10 game, and five or more free throws without a miss (two tests,
+  both needed). Points can be negative, to take points away.
+- **Staying under a mark is only for a game he played in.** An empty stat
+  line passes every "at most" test, so nothing scores the line of a player
+  who sat out: the callers of `scoreStatLine` and `earnsBonus` leave it out,
+  and the season query filters it. One who played a minute does pass, which
+  is why the settings screen says to pair "at most" with a test to reach.
 - **A game collects every bonus it earns.** A triple-double also gets the
   double-double bonus, as on the larger fantasy sites; a commissioner sets the
   values knowing they add up.
 - **A bonus is judged on one game**, never on a week or a season.
-- **Not possible yet:** tests for "at most" (a game with no turnovers) and for
-  shooting percentages. Adding a kind of test means a new field next to
-  `atLeast` and the same test in the season query in `leagues/rosters.ts`.
+- **Not possible yet:** tests for shooting percentages and for minutes
+  played. Adding a kind of test means a new shape next to `atLeast` and
+  `atMost` and the same test in the season query in `leagues/players.ts`.
 - **Totals are exact.** Weights and bonus values have at most two decimal
   places and are summed as whole hundredths.
 - **A league can have 20 bonuses**, each with up to 10 tests and a name of its

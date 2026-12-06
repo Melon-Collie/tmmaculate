@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ScoringRules } from "@tmmaculate/scoring";
+import type { Bonus, ScoringRules } from "@tmmaculate/scoring";
 import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App.tsx";
@@ -727,6 +727,82 @@ describe("league settings", () => {
         { stat: "blocks", atLeast: 3 },
       ],
     });
+  });
+
+  it("builds a bonus for staying under a mark, alone or with one to reach", async () => {
+    const { sent, user } = settings();
+
+    await user.click(await screen.findByRole("button", { name: "Your own" }));
+    await user.type((await card("New bonus")).getByLabelText("Name"), "Careful");
+    const mine = await card("Careful");
+    await user.type(mine.getByLabelText("Fantasy points"), "2");
+    await user.selectOptions(mine.getByLabelText("Stat 1"), "turnovers");
+    await user.selectOptions(mine.getByLabelText("At least or at most, for stat 1"), "atMost");
+    await user.type(mine.getByLabelText("At most how many turnovers"), "1");
+    expect(mine.getByText("Earned with 1 or fewer turnovers.")).toBeDefined();
+
+    // The ready-made one: enough free throws, and none of them missed.
+    await user.click(screen.getByRole("button", { name: "Perfect at the line" }));
+    const perfect = await card("Perfect at the line");
+    expect(
+      perfect.getByText("Earned with 5+ free throws attempted and no free throws missed."),
+    ).toBeDefined();
+    expect(perfect.getByLabelText("At most how many free throws missed")).toHaveProperty(
+      "value",
+      "0",
+    );
+
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await screen.findByRole("heading", { name: "Friday Night Hoops" });
+    expect(savedBonuses(sent).slice(1)).toEqual([
+      {
+        name: "Careful",
+        points: 2,
+        required: 1,
+        conditions: [{ stat: "turnovers", atMost: 1 }],
+      },
+      {
+        name: "Perfect at the line",
+        points: 1,
+        required: 2,
+        conditions: [
+          { stat: "freeThrowsAttempted", atLeast: 5 },
+          { stat: "freeThrowsMissed", atMost: 0 },
+        ],
+      },
+    ]);
+  });
+
+  it("lets a bonus allow none of a stat, and says so when the number is missing", async () => {
+    const { sent, user } = settings();
+    const save = () => user.click(screen.getByRole("button", { name: "Save settings" }));
+
+    await user.click(await screen.findByRole("button", { name: "Your own" }));
+    await user.type((await card("New bonus")).getByLabelText("Name"), "Clean");
+    const mine = await card("Clean");
+    await user.type(mine.getByLabelText("Fantasy points"), "1");
+    await user.selectOptions(mine.getByLabelText("Stat 1"), "personalFouls");
+    await user.selectOptions(mine.getByLabelText("At least or at most, for stat 1"), "atMost");
+    await save();
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "In “Clean”, say how many personal fouls are allowed: a whole number, 0 for none.",
+    );
+    expect(sent).toEqual([]);
+
+    await user.type(mine.getByLabelText("At most how many personal fouls"), "0");
+    expect(mine.getByText("Earned with no personal fouls.")).toBeDefined();
+    await save();
+    await screen.findByRole("heading", { name: "Friday Night Hoops" });
+    expect(savedBonuses(sent)[1]?.conditions).toEqual([{ stat: "personalFouls", atMost: 0 }]);
+  });
+
+  it("scores free throws missed like any other category", async () => {
+    const { sent, user } = settings();
+    await user.type(await screen.findByLabelText("Free throws missed"), "-0.5");
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await screen.findByRole("heading", { name: "Friday Night Hoops" });
+    const { weights } = (sent[0] as { body: { scoringRules: ScoringRules } }).body.scoringRules;
+    expect(weights.freeThrowsMissed).toBe(-0.5);
   });
 
   it("removes stats and whole bonuses", async () => {
@@ -2879,6 +2955,23 @@ describe("describing a bonus", () => {
     expect(of(2, ["steals", 5], ["blocks", 5])).toBe("5+ in each of steals and blocks");
     expect(of(1, ["points", 30], ["threePointersMade", 6])).toBe(
       "Any 1 of 30+ points, 6+ three-pointers made",
+    );
+  });
+
+  it("puts staying under a mark in words too", () => {
+    const under = (required: number, ...conditions: Bonus["conditions"]) =>
+      describeTrigger({ required, conditions });
+    expect(under(1, { stat: "freeThrowsMissed", atMost: 0 })).toBe("no free throws missed");
+    expect(under(1, { stat: "turnovers", atMost: 1 })).toBe("1 or fewer turnovers");
+    expect(under(2, { stat: "points", atLeast: 20 }, { stat: "turnovers", atMost: 2 })).toBe(
+      "20+ points and 2 or fewer turnovers",
+    );
+    // The same number on both sides is not "in each of".
+    expect(under(2, { stat: "assists", atLeast: 5 }, { stat: "turnovers", atMost: 5 })).toBe(
+      "5+ assists and 5 or fewer turnovers",
+    );
+    expect(under(1, { stat: "turnovers", atMost: 0 }, { stat: "personalFouls", atMost: 0 })).toBe(
+      "Any 1 of no turnovers, no personal fouls",
     );
   });
 });
