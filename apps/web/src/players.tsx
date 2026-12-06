@@ -1,7 +1,7 @@
 // How an NBA player is shown in a list, wherever one appears.
 import type { ReactNode } from "react";
 import { Link, useParams } from "react-router";
-import type { LeaguePlayer } from "./api.ts";
+import type { LeaguePlayer, Position } from "./api.ts";
 
 /**
  * A player's name, as the link to his page in the league whose pages this is
@@ -16,6 +16,10 @@ export function PlayerName({ player }: { player: { id: number; name: string } })
     </Link>
   );
 }
+
+/** "G", or "F/C" for a player with two positions. Nothing when none is known. */
+export const positionLabel = (player: { positions: readonly Position[] }) =>
+  player.positions.join("/");
 
 export const INJURY_LABELS: Record<NonNullable<LeaguePlayer["injury"]>, string> = {
   out: "Out",
@@ -51,7 +55,11 @@ export function PlayerRow({
   children?: ReactNode;
   below?: ReactNode;
 }) {
-  const facts = [player.nbaTeam ?? "No NBA team", player.position, player.keeper ? "Keeper" : null]
+  const facts = [
+    player.nbaTeam ?? "No NBA team",
+    positionLabel(player),
+    player.keeper ? "Keeper" : null,
+  ]
     .filter(Boolean)
     .join(" · ");
   return (

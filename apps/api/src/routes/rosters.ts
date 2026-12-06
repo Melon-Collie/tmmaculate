@@ -30,12 +30,17 @@ const playerId = z.coerce
   .openapi({ param: { name: "playerId", in: "path" }, example: 1 });
 
 export const PositionSchema = z.enum(["G", "F", "C"]);
+export const PositionsSchema = z.array(PositionSchema).openapi({
+  description:
+    'Every position he can be played at, the one his data source names first first: a wing listed "G-F" has both. Empty when it gives none we know.',
+  example: ["G", "F"],
+});
 
 export const LeaguePlayerSchema = z
   .object({
     id: z.number().int(),
     name: z.string(),
-    position: PositionSchema.nullable(),
+    positions: PositionsSchema,
     nbaTeam: z.string().nullable().openapi({
       description: "His NBA team's abbreviation. Null when he has no team.",
       example: "DEN",

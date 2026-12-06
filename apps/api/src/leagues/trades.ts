@@ -32,7 +32,7 @@ import {
 } from "./access.ts";
 import { closeDueWeeksQuietly, settle } from "./closing.ts";
 import { tradeAgreed } from "./feeditems.ts";
-import { toPosition } from "./positions.ts";
+import { toPositions } from "./positions.ts";
 import {
   asPick,
   carryOut,
@@ -111,7 +111,7 @@ export async function tradeSides(tx: Db | Tx, league: LeagueRow, rows: readonly 
     const people = (kind: "player" | "drop"): TradePlayer[] =>
       mine.flatMap(({ item, name, position, nbaTeam }) =>
         item.kind === kind && item.playerId !== null && name !== null
-          ? [{ id: item.playerId, name, position: toPosition(position), nbaTeam }]
+          ? [{ id: item.playerId, name, positions: toPositions(position), nbaTeam }]
           : [],
       );
     return {

@@ -20,7 +20,7 @@ import { createDraftService } from "./leagues/draft.ts";
 import { createFeedService } from "./leagues/feed.ts";
 import { createLineupService } from "./leagues/lineups.ts";
 import { createMatchupService } from "./leagues/matchups.ts";
-import { createRosterService, toPosition } from "./leagues/rosters.ts";
+import { createRosterService, toPositions } from "./leagues/rosters.ts";
 import { createLeagueService } from "./leagues/service.ts";
 import { createTradeService } from "./leagues/trades.ts";
 import { createWaiverService } from "./leagues/waivers.ts";
@@ -204,10 +204,11 @@ const errorOf = async (res: Response) =>
 
 describe("positions", () => {
   it("fold a data source's labels into G, F and C", () => {
-    expect(["G", "PG", "sg"].map(toPosition)).toEqual(["G", "G", "G"]);
-    expect(["F", "SF", "PF"].map(toPosition)).toEqual(["F", "F", "F"]);
-    expect(toPosition("C")).toBe("C");
-    expect([null, "", "UTIL"].map(toPosition)).toEqual([null, null, null]);
+    expect(["G", "PG", "sg"].map(toPositions)).toEqual([["G"], ["G"], ["G"]]);
+    expect(["F", "SF", "PF"].map(toPositions)).toEqual([["F"], ["F"], ["F"]]);
+    expect(toPositions("C")).toEqual(["C"]);
+    expect(toPositions("F-C")).toEqual(["F", "C"]);
+    expect([null, "", "UTIL"].map(toPositions)).toEqual([[], [], []]);
   });
 });
 
@@ -228,7 +229,7 @@ describe("the player list", () => {
     expect(list.players[0]).toEqual({
       id: nba.sam,
       name: "Sam Fixture",
-      position: "G",
+      positions: ["G"],
       nbaTeam: "BOS",
       injury: null,
       fantasyTeam: null,
@@ -241,7 +242,7 @@ describe("the player list", () => {
       claimRunsAt: null,
     });
     // 10 points and 5 rebounds at 1.2 each.
-    expect(list.players[2]).toMatchObject({ position: "F", fantasyPoints: 16, gamesPlayed: 1 });
+    expect(list.players[2]).toMatchObject({ positions: ["F"], fantasyPoints: 16, gamesPlayed: 1 });
     // A game sat out is not a game played.
     expect(list.players[3]).toMatchObject({
       injury: "day_to_day",
@@ -251,7 +252,7 @@ describe("the player list", () => {
     expect(list.players[5]).toEqual({
       id: nba.max,
       name: "Max Unsigned",
-      position: null,
+      positions: [],
       nbaTeam: null,
       injury: null,
       fantasyTeam: null,
@@ -407,6 +408,13 @@ describe("the player list", () => {
       "Kit Ünreal",
     ]);
     expect(names(await listed(ana, `${base}/players?position=C`))).toEqual(["Rory Mock"]);
+
+    // A player listed at two positions has both, and is found under each.
+    await db.update(players).set({ position: "F-C" }).where(sql`${players.id} = ${nba.devon}`);
+    const centers = await listed(ana, `${base}/players?position=C`);
+    expect(names(centers)).toEqual(["Devon Sample", "Rory Mock"]);
+    expect(centers.players[0]?.positions).toEqual(["F", "C"]);
+    expect(names(await listed(ana, `${base}/players?position=F`))).toContain("Devon Sample");
   });
 
   it("sorts by average or name, and pages", async () => {

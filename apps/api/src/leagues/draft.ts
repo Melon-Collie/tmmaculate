@@ -46,7 +46,7 @@ import {
 import { MAX_PICK_SECONDS, MIN_PICK_SECONDS, roundOfPick } from "./draftpicks.ts";
 import { pickTakenBack } from "./feeditems.ts";
 import { allPlayers } from "./players.ts";
-import { toPosition } from "./positions.ts";
+import { toPositions } from "./positions.ts";
 import { voidBrokenTrades, voidOpenTrades } from "./trading.ts";
 import { clearWaivers } from "./waiverwire.ts";
 import { failPendingClaims } from "./waiving.ts";
@@ -166,7 +166,7 @@ export function createDraftService(db: Db, now: () => Date = () => new Date()) {
           .map((player) => ({
             id: player.id,
             name: player.name,
-            position: toPosition(player.position),
+            positions: toPositions(player.position),
             nbaTeam: player.nbaTeam,
           })),
         playerCount: turns.find((one) => one.teamId === team.id)?.held ?? 0,
@@ -180,7 +180,7 @@ export function createDraftService(db: Db, now: () => Date = () => new Date()) {
         player: {
           id: pick.playerId,
           name: pick.playerName,
-          position: toPosition(pick.position),
+          positions: toPositions(pick.position),
           nbaTeam: pick.nbaTeam,
         },
         auto: pick.auto,

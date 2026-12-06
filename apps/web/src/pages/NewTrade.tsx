@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { api, type League, type LeaguePicks, type PickRef, type TeamRoster } from "../api.ts";
+import { positionLabel } from "../players.tsx";
 import { pickLabel, plural, reviewRule } from "../trades.tsx";
 import { Choice, ErrorNote, LoadFailed, Loading } from "../ui.tsx";
 import { useLeague } from "./LeaguePage.tsx";
@@ -62,7 +63,7 @@ function Offer({
           <span>
             {player.name}{" "}
             <span className="muted">
-              {[player.position, player.nbaTeam].filter(Boolean).join(" · ")}
+              {[positionLabel(player), player.nbaTeam].filter(Boolean).join(" · ")}
             </span>
           </span>
         </label>

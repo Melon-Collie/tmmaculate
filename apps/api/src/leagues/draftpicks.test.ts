@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import type { Position } from "../contract.ts";
 import {
   automaticPick,
   pickOfTurn,
@@ -9,6 +8,7 @@ import {
   roundOfPick,
   turnOfPick,
 } from "./draftpicks.ts";
+import { toPositions } from "./positions.ts";
 
 const turns = (teams: number, picks: number, order: "snake" | "linear") =>
   Array.from({ length: picks }, (_, index) => turnOfPick(index + 1, teams, order));
@@ -90,10 +90,11 @@ describe("traded picks", () => {
 });
 
 /** A player with this many games behind him and this many points in them. */
-const player = (id: number, position: Position | null, games: number, points: number) => ({
+/** A player listed at `label`: "G", or "G-F" for one with two positions. */
+const player = (id: number, label: string | null, games: number, points: number) => ({
   id,
   name: `Player ${id}`,
-  position,
+  positions: toPositions(label),
   projection: games === 0 ? null : { pointsPerGame: points / games, games },
 });
 
@@ -185,16 +186,27 @@ describe("automaticPick", () => {
   });
 
   it("fills an empty lineup slot before doubling up on a position", () => {
-    expect(automaticPick(free, [], slots, ["G"])?.id).toBe(3);
+    expect(automaticPick(free, [], slots, [["G"]])?.id).toBe(3);
   });
 
   it("takes anyone while a utility slot is open", () => {
-    expect(automaticPick(free, [], { ...slots, UTIL: 1 }, ["G"])?.id).toBe(1);
+    expect(automaticPick(free, [], { ...slots, UTIL: 1 }, [["G"]])?.id).toBe(1);
   });
 
   it("goes back to the best left once the lineup is full, or nobody fits", () => {
-    expect(automaticPick(free, [], slots, ["G", "F", "C"])?.id).toBe(1);
-    expect(automaticPick(free, [], slots, ["G", "C"])?.id).toBe(1);
+    expect(automaticPick(free, [], slots, [["G"], ["F"], ["C"]])?.id).toBe(1);
+    expect(automaticPick(free, [], slots, [["G"], ["C"]])?.id).toBe(1);
+  });
+
+  it("counts a player with two positions at whichever one is needed", () => {
+    // The wing can move to forward, so the guard slot is open for the best guard.
+    expect(automaticPick(free, [], slots, [["G", "F"]])?.id).toBe(1);
+    // With a forward already there he has to be the guard, and a center is what is missing.
+    expect(automaticPick(free, [], slots, [["G", "F"], ["F"]])?.id).toBe(3);
+    // A free player with two positions fills the one that is open.
+    const wing = player(4, "F-G", 9, 95);
+    expect(automaticPick([wing, ...free], [], slots, [["G"], ["C"]])?.id).toBe(4);
+    expect(automaticPick([wing, ...free], [], slots, [["G"], ["F"]])?.id).toBe(3);
   });
 
   it("has nothing to take when nobody is left", () => {

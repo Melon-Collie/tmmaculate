@@ -8,14 +8,14 @@ import {
   formatPoints,
   SLOT_LABELS,
 } from "../lineups.ts";
-import { INJURY_LABELS, PlayerName } from "../players.tsx";
+import { INJURY_LABELS, PlayerName, positionLabel } from "../players.tsx";
 import { useMe } from "../session.ts";
 import { SlotList } from "../slots.tsx";
 import { ErrorNote, LoadFailed, Loading } from "../ui.tsx";
 import { useLeague } from "./LeaguePage.tsx";
 
 function facts(player: LineupCandidate["player"]) {
-  return [player.nbaTeam ?? "No NBA team", player.position].filter(Boolean).join(" · ");
+  return [player.nbaTeam ?? "No NBA team", positionLabel(player)].filter(Boolean).join(" · ");
 }
 
 /** What a player who cannot be locked right now is waiting for. */

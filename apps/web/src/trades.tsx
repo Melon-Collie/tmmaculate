@@ -1,6 +1,6 @@
 // How trades and draft picks are worded, wherever they appear.
 import type { TradePick, TradeReview, TradeSide } from "./api.ts";
-import { PlayerName } from "./players.tsx";
+import { PlayerName, positionLabel } from "./players.tsx";
 import { seasonName } from "./seasons.ts";
 
 /** "2027-28 round 1 pick", with whose it was when that is not who has it. */
@@ -34,7 +34,7 @@ function Side({ side }: { side: TradeSide }) {
     ...side.players.map((player) => ({
       key: `p${player.id}`,
       name: <PlayerName player={player} />,
-      facts: [player.position, player.nbaTeam].filter(Boolean).join(" · "),
+      facts: [positionLabel(player), player.nbaTeam].filter(Boolean).join(" · "),
     })),
     ...side.picks.map((pick) => ({
       key: `${pick.season}-${pick.round}-${pick.originalTeam.id}`,

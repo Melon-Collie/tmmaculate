@@ -25,7 +25,7 @@ import { isPromised, voidBrokenTrades } from "./trading.ts";
 import { putOnWaivers, takeOffWaivers, waiverClock } from "./waiverwire.ts";
 import { easternDay } from "./weeks.ts";
 
-export { toPosition } from "./positions.ts";
+export { toPositions } from "./positions.ts";
 
 /** Lower case and without accents, so "jokic" finds "Jokić". */
 const searchable = (text: string) =>
@@ -124,7 +124,7 @@ export function createRosterService(db: Db, now: () => Date = () => new Date()) 
       const matching = (sort === "draft" ? rankProspects(everyone) : everyone).filter(
         (player) =>
           (search === "" || searchable(player.name).includes(search)) &&
-          (query.position === undefined || player.position === query.position) &&
+          (query.position === undefined || player.positions.includes(query.position)) &&
           (availability === "all" ||
             (availability === "available") === (player.fantasyTeam === null)),
       );

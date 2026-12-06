@@ -4,7 +4,7 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import { type AppEnv, errorResponse } from "../http.ts";
 import type { TradeService } from "../leagues/trades.ts";
-import { PositionSchema } from "./rosters.ts";
+import { PositionsSchema } from "./rosters.ts";
 import {
   body,
   createRequireUser,
@@ -38,7 +38,7 @@ const Season = z.number().int().openapi({
 const PlayerSchema = z.object({
   id: z.number().int(),
   name: z.string(),
-  position: PositionSchema.nullable(),
+  positions: PositionsSchema,
   nbaTeam: z.string().nullable(),
 });
 

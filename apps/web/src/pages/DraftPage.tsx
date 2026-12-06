@@ -17,7 +17,7 @@ import {
   type Position,
 } from "../api.ts";
 import { useIsLive } from "../live.tsx";
-import { PlayerName, PlayerRow } from "../players.tsx";
+import { PlayerName, PlayerRow, positionLabel } from "../players.tsx";
 import { Choice, ErrorNote, Field, LoadFailed, Loading } from "../ui.tsx";
 import { useLeague } from "./LeaguePage.tsx";
 
@@ -694,7 +694,7 @@ function Picks({ draft }: { draft: Draft }) {
               <PlayerName player={pick.player} />
             </strong>
             <span className="muted">
-              {[pick.player.position, pick.player.nbaTeam]
+              {[positionLabel(pick.player), pick.player.nbaTeam]
                 .filter(Boolean)
                 .map((fact) => ` · ${fact}`)
                 .join("")}

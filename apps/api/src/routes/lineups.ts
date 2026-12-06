@@ -5,6 +5,7 @@ import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import { type AppEnv, errorResponse } from "../http.ts";
 import type { LineupService } from "../leagues/lineups.ts";
 import { isWeek } from "../leagues/weeks.ts";
+import { PositionsSchema } from "./rosters.ts";
 import {
   body,
   createRequireUser,
@@ -60,7 +61,7 @@ const WeekSchema = z
 const PlayerSchema = z.object({
   id: z.number().int(),
   name: z.string(),
-  position: z.enum(["G", "F", "C"]).nullable(),
+  positions: PositionsSchema,
   nbaTeam: z.string().nullable(),
 });
 

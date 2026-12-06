@@ -354,7 +354,7 @@ describe("locking a game", () => {
     const lineup = (await locked.json()) as TeamLineup;
     expect(filled(lineup)).toEqual(["UTIL:Rory"]);
     expect(lineup.slots.find((s) => s.lock)?.lock).toEqual({
-      player: { id: nba.rory, name: "Rory Mock", position: "C", nbaTeam: "DET" },
+      player: { id: nba.rory, name: "Rory Mock", positions: ["C"], nbaTeam: "DET" },
       game: {
         id: game.monday,
         day: WEEK,
@@ -423,6 +423,23 @@ describe("locking a game", () => {
 
     expect((await lock(ana, anaTeam, nba.gil, game.monday, "UTIL")).status).toBe(201);
     expect(filled(await lineupOf(ana, anaTeam))).toEqual(["G:Sam", "UTIL:Gil"]);
+  });
+
+  it("lets a player listed at two positions take a slot of either", async () => {
+    await db.update(players).set({ position: "F-C" }).where(sql`${players.id} = ${nba.rory}`);
+    const { ana, anaTeam } = await leagueOfTwo({ lineupSlots: { G: 1, F: 1, C: 1, UTIL: 1 } });
+    await playMonday();
+    at(TUESDAY_MORNING);
+
+    const rory = candidate(await lineupOf(ana, anaTeam), nba.rory);
+    expect(rory.player.positions).toEqual(["F", "C"]);
+    expect(rory.openSlots).toEqual(["F", "C", "UTIL"]);
+    const wrong = await lock(ana, anaTeam, nba.rory, game.monday, "G");
+    expect(wrong.status).toBe(409);
+    expect((await errorOf(wrong)).message).toBe("Rory Mock does not fit a guard slot.");
+
+    expect((await lock(ana, anaTeam, nba.rory, game.monday, "F")).status).toBe(201);
+    expect(filled(await lineupOf(ana, anaTeam))).toEqual(["F:Rory"]);
   });
 
   it("refuses a game that is not the player's latest, is not over, or was sat out", async () => {

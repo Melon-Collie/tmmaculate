@@ -3,7 +3,7 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import { type AppEnv, errorResponse } from "../http.ts";
 import type { WaiverService } from "../leagues/waivers.ts";
-import { PositionSchema } from "./rosters.ts";
+import { PositionsSchema } from "./rosters.ts";
 import {
   body,
   createRequireUser,
@@ -32,7 +32,7 @@ const claimId = z.coerce
 const PlayerSchema = z.object({
   id: z.number().int(),
   name: z.string(),
-  position: PositionSchema.nullable(),
+  positions: PositionsSchema,
   nbaTeam: z.string().nullable(),
 });
 

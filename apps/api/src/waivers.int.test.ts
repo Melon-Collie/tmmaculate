@@ -316,7 +316,11 @@ describe("a dropped player", () => {
 
     const claimed = await done(claim(cat, "Ace Guard"), 201);
     expect(claimed.claims).toMatchObject([
-      { player: { name: "Ace Guard", position: "G", nbaTeam: "BOS" }, bid: null, runsAt: run(2) },
+      {
+        player: { name: "Ace Guard", positions: ["G"], nbaTeam: "BOS" },
+        bid: null,
+        runsAt: run(2),
+      },
     ]);
     at("2026-12-01T12:00:00Z");
     await done(claim(ben, "Ace Guard"), 201);

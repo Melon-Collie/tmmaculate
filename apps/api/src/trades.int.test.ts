@@ -268,7 +268,7 @@ describe("offering a trade", () => {
     });
     expect(terms(offered)).toEqual(["Team Ana gives Ace Guard", "Team Ben gives Bo Forward"]);
     expect(offered.from.players).toEqual([
-      { id: idOf["Ace Guard"], name: "Ace Guard", position: "G", nbaTeam: "BOS" },
+      { id: idOf["Ace Guard"], name: "Ace Guard", positions: ["G"], nbaTeam: "BOS" },
     ]);
 
     // An offer is between its two teams.

@@ -38,7 +38,7 @@ import {
   type Viewer,
 } from "./access.ts";
 import { closeDueWeeks, firstWeekOf, settle } from "./closing.ts";
-import { SLOT_NAMES, SLOT_ORDER, slotFits, toPosition } from "./positions.ts";
+import { SLOT_NAMES, SLOT_ORDER, slotFits, toPositions } from "./positions.ts";
 import { addDays, closesAt, currentWeek, lastDayOf } from "./weeks.ts";
 
 type LeagueRow = typeof leagues.$inferSelect;
@@ -164,7 +164,7 @@ export async function locksOf(
       player: {
         id: row.playerId,
         name: row.playerName,
-        position: toPosition(row.position),
+        positions: toPositions(row.position),
         nbaTeam: row.nbaTeam,
       },
       // The side he played on that night, which a later trade does not change.
@@ -298,14 +298,14 @@ export function createLineupService(db: Db, now: () => Date = () => new Date()) 
     const open = openSlots(league.lineupSlots, locks);
 
     const candidates = roster.map((row): LineupCandidate => {
-      const position = toPosition(row.position);
+      const positions = toPositions(row.position);
       const mine = row.nbaTeamId === null ? undefined : latest.get(row.nbaTeamId);
       const upcoming = row.nbaTeamId === null ? undefined : next.get(row.nbaTeamId);
       const candidate: LineupCandidate = {
         player: {
           id: row.id,
           name: row.name,
-          position,
+          positions,
           nbaTeam: row.nbaTeam,
           injury: row.injury,
         },
@@ -331,7 +331,7 @@ export function createLineupService(db: Db, now: () => Date = () => new Date()) 
           fantasyPoints: scoreStatLine(line.stats, league.scoringRules as ScoringRules),
         },
         lockUntil: until.toISOString(),
-        openSlots: SLOT_ORDER.filter((slot) => open[slot] > 0 && slotFits(slot, position)),
+        openSlots: SLOT_ORDER.filter((slot) => open[slot] > 0 && slotFits(slot, positions)),
       };
     });
 
@@ -441,7 +441,7 @@ export function createLineupService(db: Db, now: () => Date = () => new Date()) 
               : `${player.name} has no game that can be locked right now.`,
           );
         }
-        if (!slotFits(input.slot, candidate.player.position)) {
+        if (!slotFits(input.slot, candidate.player.positions)) {
           throw new LeagueError(
             "conflict",
             `${player.name} does not fit a ${SLOT_NAMES[input.slot]} slot.`,

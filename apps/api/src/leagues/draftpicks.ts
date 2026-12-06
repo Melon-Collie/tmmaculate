@@ -1,7 +1,7 @@
 // The draft's arithmetic: which team makes which pick, and what an automatic
 // pick takes. No database here.
 import type { DraftOrder, LineupSlots, PlayerProjection, Position } from "../contract.ts";
-import { SLOT_ORDER } from "./positions.ts";
+import { lineupSize, seat } from "./positions.ts";
 
 export const MIN_PICK_SECONDS = 30;
 export const MAX_PICK_SECONDS = 24 * 60 * 60;
@@ -96,7 +96,7 @@ export function project(seasons: readonly SeasonLine[]): PlayerProjection | null
 export interface Prospect {
   id: number;
   name: string;
-  position: Position | null;
+  positions: Position[];
   projection: PlayerProjection | null;
 }
 
@@ -128,37 +128,31 @@ export function rankProspects<T extends Prospect>(players: readonly T[]): T[] {
   });
 }
 
-/** The lineup slots a team's players so far leave empty. */
-function openSlots(slots: LineupSlots, mine: readonly (Position | null)[]): LineupSlots {
-  const open = { ...slots };
-  for (const position of mine) {
-    if (position !== null && open[position] > 0) open[position] -= 1;
-    else if (open.UTIL > 0) open.UTIL -= 1;
-  }
-  return open;
-}
+/** How many of a lineup's slots players with these positions can fill between them. */
+const filled = (slots: LineupSlots, players: readonly (readonly Position[])[]) =>
+  seat(slots, players, (positions) => positions).size;
 
 /**
  * What an automatic pick takes: the first player on the team's wish list who
  * is still free, and otherwise the best one left. While the team cannot yet
- * fill its lineup, the best one who fits an empty slot goes first, so a team
- * drafted this way can field one.
+ * fill its lineup, the best one who fills one more of its slots goes first,
+ * so a team drafted this way can field one.
  *
  * `free` must already be in ranked order. Null when nobody is left.
  */
-export function automaticPick<T extends { id: number; position: Position | null }>(
+export function automaticPick<T extends { id: number; positions: readonly Position[] }>(
   free: readonly T[],
   queue: readonly number[],
   slots: LineupSlots,
-  mine: readonly (Position | null)[],
+  mine: readonly (readonly Position[])[],
 ): T | null {
   for (const id of queue) {
     const wanted = free.find((player) => player.id === id);
     if (wanted) return wanted;
   }
-  const open = openSlots(slots, mine);
-  if (open.UTIL === 0 && SLOT_ORDER.some((slot) => open[slot] > 0)) {
-    const needed = free.find((player) => player.position !== null && open[player.position] > 0);
+  const now = filled(slots, mine);
+  if (now < lineupSize(slots)) {
+    const needed = free.find((player) => filled(slots, [...mine, player.positions]) > now);
     if (needed) return needed;
   }
   return free[0] ?? null;

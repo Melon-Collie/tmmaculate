@@ -1026,7 +1026,7 @@ describe("your account", () => {
 const player = (id: number, name: string, extra: Partial<LeaguePlayer> = {}): LeaguePlayer => ({
   id,
   name,
-  position: "G",
+  positions: ["G"],
   nbaTeam: "BOS",
   injury: null,
   fantasyTeam: null,
@@ -1040,7 +1040,7 @@ const player = (id: number, name: string, extra: Partial<LeaguePlayer> = {}): Le
 });
 const SAM = player(11, "Sam Fixture");
 const RORY = player(12, "Rory Mock", {
-  position: "C",
+  positions: ["C"],
   nbaTeam: "DET",
   injury: "day_to_day",
   gamesPlayed: 0,
@@ -1069,6 +1069,25 @@ describe("the players page", () => {
     expect(screen.getByText(/Adding to/).textContent).toContain(
       "Airballs, which has 0 of 2 players.",
     );
+  });
+
+  it("shows both positions of a player who has two, and none for one who has none", async () => {
+    open("/leagues/7/players", {
+      "GET /api/v1/me": () => Response.json(BEN),
+      "GET /api/v1/leagues/7": () => Response.json(LEAGUE),
+      [FREE_AGENTS]: () =>
+        Response.json({
+          players: [
+            { ...RORY, positions: ["F", "C"] },
+            { ...SAM, positions: [] },
+          ],
+          total: 2,
+        }),
+    });
+
+    const rows = await screen.findAllByRole("listitem");
+    expect(rows[0]?.textContent).toContain("DET · F/C · Day-to-day");
+    expect(rows[1]?.textContent).toContain("Sam FixtureBOS25.0 a game");
   });
 
   it("adds a free agent to your team", async () => {
@@ -1525,8 +1544,8 @@ const GAME = {
   opponent: "BOS",
   home: false,
 };
-const RORY_C = { id: 3, name: "Rory Mock", position: "C" as const, nbaTeam: "DET" };
-const KIT_G = { id: 4, name: "Kit Unreal", position: "G" as const, nbaTeam: "DET" };
+const RORY_C = { id: 3, name: "Rory Mock", positions: ["C" as const], nbaTeam: "DET" };
+const KIT_G = { id: 4, name: "Kit Unreal", positions: ["G" as const], nbaTeam: "DET" };
 
 /** Ana's lineup on the Tuesday: nothing locked, Rory's Monday game ready, Kit yet to play. */
 const lineupOf = (changes: Partial<TeamLineup> = {}): TeamLineup => ({
@@ -2313,7 +2332,7 @@ describe("the draft", () => {
   });
   const pickOf = (turn: (typeof TURNS)[number], who: LeaguePlayer, extra = {}): DraftPick => ({
     ...turn,
-    player: { id: who.id, name: who.name, position: who.position, nbaTeam: who.nbaTeam },
+    player: { id: who.id, name: who.name, positions: who.positions, nbaTeam: who.nbaTeam },
     auto: false,
     byCommissioner: false,
     at: "2026-12-05T20:00:00.000Z",
@@ -2659,7 +2678,7 @@ describe("the draft", () => {
         pickOf(TURNS[0], SAM),
         pickOf(TURNS[1], RORY, { auto: true }),
         pickOf(TURNS[2], KIT),
-        pickOf(TURNS[3], player(14, "Lee Benchwarmer", { position: null, nbaTeam: null })),
+        pickOf(TURNS[3], player(14, "Lee Benchwarmer", { positions: [], nbaTeam: null })),
       ],
       { status: "done", finishedAt: "2026-12-05T20:05:00.000Z" },
     );
@@ -2978,9 +2997,9 @@ describe("keepers", () => {
 });
 
 describe("trades", () => {
-  const SAM_T = { id: 11, name: "Sam Fixture", position: "G" as const, nbaTeam: "BOS" };
-  const KIT_T = { id: 13, name: "Kit Unreal", position: "G" as const, nbaTeam: "BOS" };
-  const RORY_T = { id: 12, name: "Rory Mock", position: "C" as const, nbaTeam: "DET" };
+  const SAM_T = { id: 11, name: "Sam Fixture", positions: ["G" as const], nbaTeam: "BOS" };
+  const KIT_T = { id: 13, name: "Kit Unreal", positions: ["G" as const], nbaTeam: "BOS" };
+  const RORY_T = { id: 12, name: "Rory Mock", positions: ["C" as const], nbaTeam: "DET" };
   const NOTHING = { accept: false, decline: false, withdraw: false, decide: false, veto: false };
   /** Ben's Airballs offer Kit and a pick for Ana's Sam. */
   const tradeOf = (changes: Partial<Trade> = {}): Trade => ({
@@ -3292,7 +3311,7 @@ describe("trades", () => {
   it("show in the league's feed from the moment two teams agree", async () => {
     const side = (id: number, name: string, given: string) => ({
       team: { id, name },
-      players: [{ id: id + 10, name: given, position: "G" as const, nbaTeam: "BOS" }],
+      players: [{ id: id + 10, name: given, positions: ["G" as const], nbaTeam: "BOS" }],
       picks: [],
       drops: [],
     });
@@ -3365,9 +3384,9 @@ describe("trades", () => {
 });
 
 describe("waivers", () => {
-  const SAM_W = { id: 11, name: "Sam Fixture", position: "G" as const, nbaTeam: "BOS" };
-  const RORY_W = { id: 12, name: "Rory Mock", position: "C" as const, nbaTeam: "DET" };
-  const KIT_W = { id: 13, name: "Kit Unreal", position: "G" as const, nbaTeam: "BOS" };
+  const SAM_W = { id: 11, name: "Sam Fixture", positions: ["G" as const], nbaTeam: "BOS" };
+  const RORY_W = { id: 12, name: "Rory Mock", positions: ["C" as const], nbaTeam: "DET" };
+  const KIT_W = { id: 13, name: "Kit Unreal", positions: ["G" as const], nbaTeam: "BOS" };
   /** Wednesday's run, 8 in the morning Eastern. */
   const RUN = "2026-12-09T13:00:00.000Z";
   const BIDS: League = { ...LEAGUE, waivers: "faab", faabBudget: 50 };

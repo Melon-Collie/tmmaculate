@@ -23,7 +23,7 @@ import { leagueChanged } from "../live/signal.ts";
 import { hasPicksDue, makeDuePicks } from "./drafting.ts";
 import { weekClosed } from "./feeditems.ts";
 import { advancePlayoffs } from "./playoffs.ts";
-import { fillOpenSlots, SLOT_ORDER, toPosition } from "./positions.ts";
+import { fillOpenSlots, SLOT_ORDER, toPositions } from "./positions.ts";
 import { hasTradesDue, tradesDue } from "./trading.ts";
 import { hasClaimsDue, nextClaimRun, settleClaims } from "./waiving.ts";
 import { addDays, closesAt, lastClosedWeek, lastDayOf, weekOf } from "./weeks.ts";
@@ -274,7 +274,7 @@ async function fillsFor(
           {
             id: row.playerId,
             gameId: game.id,
-            position: toPosition(row.position),
+            positions: toPositions(row.position),
             points: scoreStatLine(line.stats, league.scoringRules as ScoringRules),
           },
         ];

@@ -136,9 +136,14 @@ browser ──▶ app container ──▶ Postgres
 - **A league sets how many players a team may hold** (13 unless changed). It
   cannot be set below what the fullest team already has.
 - **A team that leaves or is removed frees its players.**
-- **Positions are guard, forward and center.** Whatever a provider calls a
-  position is folded into G, F or C when read (`toPosition`), so a provider
-  with finer labels needs no change to stored data.
+- **Positions are guard, forward and center, and a player can have two.**
+  Whatever a provider calls a position is folded into G, F and C when read
+  (`toPositions`), so a provider with finer labels needs no change to stored
+  data. A player listed at two ("G-F", "F-C") fits a slot of either, and
+  where players are placed for him (a week's close, an automatic draft pick)
+  he goes wherever lets the most players in (`seat`). The labels are the
+  provider's: balldontlie and ESPN both call some centers forwards, and
+  nothing corrects that yet.
 - **A player's fantasy points are worked out when asked for**, from his stat
   lines in regular-season games of the current season. One query sums his
   stats and counts the games that earned each bonus, and `scoreTotals` turns

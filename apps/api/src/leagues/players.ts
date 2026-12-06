@@ -28,7 +28,7 @@ import {
   teams,
 } from "../db/schema.ts";
 import { project, SEASON_WEIGHTS, type SeasonLine } from "./draftpicks.ts";
-import { toPosition } from "./positions.ts";
+import { toPositions } from "./positions.ts";
 
 /**
  * Each player's latest regular seasons, the current one and as many before it
@@ -127,7 +127,7 @@ export async function allPlayers(
     return {
       id: row.id,
       name: row.name,
-      position: toPosition(row.position),
+      positions: toPositions(row.position),
       nbaTeam: row.nbaTeam,
       injury: row.injury,
       fantasyTeam:

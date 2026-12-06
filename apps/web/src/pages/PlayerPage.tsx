@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { api, type PlayerGame, type PlayerGameLine, type StatLine } from "../api.ts";
 import { describeDay, describeTime, formatPoints, monthDay } from "../lineups.ts";
-import { INJURY_LABELS } from "../players.tsx";
+import { INJURY_LABELS, positionLabel } from "../players.tsx";
 import { seasonName } from "../seasons.ts";
 import { Choice, LoadFailed, Loading } from "../ui.tsx";
 import { runTime } from "../waivers.tsx";
@@ -85,7 +85,7 @@ export function PlayerPage() {
   const shown = detail.data.season;
   const facts = [
     player.nbaTeam ?? "No NBA team",
-    player.position,
+    positionLabel(player),
     jersey ? `#${jersey}` : null,
     player.keeper ? "Keeper" : null,
   ]

@@ -23,7 +23,7 @@ import { leagueChanged } from "../live/signal.ts";
 import { LeagueError, lockAsMember, requireMember, type Viewer } from "./access.ts";
 import { closeDueWeeksQuietly, settle } from "./closing.ts";
 import { draftOf, isDrafting } from "./drafting.ts";
-import { toPosition } from "./positions.ts";
+import { toPositions } from "./positions.ts";
 import { isPromised } from "./trading.ts";
 import { runAfter, waiverClock } from "./waiverwire.ts";
 import type { ClaimRow } from "./waiving.ts";
@@ -110,7 +110,7 @@ export function createWaiverService(db: Db, now: () => Date = () => new Date()) 
       return {
         id,
         name: row?.name ?? "A player",
-        position: toPosition(row?.position ?? null),
+        positions: toPositions(row?.position ?? null),
         nbaTeam: row?.nbaTeam ?? null,
       };
     };

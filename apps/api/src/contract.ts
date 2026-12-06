@@ -211,8 +211,11 @@ export interface PlayerProjection {
 export interface LeaguePlayer {
   id: number;
   name: string;
-  /** Null when the data source gives no position we know. */
-  position: Position | null;
+  /**
+   * Every position he can be played at, the one his data source names first
+   * first: a wing listed "G-F" has both. Empty when it gives none we know.
+   */
+  positions: Position[];
   /** His NBA team's abbreviation, such as "DEN". Null when he has no team. */
   nbaTeam: string | null;
   /** Null when he is not on the injury report. */
@@ -380,7 +383,7 @@ export interface LineupWeek {
 export interface LineupPlayer {
   id: number;
   name: string;
-  position: Position | null;
+  positions: Position[];
   nbaTeam: string | null;
 }
 
@@ -617,7 +620,7 @@ export interface DraftTeam {
    * The players it keeps. Before the draft starts, the ones it has marked so
    * far; a team that has marked none will keep its best, up to the limit.
    */
-  keepers: { id: number; name: string; position: Position | null; nbaTeam: string | null }[];
+  keepers: { id: number; name: string; positions: Position[]; nbaTeam: string | null }[];
   /** How many players it has, keepers and picks together. */
   playerCount: number;
 }
@@ -629,7 +632,7 @@ export interface DraftPick {
   team: { id: number; name: string };
   /** The team the pick started out with, when it was traded. Null otherwise. */
   from: { id: number; name: string } | null;
-  player: { id: number; name: string; position: Position | null; nbaTeam: string | null };
+  player: { id: number; name: string; positions: Position[]; nbaTeam: string | null };
   /** Made for the team: its time ran out, or it has auto-pick on. */
   auto: boolean;
   /** Made by the commissioner for someone else's team. */
@@ -754,7 +757,7 @@ export interface PickRef {
 export interface TradePlayer {
   id: number;
   name: string;
-  position: Position | null;
+  positions: Position[];
   nbaTeam: string | null;
 }
 
