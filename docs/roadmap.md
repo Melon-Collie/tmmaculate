@@ -140,6 +140,10 @@ Left for when they are needed:
   rounds, with posts any member can write.
 - Done: comments on anything in the feed, and reactions with any emoji on
   items and on comments. The commissioner can remove a comment or a post.
+- Done: a wrap-up of every week when it closes: the best and the worst week,
+  and the best and worst managed team, by the points each left on the table.
+- Left: more in the wrap-up (the game of the week, the closest matchup), and
+  how well each team has been managed over the season.
 - Left: replies to a comment, editing, mentions and pictures.
 - Left: an email or a notification when someone comments on your move or
   answers you.

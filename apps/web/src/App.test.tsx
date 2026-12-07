@@ -4159,6 +4159,87 @@ describe("the league feed", () => {
     expect(picks[0]?.getAttribute("value")).toBe("3");
   });
 
+  it("wraps a week up: the best and the worst week, and who managed well and who badly", async () => {
+    const wrapUp: FeedItem = {
+      ...QUIET,
+      id: 14,
+      at: "2026-12-07T17:00:00.000Z",
+      kind: "wrap_up",
+      wrapUp: {
+        week: { number: 3, start: "2026-11-30", playoff: null },
+        teams: [
+          {
+            team: { id: 1, name: "Bricklayers" },
+            score: 105,
+            possible: 155,
+            missed: { player: { id: 12, name: "Rory Mock" }, points: 90, locked: 40 },
+          },
+          { team: { id: 3, name: "Cherry Pickers" }, score: 55, possible: 55, missed: null },
+          {
+            team: { id: 2, name: "Airballs" },
+            score: 45,
+            possible: 53,
+            missed: { player: { id: 13, name: "Kit Unreal" }, points: 28, locked: null },
+          },
+        ],
+        best: 1,
+        worst: 2,
+        bestManaged: 3,
+        worstManaged: 1,
+      },
+    };
+    // A week with no schedule, in which the scores were level and one team sat a game out.
+    const level: FeedItem = {
+      ...wrapUp,
+      id: 15,
+      wrapUp: {
+        ...wrapUp.wrapUp,
+        week: { number: null, start: "2026-11-23", playoff: null },
+        best: null,
+        worst: null,
+        bestManaged: 1,
+        worstManaged: 2,
+      },
+    };
+    open("/leagues/7/feed", {
+      ...base,
+      "GET /api/v1/leagues/7/feed": () => Response.json(feedOf([wrapUp, level])),
+    });
+
+    const item = await screen.findByRole("listitem", { name: "the wrap-up of Week 3" });
+    expect(item.textContent).toContain("Week 3 · The wrap-up");
+    const lines = () =>
+      [...(item.querySelector("dl")?.children ?? [])].map((line) => [
+        line.querySelector("dt")?.textContent,
+        line.querySelector("dd")?.textContent,
+      ]);
+    expect(lines()).toEqual([
+      ["Best week", "Bricklayers scored 105.0, the most in the league."],
+      ["Worst week", "Airballs scored 45.0, the fewest."],
+      ["Best managed", "Cherry Pickers left nothing on the table: all 55.0 it could have scored."],
+      [
+        "Worst managed",
+        "Bricklayers left 50.0 points on the table: 105.0 of a possible 155.0. Rory Mock was locked at 40.0 and had a game worth 90.0 the same week.",
+      ],
+    ]);
+    expect(within(item).getByRole("link", { name: "Cherry Pickers" }).getAttribute("href")).toBe(
+      "/leagues/7/teams/3",
+    );
+    expect(within(item).getByRole("link", { name: "Rory Mock" }).getAttribute("href")).toBe(
+      "/leagues/7/players/12",
+    );
+
+    const other = screen.getByRole("listitem", { name: "the wrap-up of the week of Nov 23" });
+    expect(other.textContent).toContain("The week of Nov 23 · The wrap-up");
+    expect([...other.querySelectorAll("dt")].map((label) => label.textContent)).toEqual([
+      "Best managed",
+      "Worst managed",
+    ]);
+    expect(other.textContent).toContain(
+      "Kit Unreal had a game worth 28.0 that never made the lineup.",
+    );
+  });
+
   it("takes a post and puts it on top", async () => {
     const mine: FeedItem = {
       ...POSTED,

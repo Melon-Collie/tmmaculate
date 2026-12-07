@@ -551,15 +551,15 @@ winning it and the score each is on course for. The rules are in
 ## Feed
 
 - **Each league has a feed** of what happened in it, newest first, which its
-  members read, react to and comment on. Five kinds of thing are in it: a
+  members read, react to and comment on. Six kinds of thing are in it: a
   post a member writes, a roster move (an add, a drop, or a claim with the
-  drop that made room and the bid), a trade, a matchup's result, and a round
-  of the draft.
+  drop that made room and the bid), a trade, a matchup's result, a round
+  of the draft, and a week's wrap-up.
 - **The feed is written down, not worked out.** Whatever makes a thing happen
   adds a row to `feed_items` in the same transaction, through the helpers in
   `leagues/feeditems.ts`. A row holds no text of its own except for a post:
-  it points at the trade, the matchup, or the draft round, and roster moves
-  point back at it (`roster_moves.feed_item_id`). Reading the feed
+  it points at the trade, the matchup, the draft round or the week, and
+  roster moves point back at it (`roster_moves.feed_item_id`). Reading the feed
   (`leagues/feed.ts`) looks the subject up as it is now, so a trade's item
   says where the trade stands today.
 - **One item per thing, which moves.** A trade gets its item when the second
@@ -570,6 +570,26 @@ winning it and the score each is on course for. The rules are in
   is one item that moves up with each pick. A week's matchups each get an
   item when the week closes, stamped with the moment it closed; the final's
   names the champion.
+- **A week's wrap-up** goes in above its results when the week closes, which
+  is noon Eastern on Monday and the first moment its scores are final. It
+  names four teams: the best week and the worst (the highest and lowest
+  scores), and the best and worst managed. How a team was managed is the
+  points it left on the table: what it scored against the most it could
+  have, which is the best lineup there was among the games its players had
+  that week, picked with the week already over. A team could have had any
+  one game from each player on its roster at the close, if he was on the
+  team for it, and the game it did lock from a player who has left since.
+  The worst managed team also gets the player it got the least out of: the
+  game of his that never made the lineup, or the better one he had the week
+  it locked another.
+- **What could have been is written down at the close** (`team_weeks`, by
+  `weighWeek` in `leagues/wrapup.ts`), because rosters change afterwards.
+  The four teams are worked out when the feed is read, from that and the
+  frozen scores. A line is left out when nobody stood out, a team that could
+  have scored nothing is not counted as managed, and a week in which no
+  lineup had a game in it gets no wrap-up. It judges with hindsight, so luck
+  is in it: a manager who took a good game is marked down when the player
+  has a better one later. Weeks closed before wrap-ups existed have none.
 - **What the feed leaves out.** Players that change teams in a trade are in
   the trade's item, not listed again as moves. Why a trade fell through is
   for its two teams only; the feed just says that it did. Claims that lost

@@ -1,7 +1,7 @@
 // The league's feed: the real app and Postgres, a small made-up NBA, and a
 // clock the tests move by hand.
 import type { StatLine } from "@tmmaculate/scoring";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "./app.ts";
 import { createAuth } from "./auth.ts";
@@ -126,6 +126,48 @@ async function seedNba() {
   );
 }
 
+/** The made-up NBA's game of a day, by its id. */
+async function gameOn(gameDay: string): Promise<number> {
+  const [game] = await db.select({ id: games.id }).from(games).where(eq(games.gameDay, gameDay));
+  if (!game) throw new Error(`no game on ${gameDay}`);
+  return game.id;
+}
+
+/**
+ * One more game, in which everyone scores what he always does except the
+ * players named.
+ */
+async function playedOn(gameDay: string, except: Partial<Record<Name, number>>) {
+  const [bos, det] = await db.select({ id: teams.id }).from(teams).orderBy(teams.id);
+  if (!bos || !det) throw new Error("teams missing");
+  const [game] = await db
+    .insert(games)
+    .values({
+      season: 2027,
+      stage: "regular",
+      gameDay,
+      startsAt: new Date(`${gameDay}T23:00:00Z`),
+      status: "final",
+      homeTeamId: bos.id,
+      awayTeamId: det.id,
+    })
+    .returning({ id: games.id });
+  if (!game) throw new Error("game missing");
+  await db.insert(playerGameStats).values(
+    POOL.map(([name, , points]) => ({
+      gameId: game.id,
+      playerId: idOf[name],
+      teamId: bos.id,
+      starter: true,
+      didNotPlay: false,
+      minutes: 30,
+      stats: { points: except[name] ?? points } satisfies StatLine,
+      isFinal: true,
+      sourceProvider: "test",
+    })),
+  );
+}
+
 beforeAll(() => database.migrate(MIGRATIONS_DIR));
 afterAll(() => database.close());
 beforeEach(async () => {
@@ -198,6 +240,11 @@ function line(item: FeedItem): string {
       return `round ${item.draftRound.round}: ${item.draftRound.picks
         .map((pick) => `${pick.pick} ${pick.team.name} ${pick.player.name}`)
         .join(", ")}`;
+    case "wrap_up": {
+      const { teams: all, best, worst, bestManaged, worstManaged } = item.wrapUp;
+      const name = (id: number | null) => all.find(({ team }) => team.id === id)?.team.name ?? "-";
+      return `wrap-up: best ${name(best)}, worst ${name(worst)}, well managed ${name(bestManaged)}, badly ${name(worstManaged)}`;
+    }
   }
 }
 const linesOf = async (user: Browser, base: string) => (await feedOf(user, base)).items.map(line);
@@ -652,9 +699,9 @@ describe("what happens in the league", () => {
     const schedule = (await (await cat.get(`${base}/schedule`)).json()) as LeagueSchedule;
     expect(schedule.weeks[0]?.matchups[0]?.id).toBe(played.matchup.id);
 
-    // The final is a week later, and its item is the newest thing in the feed.
+    // The final is a week later, and its item is above the first week's.
     at("2026-12-14T17:00:00Z");
-    const [final, earlier] = (await feedOf(cat, base)).items;
+    const [final, earlier] = await ofKind("matchup");
     expect(earlier?.id).toBe(played.id);
     if (final?.kind !== "matchup") throw new Error("no final in the feed");
     const sides = [final.matchup.home, final.matchup.away];
@@ -674,6 +721,132 @@ describe("what happens in the league", () => {
     expect(champion?.name).toBe(
       (final.matchup.winner === "home" ? final.matchup.home : final.matchup.away).team.name,
     );
+  });
+
+  it("wraps a closed week up: the best and the worst week, and who managed well and who badly", async () => {
+    const { ana, cat, base, anaTeam, benTeam, catTeam } = await made({}, [
+      ["Ace Guard", "Bo Forward", "Cy Center"],
+      ["Di Guard", "Gus Guard", "Ed Forward"],
+      ["Ike Guard", "Hal Forward", "Flo Center"],
+    ]);
+    const scheduled = await ana.post(`${base}/schedule`, {
+      firstWeek: "2026-11-30",
+      weeks: 1,
+      playoffTeams: 2,
+    });
+    expect(scheduled.status).toBe(201);
+    const wrapUps = async () =>
+      (await feedOf(cat, base)).items.flatMap((item) => (item.kind === "wrap_up" ? item : []));
+
+    // Ana takes her guard's first game of the week, 40 points. He goes on to
+    // score 90 in his second; Ben's best guard has 28 and then 5.
+    at("2026-12-02T15:00:00Z");
+    const locked = await ana.post(`${base}/teams/${anaTeam}/lineup/locks`, {
+      playerId: idOf["Ace Guard"],
+      gameId: await gameOn("2026-12-01"),
+      slot: "G",
+    });
+    expect(locked.status).toBe(201);
+    await playedOn("2026-12-04", { "Ace Guard": 90, "Di Guard": 5 });
+
+    // The week before had no game anyone was on a team for, so nothing to wrap up.
+    at("2026-12-07T16:59:00Z");
+    expect(await wrapUps()).toEqual([]);
+
+    at("2026-12-07T17:00:00Z");
+    const feed = await feedOf(cat, base);
+    // It stands above the week's results.
+    expect(feed.items.slice(0, 2).map((item) => item.kind)).toEqual(["wrap_up", "matchup"]);
+    const [first] = feed.items;
+    if (first?.kind !== "wrap_up") throw new Error("no wrap-up in the feed");
+    const ace = { id: idOf["Ace Guard"], name: "Ace Guard" };
+    const di = { id: idOf["Di Guard"], name: "Di Guard" };
+    expect(first).toMatchObject({
+      at: "2026-12-07T17:00:00.000Z",
+      commentCount: 0,
+      wrapUp: {
+        week: { number: 1, start: "2026-11-30", playoff: null },
+        teams: [
+          // The game she locked, with what he had in him the same week.
+          {
+            team: { id: anaTeam, name: "Team Ana" },
+            score: 105,
+            possible: 155,
+            missed: { player: ace, points: 90, locked: 40 },
+          },
+          // All three played what they always play: no better lineup than the one filled in.
+          { team: { id: catTeam, name: "Team Cat" }, score: 55, possible: 55, missed: null },
+          // Nothing locked, so his guards' last games it was: 5 and 20, when one had a 28.
+          {
+            team: { id: benTeam, name: "Team Ben" },
+            score: 45,
+            possible: 53,
+            missed: { player: di, points: 28, locked: null },
+          },
+        ],
+        best: anaTeam,
+        worst: benTeam,
+        bestManaged: catTeam,
+        worstManaged: anaTeam,
+      },
+    });
+    // It is an item like any other: it can be commented on.
+    const commented = await itemOf(
+      cat.post(`${base}/feed/items/${first.id}/comments`, { body: "Robbed." }),
+      201,
+    );
+    expect(commented).toMatchObject({ kind: "wrap_up", commentCount: 1 });
+
+    // The final's week: everyone plays his one game, and nobody could have done better.
+    at("2026-12-14T17:00:00Z");
+    const [second, earlier] = await wrapUps();
+    expect(earlier?.id).toBe(first.id);
+    expect(second?.wrapUp).toMatchObject({
+      week: { number: 2, start: "2026-12-07", playoff: { round: 1, rounds: 1 } },
+      best: anaTeam,
+      worst: benTeam,
+      bestManaged: null,
+      worstManaged: null,
+    });
+    expect(second?.wrapUp.teams.map((team) => [team.score, team.possible, team.missed])).toEqual([
+      [105, 105, null],
+      [55, 55, null],
+      [53, 53, null],
+    ]);
+  });
+
+  it("counts what a team could have had: the locked game of a player who left, and no game from before one came", async () => {
+    const { ana, ben, base, anaTeam } = await made({}, [
+      ["Di Guard", "Bo Forward", "Cy Center"],
+      ["Gus Guard", "Ed Forward"],
+      [],
+    ]);
+    // Ana locks her guard's 28, lets him go and takes one who had scored 40
+    // the night before, and scores 10 for her.
+    at("2026-12-02T15:00:00Z");
+    const team = `${base}/teams/${anaTeam}`;
+    const locked = await ana.post(`${team}/lineup/locks`, {
+      playerId: idOf["Di Guard"],
+      gameId: await gameOn("2026-12-01"),
+      slot: "G",
+    });
+    expect(locked.status).toBe(201);
+    expect((await ana.delete(`${team}/players/${idOf["Di Guard"]}`)).status).toBe(200);
+    expect((await ana.post(`${team}/players`, { playerId: idOf["Ace Guard"] })).status).toBe(201);
+    await playedOn("2026-12-04", { "Ace Guard": 10 });
+
+    at("2026-12-07T17:00:00Z");
+    const [wrapUp] = (await feedOf(ben, base)).items.flatMap((item) =>
+      item.kind === "wrap_up" ? item.wrapUp : [],
+    );
+    // No schedule, so the week has no number. The team with no players was not managed at all.
+    expect(wrapUp?.week).toEqual({ number: null, start: "2026-11-30", playoff: null });
+    expect(wrapUp?.teams).toEqual([
+      { team: { id: anaTeam, name: "Team Ana" }, score: 93, possible: 93, missed: null },
+      { team: expect.anything(), score: 45, possible: 45, missed: null },
+      { team: expect.anything(), score: 0, possible: 0, missed: null },
+    ]);
+    expect(wrapUp).toMatchObject({ best: anaTeam, bestManaged: null, worstManaged: null });
   });
 
   it("has one item for each round of a draft, which fills up and goes if its only pick is taken back", async () => {
@@ -798,9 +971,16 @@ describe("a season that is over", () => {
     const old = await feedOf(ben, base);
     expect(old.canWrite).toBe(false);
     // Everything was written in the same minute, so the newest of it comes first.
-    expect(old.items.map((item) => item.kind)).toEqual(["matchup", "post", "move", "move", "move"]);
+    expect(old.items.map((item) => item.kind)).toEqual([
+      "wrap_up",
+      "matchup",
+      "post",
+      "move",
+      "move",
+      "move",
+    ]);
     // Nothing in it can be removed any more, not even by whoever wrote it.
-    expect(old.items[1]).toMatchObject({
+    expect(old.items[2]).toMatchObject({
       post: { canRemove: false },
       comments: [{ canRemove: false }],
       reactions: [{ emoji: "👏", count: 1 }],

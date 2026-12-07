@@ -595,6 +595,44 @@ export const leagueWeeks = pgTable(
 );
 
 /**
+ * How well a team was managed in a week, written down when the week closes:
+ * rosters change afterwards, and with them what could have been.
+ */
+export const teamWeeks = pgTable(
+  "team_weeks",
+  {
+    leagueId: integer()
+      .notNull()
+      .references(() => leagues.id, { onDelete: "cascade" }),
+    teamId: integer().notNull(),
+    week: date().notNull(),
+    /**
+     * The most the team could have scored, in hundredths of a fantasy point:
+     * the best lineup there was among the games its players had that week.
+     * Never less than what it did score.
+     */
+    possible: integer().notNull(),
+    /**
+     * The player in that best lineup the team got the least of what he had:
+     * his best game, and the game of his the team did lock, if any. Null
+     * when the team's lineup was the best there was.
+     */
+    missedPlayerId: integer().references(() => players.id),
+    missedPoints: integer(),
+    missedLocked: integer(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.teamId, t.week] }),
+    foreignKey({
+      name: "team_weeks_team_fk",
+      columns: [t.teamId, t.leagueId],
+      foreignColumns: [fantasyTeams.id, fantasyTeams.leagueId],
+    }).onDelete("cascade"),
+    index().on(t.leagueId, t.week),
+  ],
+);
+
+/**
  * A league's season: the weeks its teams play each other, and the playoffs
  * after them. There is a row from the moment the commissioner makes the
  * schedule; while there is one, teams can neither join nor leave.
@@ -1001,7 +1039,14 @@ export const waiverClaims = pgTable(
   ],
 );
 
-export const feedKind = pgEnum("feed_kind", ["post", "move", "trade", "matchup", "draft_round"]);
+export const feedKind = pgEnum("feed_kind", [
+  "post",
+  "move",
+  "trade",
+  "matchup",
+  "draft_round",
+  "wrap_up",
+]);
 
 /**
  * The league's feed: what happened in it and what its members wrote, for
@@ -1009,7 +1054,7 @@ export const feedKind = pgEnum("feed_kind", ["post", "move", "trade", "matchup",
  *
  * An item says little itself. What it is about is in the rows it points at:
  * a post has its text here, a move has `roster_moves` rows pointing back at
- * it, and the rest name a trade, a matchup or a round of the draft.
+ * it, and the rest name a trade, a matchup, a round of the draft or a week.
  */
 export const feedItems = pgTable(
   "feed_items",
@@ -1036,6 +1081,8 @@ export const feedItems = pgTable(
     /** For a round of the draft: the draft (it has its league's id) and the round, from 1. */
     draftId: integer().references(() => drafts.leagueId, { onDelete: "cascade" }),
     round: integer(),
+    /** For a week's wrap-up: the Monday the week started on. */
+    week: date(),
     createdAt: createdAt(),
   },
   (t) => [
@@ -1043,6 +1090,7 @@ export const feedItems = pgTable(
     unique("feed_items_trade_unique").on(t.tradeId),
     unique("feed_items_matchup_unique").on(t.matchupId),
     unique("feed_items_draft_round_unique").on(t.draftId, t.round),
+    unique("feed_items_week_unique").on(t.leagueId, t.week),
   ],
 );
 

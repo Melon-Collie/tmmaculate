@@ -56,6 +56,19 @@ export async function weekClosed(tx: Tx, leagueId: number, week: string, at: Dat
     .values(played.map((row) => ({ leagueId, kind: "matchup" as const, at, matchupId: row.id })));
 }
 
+/**
+ * A closed week has a wrap-up. Written after the week's results, so that it
+ * stands above them in the feed.
+ */
+export async function weekWrappedUp(
+  tx: Tx,
+  leagueId: number,
+  week: string,
+  at: Date,
+): Promise<void> {
+  await tx.insert(feedItems).values({ leagueId, kind: "wrap_up", at, week });
+}
+
 /** A draft pick was made. Each round has one item, which moves up with every pick. */
 export async function pickMade(tx: Tx, leagueId: number, round: number, at: Date): Promise<void> {
   await tx

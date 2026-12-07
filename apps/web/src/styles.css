@@ -1487,6 +1487,26 @@ label.check input {
   padding-left: 2rem;
 }
 
+/* A week's wrap-up: what each line is about, small, over the line itself. */
+.wrap-up {
+  display: grid;
+  gap: 0.6rem;
+  margin: 0;
+}
+
+.wrap-up dt {
+  font-family: var(--condensed);
+  font-size: 0.95rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.wrap-up dd {
+  margin: 0;
+}
+
 .reactions,
 .emoji-tray {
   display: flex;

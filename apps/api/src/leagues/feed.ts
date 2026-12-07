@@ -15,6 +15,7 @@ import type {
   FeedMove,
   FeedReaction,
   FeedTrade,
+  FeedWrapUp,
   LeagueFeed,
 } from "../contract.ts";
 import type { Db } from "../db/client.ts";
@@ -31,6 +32,7 @@ import {
   players,
   rosterMoves,
   schedules,
+  teamWeeks,
   trades,
   users,
 } from "../db/schema.ts";
@@ -41,6 +43,7 @@ import { settle } from "./closing.ts";
 import { roundOfPick } from "./draftpicks.ts";
 import { decided, frozenScores } from "./playoffs.ts";
 import { tradeSides } from "./trades.ts";
+import { calledOut } from "./wrapup.ts";
 
 type LeagueRow = typeof leagues.$inferSelect;
 type ItemRow = typeof feedItems.$inferSelect;
@@ -128,7 +131,7 @@ export function createFeedService(db: Db, now: () => Date = () => new Date()) {
       .select({ id: fantasyTeams.id, name: fantasyTeams.name, ownerId: fantasyTeams.ownerId })
       .from(fantasyTeams)
       .where(eq(fantasyTeams.leagueId, league.id));
-    const named = (teamId: number) => ({
+    const teamNamed = (teamId: number) => ({
       id: teamId,
       name: teams.find((team) => team.id === teamId)?.name ?? "",
     });
@@ -274,23 +277,26 @@ export function createFeedService(db: Db, now: () => Date = () => new Date()) {
       };
     };
 
-    // Matchups: only ones whose week has closed are in the feed, so every
-    // score is a frozen one.
+    // Matchups and wrap-ups: only weeks that have closed are in the feed, so
+    // every score is a frozen one.
     const matchupIds = idsOf((row) => row.matchupId);
     const matchupRows =
       matchupIds.length === 0
         ? []
         : await db.select().from(matchups).where(inArray(matchups.id, matchupIds));
-    const [schedule] =
-      matchupRows.length === 0
-        ? []
-        : await db.select().from(schedules).where(eq(schedules.leagueId, league.id));
-    const scoreOf = matchupRows.length === 0 ? null : await frozenScores(db, league.id);
+    const wrappedUp = rows.flatMap((row) => (row.kind === "wrap_up" ? (row.week ?? []) : []));
+    const closed = matchupRows.length > 0 || wrappedUp.length > 0;
+    const [schedule] = closed
+      ? await db.select().from(schedules).where(eq(schedules.leagueId, league.id))
+      : [];
+    const scoreOf = closed ? await frozenScores(db, league.id) : null;
+    const weekNumber = (week: string, firstWeek: string) =>
+      Math.round((Date.parse(week) - Date.parse(firstWeek)) / (7 * DAY)) + 1;
     const matchupOf = (matchupId: number): FeedMatchup | null => {
       const row = matchupRows.find((matchup) => matchup.id === matchupId);
       if (!row || !schedule || !scoreOf) return null;
       const side = (teamId: number, seed: number | null) => ({
-        team: named(teamId),
+        team: teamNamed(teamId),
         score: scoreOf(teamId, row.week).total / 100,
         seed,
       });
@@ -305,14 +311,66 @@ export function createFeedService(db: Db, now: () => Date = () => new Date()) {
           ? { winner: lead > 0 ? "home" : lead < 0 ? "away" : "tie", tiebreak: null }
           : decided(row, scoreOf)),
         week: {
-          number:
-            Math.round((Date.parse(row.week) - Date.parse(schedule.firstWeek)) / (7 * DAY)) + 1,
+          number: weekNumber(row.week, schedule.firstWeek),
           start: row.week,
           playoff:
             row.round === null
               ? null
               : { round: row.round, rounds: roundsFor(schedule.playoffTeams) },
         },
+      };
+    };
+
+    const weighed =
+      wrappedUp.length === 0
+        ? []
+        : await db
+            .select({
+              teamId: teamWeeks.teamId,
+              week: teamWeeks.week,
+              possible: teamWeeks.possible,
+              missedPoints: teamWeeks.missedPoints,
+              missedLocked: teamWeeks.missedLocked,
+              missedId: players.id,
+              missedName: players.fullName,
+            })
+            .from(teamWeeks)
+            .leftJoin(players, eq(players.id, teamWeeks.missedPlayerId))
+            .where(and(eq(teamWeeks.leagueId, league.id), inArray(teamWeeks.week, wrappedUp)));
+    const wrapUpOf = (week: string): FeedWrapUp | null => {
+      if (!scoreOf) return null;
+      const weeks = weighed
+        .filter((row) => row.week === week)
+        .map((row) => ({ ...row, id: row.teamId, score: scoreOf(row.teamId, week).total }));
+      const named = calledOut(weeks);
+      // Nobody stood out, or the teams have gone: there is nothing to say.
+      if (named.best === null && named.bestManaged === null) return null;
+      const number = schedule ? weekNumber(week, schedule.firstWeek) : 0;
+      const rounds = schedule ? roundsFor(schedule.playoffTeams) : 0;
+      const round = schedule ? number - schedule.weeks : 0;
+      return {
+        week: {
+          // A week before the season's first has no number.
+          number: number >= 1 ? number : null,
+          start: week,
+          playoff: round >= 1 && round <= rounds ? { round, rounds } : null,
+        },
+        teams: weeks
+          .sort((a, b) => b.score - a.score || a.id - b.id)
+          .map((row) => ({
+            team: teamNamed(row.id),
+            score: row.score / 100,
+            possible: row.possible / 100,
+            missed:
+              row.missedId === null || row.missedName === null || row.missedPoints === null
+                ? null
+                : {
+                    player: { id: row.missedId, name: row.missedName },
+                    points: row.missedPoints / 100,
+                    locked: row.missedLocked === null ? null : row.missedLocked / 100,
+                  },
+          })),
+        ...named,
       };
     };
 
@@ -349,7 +407,7 @@ export function createFeedService(db: Db, now: () => Date = () => new Date()) {
           .filter((pick) => roundOfPick(pick.pick, drafting.length) === round)
           .map((pick) => ({
             pick: pick.pick,
-            team: named(pick.teamId),
+            team: teamNamed(pick.teamId),
             player: { id: pick.playerId, name: pick.playerName },
             auto: pick.auto,
           })),
@@ -390,6 +448,10 @@ export function createFeedService(db: Db, now: () => Date = () => new Date()) {
         case "draft_round": {
           const draftRound = row.round === null ? null : roundOf(row.round);
           return draftRound && { ...base, kind: "draft_round", draftRound };
+        }
+        case "wrap_up": {
+          const wrapUp = row.week === null ? null : wrapUpOf(row.week);
+          return wrapUp && { ...base, kind: "wrap_up", wrapUp };
         }
       }
     };

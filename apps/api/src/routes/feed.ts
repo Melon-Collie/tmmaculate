@@ -209,10 +209,66 @@ const ItemSchema = z
         })
         .openapi({ description: "A round of the draft, as far as it has been picked." }),
     }),
+    z.object({
+      ...base,
+      kind: z.literal("wrap_up"),
+      wrapUp: z
+        .object({
+          week: z.object({
+            number: z.number().int().nullable().openapi({
+              description: "1 for the season's first week. Null in a league with no schedule.",
+            }),
+            start: z.string().openapi({ format: "date", description: "The Monday." }),
+            playoff,
+          }),
+          teams: z
+            .array(
+              z.object({
+                team,
+                score: z.number().openapi({ description: "What its lineup scored." }),
+                possible: z.number().openapi({
+                  description:
+                    "The most it could have scored: the best lineup there was among the games its players had that week, picked with the week already over.",
+                }),
+                missed: z
+                  .object({
+                    player,
+                    points: z.number().openapi({ description: "His best game of the week." }),
+                    locked: z.number().nullable().openapi({
+                      description: "The game of his the team did lock. Null when it locked none.",
+                    }),
+                  })
+                  .nullable()
+                  .openapi({
+                    description:
+                      "The player in that best lineup the team got the least of what he had. Null when its lineup was the best there was.",
+                  }),
+              }),
+            )
+            .openapi({ description: "Every team, the highest score first." }),
+          best: z.number().int().nullable().openapi({
+            description: "The team with the highest score of the week, by its id in `teams`.",
+          }),
+          worst: z.number().int().nullable().openapi({
+            description: "The team with the lowest score.",
+          }),
+          bestManaged: z.number().int().nullable().openapi({
+            description:
+              "The team that left the fewest of its possible points unused. A team that could have scored nothing is not counted.",
+          }),
+          worstManaged: z.number().int().nullable().openapi({
+            description: "The team that left the most of them unused.",
+          }),
+        })
+        .openapi({
+          description:
+            "How a week went for the whole league, written when it closes. Each of the four teams it names is null when there was nobody to tell apart.",
+        }),
+    }),
   ])
   .openapi("FeedItem", {
     description:
-      "One entry in a league's feed: something that happened in it, or something a member wrote. `kind` says which, and which of `post`, `move`, `trade`, `matchup` and `draftRound` is there.",
+      "One entry in a league's feed: something that happened in it, or something a member wrote. `kind` says which, and which of `post`, `move`, `trade`, `matchup`, `draftRound` and `wrapUp` is there.",
   });
 
 const FeedSchema = z
