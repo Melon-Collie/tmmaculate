@@ -806,12 +806,29 @@ td strong {
   text-align: right;
 }
 
+/* What happened, one line each: a draft's picks, a waiver run's results. */
 .moves {
   display: grid;
-  gap: 0.5rem;
   margin: 0;
   padding: 0;
+  border-top: 1px solid var(--ink);
   list-style: none;
+}
+
+.moves li {
+  padding: 0.45rem 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.moves strong {
+  font-family: var(--condensed);
+  font-size: 1.15rem;
+  font-weight: 600;
+}
+
+.moves .muted {
+  font-family: var(--mono);
+  font-size: 0.72rem;
 }
 
 /* A lineup: the slot, who is in it, and what his game was worth. */
@@ -867,6 +884,12 @@ td strong {
 
 .week-total strong {
   font-weight: 700;
+}
+
+/* A list straight under it shares its rule. */
+.week-total + .cards {
+  margin-top: -1rem;
+  border-top: 0;
 }
 
 /* Two teams and their scores between two rules, the leader's in red. */
@@ -1192,12 +1215,45 @@ a.scoreband:hover .team {
   margin: 0.25rem 0;
 }
 
+/* Which pick it is, and after the time, who picks next: small print around the two things that matter. */
+.clock > .muted {
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* Who is picking, as a headline. */
+.clock .week-total {
+  margin: 0.25rem 0 0.5rem;
+  padding: 0;
+  border: 0;
+  font-size: 2rem;
+  font-weight: 800;
+  line-height: 1;
+  text-transform: uppercase;
+}
+
+.clock .week-total strong {
+  font-weight: 800;
+}
+
+.clock .week-total .muted {
+  font-size: 1rem;
+  font-weight: 500;
+  text-transform: none;
+}
+
 .clock .time {
   font-family: var(--condensed);
-  font-size: 3rem;
+  font-size: 4rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   line-height: 1;
+}
+
+.clock.mine .time {
+  color: var(--accent);
 }
 
 /* Small buttons side by side at the end of a row: they must not wrap under each other. */
@@ -1268,7 +1324,8 @@ label.check input {
 
 .trade-side ul {
   margin: 0.25rem 0 0;
-  padding-left: 1.1rem;
+  padding: 0;
+  list-style: none;
 }
 
 .trade-side p {

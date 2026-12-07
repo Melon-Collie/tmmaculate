@@ -94,15 +94,15 @@ export function headline(
   mine: { name: string; score: number; open: number },
   theirs: { name: string; score: number },
 ): string {
+  // Before anyone has scored there is nothing to say but who plays whom.
+  if (mine.score === 0 && theirs.score === 0) return `${mine.name} vs ${theirs.name}`;
   const margin = formatPoints(Math.abs(mine.score - theirs.score));
   const standing =
     mine.score > theirs.score
       ? `${mine.name} up ${margin}`
       : mine.score < theirs.score
         ? `${mine.name} down ${margin}`
-        : mine.score === 0
-          ? `${mine.name} and ${theirs.name} yet to score`
-          : `${mine.name} and ${theirs.name} level at ${formatPoints(mine.score)}`;
+        : `${mine.name} and ${theirs.name} level at ${formatPoints(mine.score)}`;
   return mine.open > 0
     ? `${standing} with ${COUNTS[mine.open] ?? mine.open} to lock`
     : `${standing} with every slot locked`;

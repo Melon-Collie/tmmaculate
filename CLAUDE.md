@@ -81,7 +81,8 @@ and `CONTRIBUTING.md` for conventions.
   the league's tabs (`src/tabs.tsx`), which land in the masthead.
   `src/styles.css` is the whole look ("Box Score", in `docs/architecture.md`):
   plain classes over five colors and three typefaces. `src/theme.ts` is the
-  reader's choice of light or dark.
+  reader's choice of light or dark. `public/` has what makes the app
+  installable on a phone: the manifest and the icons.
 - `deploy/`: what a server runs (`docs/deploy.md`). `setup.sh` installs it on
   a new machine, `compose.yaml` is the app behind Caddy with its database,
   and `tmmaculate` is the command for looking after it (update, backup,
@@ -151,7 +152,11 @@ and `CONTRIBUTING.md` for conventions.
 - Colors come only from the variables at the top of `styles.css`, each a
   `light-dark()` pair. A color written anywhere else is wrong in one of the
   two. The key the theme is stored under is written twice: `theme.ts` and
-  the script in `index.html` that runs before the app.
+  the script in `index.html` that runs before the app. The paper's two
+  colors are also in both of those (for the browser's bars), in
+  `public/manifest.webmanifest` and in `public/icon.svg`.
+- `apps/web/public/` is served from the site's root as it is. The PNG icons
+  there were drawn from `icon.svg` once, by hand; change them together.
 - The league page's `h1` is the league's name even when a headline about the
   week is the biggest thing on it (`h1.kicker`, with the headline an `h2`).
 - A test helper that reads a response to its end (`res.text()`, a clone)

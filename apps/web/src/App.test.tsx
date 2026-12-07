@@ -320,6 +320,10 @@ describe("the start page", () => {
     const signUp = await screen.findByRole("link", { name: "Create an account" });
     expect(signUp.getAttribute("href")).toBe("/sign-up");
     expect(screen.getByRole("link", { name: "Sign in" })).toBeDefined();
+    // The masthead has the name; the page's own title says what the app is for.
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
+      "No ads. No gambling. Your league, your rules.",
+    );
   });
 
   it("lists your leagues when you are signed in", async () => {
@@ -4600,19 +4604,32 @@ describe("a matchup's headline", () => {
     expect(headline(us(40, 12), them(40))).toBe(
       "Bricklayers and Airballs level at 40.0 with 12 to lock",
     );
-    expect(headline(us(0, 7), them(0))).toBe(
-      "Bricklayers and Airballs yet to score with seven to lock",
-    );
+    expect(headline(us(0, 7), them(0))).toBe("Bricklayers vs Airballs");
   });
 });
 
 describe("light and dark", () => {
+  /** The two tags of index.html that color the browser's own bars. */
+  const bars = () =>
+    [...document.head.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')].map(
+      (bar) => bar.content,
+    );
   afterEach(() => {
     window.localStorage.clear();
     delete document.documentElement.dataset.theme;
+    for (const bar of document.head.querySelectorAll('meta[name="theme-color"]')) bar.remove();
   });
 
   it("follows the device until you choose one, and remembers the choice on this device", async () => {
+    for (const [scheme, paper] of [
+      ["light", "#f2f2ef"],
+      ["dark", "#151513"],
+    ]) {
+      const bar = document.createElement("meta");
+      Object.assign(bar, { name: "theme-color", media: `(prefers-color-scheme: ${scheme})` });
+      bar.content = paper as string;
+      document.head.append(bar);
+    }
     const { user } = open("/account", { "GET /api/v1/me": () => Response.json(ANA) });
     const choice = (name: string) => screen.getByRole("radio", { name }) as HTMLInputElement;
 
@@ -4624,9 +4641,12 @@ describe("light and dark", () => {
     expect(document.documentElement.dataset.theme).toBe("dark");
     expect(window.localStorage.getItem("tmmaculate:theme")).toBe("dark");
     expect(choice("Dark, the late edition").checked).toBe(true);
+    // The browser's bars go dark with the page, whatever the device says.
+    expect(bars()).toEqual(["#151513", "#151513"]);
 
     await user.click(choice("Match this device"));
     expect(document.documentElement.dataset.theme).toBeUndefined();
+    expect(bars()).toEqual(["#f2f2ef", "#151513"]);
     expect(window.localStorage.getItem("tmmaculate:theme")).toBeNull();
   });
 });

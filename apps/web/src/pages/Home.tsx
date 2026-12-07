@@ -9,10 +9,11 @@ function Welcome() {
   const byInvite = useSignUpByInvite();
   return (
     <>
-      <h1>tmmaculate</h1>
+      <p className="kicker">Open source fantasy basketball</p>
+      <h1>No ads. No gambling. Your league, your rules.</h1>
       <p>
-        Open source fantasy basketball. No ads, no gambling, a real public API, and scoring rules
-        you set yourself.
+        Draft, set a lineup and play your friends every week, with scoring rules you set yourself
+        and a real public API.
       </p>
       <p className="actions">
         {byInvite ? null : (

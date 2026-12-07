@@ -747,6 +747,15 @@ next to the dashboards of the big fantasy sites.
 - **A matchup is a box score**: the scores, the week day by day like a
   line score, and both lineups slot by slot.
 
+- **On a phone it installs like an app.** A manifest
+  (`apps/web/public/manifest.webmanifest`), an icon drawn from the same
+  rules (`icon.svg`, with PNGs made from it), and the browser's own bars
+  colored as the paper. There is no service worker: everything the app
+  shows is live, so there is nothing worth showing offline, and a cache of
+  the app's files would only be one more thing to go stale. Browsers no
+  longer ask for one before offering to install. A phone that has it
+  installed gets a new version the way a browser tab does, on the next load.
+
 All of it is one stylesheet (`apps/web/src/styles.css`) of plain classes, with
 no CSS framework and no build step beyond Vite's.
 
