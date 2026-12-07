@@ -370,6 +370,9 @@ describe("setting a draft up", () => {
       "4 r2 Team Ben",
       "5 r2 Team Ana",
       "6 r2 Team Cat",
+      "7 r3 Team Cat",
+      "8 r3 Team Ana",
+      "9 r3 Team Ben",
     ]);
 
     for (const wrong of [
@@ -448,7 +451,10 @@ describe("picking", () => {
       "Team Cat",
       "Team Ben",
       "Team Ana",
+      // Every pick still to come, to the last one.
       "Team Ana",
+      "Team Ben",
+      "Team Cat",
     ]);
 
     at(10);

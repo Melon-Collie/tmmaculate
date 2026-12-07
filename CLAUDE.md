@@ -189,6 +189,9 @@ and `CONTRIBUTING.md` for conventions.
   with `ended_at` set is history: `lockAsMember` refuses changes to it and
   its weeks no longer close. Take a league's lock through `access.ts`, never
   with a query of your own, or the change will reach past seasons.
+- The draft page shows a pick before the server answers (`afterPick`) and
+  hides every player in `draft.picks` from its lists. A list of players
+  there that is not cut the same way shows a drafted player for a moment.
 - A pick's number is its slot, not a count: a team whose roster is full is
   passed over (`picksToCome`), so numbers can have gaps. Use `picksLeft`.
 - With no join, drizzle writes a column without its table, so a subquery in

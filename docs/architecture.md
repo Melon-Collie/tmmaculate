@@ -243,6 +243,21 @@ browser ──▶ app container ──▶ Postgres
   so does a team leaving afterwards, since the record would have holes.
 - **A drafted player is on the team from the time of the pick**, so a lineup
   cannot use a game that began before it.
+- **The board is the draft as a grid**: a column for each team in the order
+  of the first round, a row for each round, so a snake draft reads left to
+  right and then back. A pick stays in the column of the team whose place in
+  the order it is, and says which team has it when it was traded; a place a
+  team has no pick in (its roster is full by then) says so. The API gives
+  every pick still to come (`upcoming`) for this, not only the next few.
+  While the draft runs the page is either the queue and the players or the
+  board, with the last three picks above the players; once it is over the
+  board is the page.
+- **A pick shows before the server has answered.** The page works out what
+  the draft will be (`afterPick` in `DraftPage.tsx`: the player taken, the
+  next team up) and shows that until the answer replaces it, or puts the
+  draft back if the pick was refused. Lists of players and queues are cut
+  by the picks the page knows of, so a player goes the moment his pick is
+  known and not when the list has been read again.
 - **Not built yet:** a rookie has no earlier season, so before his first
   game there is nothing to rank him by and he comes last. Also missing: an
   email when a team is on the clock, which a slow draft wants; a keeper

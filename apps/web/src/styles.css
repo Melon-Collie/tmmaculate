@@ -1300,6 +1300,122 @@ a.scoreband:hover .team {
   color: var(--accent);
 }
 
+/* The two halves of the draft room. The one that is open is in ink. */
+.views {
+  margin: 1.5rem 0 0;
+}
+
+.views .button {
+  flex: 1;
+  text-align: center;
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.views .button[aria-current] {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+/*
+ * The draft board: a column a team, a row a round. It takes the width of a
+ * broadsheet, and everything else on the page stays in its column, where it
+ * is without the board.
+ */
+main:has(.board) {
+  max-width: var(--sheet);
+}
+
+main:has(.board) > * {
+  max-width: calc(var(--column) - 2 * var(--gutter));
+  margin-right: auto;
+  margin-left: auto;
+}
+
+main:has(.board) > section:has(.board) {
+  max-width: none;
+}
+
+.board {
+  width: 100%;
+  min-width: calc(var(--teams) * 6.25rem);
+  border-top: 1px solid var(--ink);
+  table-layout: fixed;
+}
+
+.board th,
+.board td {
+  padding: 0.4rem 0.45rem;
+  border-right: 1px solid var(--rule);
+  vertical-align: top;
+}
+
+.board th:last-child,
+.board td:last-child {
+  border-right: 0;
+}
+
+.board thead th {
+  color: var(--ink);
+  font-family: var(--condensed);
+  font-size: 0.95rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+/* Every line of a cell under the one before: the pick, the player, where he plays. */
+.board th span,
+.board td > * {
+  display: block;
+}
+
+.board th .muted,
+.board td .muted,
+.board .slot {
+  font-family: var(--mono);
+  font-size: 0.65rem;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.board td {
+  height: 4.25rem;
+  line-height: 1.2;
+}
+
+.board .slot {
+  color: var(--muted);
+}
+
+.board td strong {
+  font-family: var(--condensed);
+  font-size: 1.05rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* The reader's own picks, made and to come, wherever on the board a trade has put them. */
+.board .mine {
+  background: var(--tint);
+}
+
+.board .on-clock {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.board .on-clock strong {
+  color: var(--accent);
+  text-transform: uppercase;
+}
+
+.board .passed {
+  opacity: 0.6;
+}
+
 /* Small buttons side by side at the end of a row: they must not wrap under each other. */
 .row > .actions {
   flex-wrap: nowrap;

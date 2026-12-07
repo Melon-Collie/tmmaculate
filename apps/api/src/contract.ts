@@ -737,7 +737,10 @@ export interface Draft {
   picks: DraftPick[];
   /** Whose pick it is. Null before the draft starts and after it ends. */
   onTheClock: DraftClock | null;
-  /** The picks after that one, soonest first; at most two rounds' worth. */
+  /**
+   * Every pick after that one, soonest first. A pick that is neither here
+   * nor in `picks` is not made at all: its team's roster is full by then.
+   */
   upcoming: DraftTurn[];
   startedAt: string | null;
   finishedAt: string | null;
