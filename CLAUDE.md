@@ -154,9 +154,11 @@ and `CONTRIBUTING.md` for conventions.
   two. The key the theme is stored under is written twice: `theme.ts` and
   the script in `index.html` that runs before the app. The paper's two
   colors are also in both of those (for the browser's bars), in
-  `public/manifest.webmanifest` and in `public/icon.svg`.
+  `public/manifest.webmanifest`, `public/icon.svg` and `public/favicon.svg`.
 - `apps/web/public/` is served from the site's root as it is. The PNG icons
-  there were drawn from `icon.svg` once, by hand; change them together.
+  there were drawn from `icon.svg` once, by hand, and `favicon.ico` from
+  `favicon.svg` (the same mark without the margin a phone cuts off); change
+  each with its drawing.
 - The league page's `h1` is the league's name even when a headline about the
   week is the biggest thing on it (`h1.kicker`, with the headline an `h2`).
 - A test helper that reads a response to its end (`res.text()`, a clone)

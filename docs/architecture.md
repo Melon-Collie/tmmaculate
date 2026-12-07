@@ -749,7 +749,8 @@ next to the dashboards of the big fantasy sites.
 
 - **On a phone it installs like an app.** A manifest
   (`apps/web/public/manifest.webmanifest`), an icon drawn from the same
-  rules (`icon.svg`, with PNGs made from it), and the browser's own bars
+  rules (`icon.svg`, with PNGs made from it; `favicon.svg` is the same
+  mark filling the square, for a browser's tab), and the browser's own bars
   colored as the paper. There is no service worker: everything the app
   shows is live, so there is nothing worth showing offline, and a cache of
   the app's files would only be one more thing to go stale. Browsers no
