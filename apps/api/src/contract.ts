@@ -1068,7 +1068,54 @@ export interface FeedDraftRound {
   }[];
 }
 
-export type FeedKind = "post" | "move" | "trade" | "matchup" | "draft_round";
+/** One team's week in a wrap-up. */
+export interface WrapUpTeam {
+  team: { id: number; name: string };
+  /** What its lineup scored. */
+  score: number;
+  /**
+   * The most it could have scored: the best lineup there was among the games
+   * its players had that week, picked with the week already over.
+   */
+  possible: number;
+  /**
+   * The player in that best lineup the team got the least of what he had.
+   * Null when its lineup was the best there was.
+   */
+  missed: {
+    player: { id: number; name: string };
+    /** His best game of the week. */
+    points: number;
+    /** The game of his the team did lock. Null when it locked none. */
+    locked: number | null;
+  } | null;
+}
+
+/**
+ * How a week went for the whole league, written when it closes. The four
+ * teams it names are ids from `teams`; each is null when there was nobody to
+ * tell apart.
+ */
+export interface FeedWrapUp {
+  week: {
+    /** 1 for the season's first week. Null in a league with no schedule. */
+    number: number | null;
+    /** The Monday, `YYYY-MM-DD`. */
+    start: string;
+    /** Which playoff round the week is, of how many. Null in the regular season. */
+    playoff: { round: number; rounds: number } | null;
+  };
+  /** Every team, the highest score first. */
+  teams: WrapUpTeam[];
+  /** The highest score of the week, and the lowest. */
+  best: number | null;
+  worst: number | null;
+  /** The team that left the fewest of its possible points unused, and the one that left the most. */
+  bestManaged: number | null;
+  worstManaged: number | null;
+}
+
+export type FeedKind = "post" | "move" | "trade" | "matchup" | "draft_round" | "wrap_up";
 
 /**
  * One entry in a league's feed: something that happened, or something a
@@ -1089,6 +1136,7 @@ export type FeedItem = {
   | { kind: "trade"; trade: FeedTrade }
   | { kind: "matchup"; matchup: FeedMatchup }
   | { kind: "draft_round"; draftRound: FeedDraftRound }
+  | { kind: "wrap_up"; wrapUp: FeedWrapUp }
 );
 
 export interface LeagueFeed {

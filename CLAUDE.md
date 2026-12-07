@@ -46,7 +46,9 @@ and `CONTRIBUTING.md` for conventions.
   but the schema and `weeks.ts`, so anything can call it), `feed.ts` (the
   league's feed: reading it, posts, comments and reactions), `feeditems.ts`
   (writing down what happens for the feed; it imports nothing but the
-  schema), `emoji.ts` (what counts as one emoji).
+  schema), `wrapup.ts` (a week's wrap-up: the most each team could have
+  scored, written down at the close, and the four teams it names),
+  `emoji.ts` (what counts as one emoji).
   Services take a `now` clock as their last argument so tests can move time.
   `src/routes/` only translates HTTP; shared route pieces are in
   `routes/shared.ts`. `src/contract.ts` has the response types the web app imports as
@@ -136,7 +138,12 @@ and `CONTRIBUTING.md` for conventions.
   a drop or a claim gives the move a `moveItem` (a claim and its drop share
   one; a trade's moves have none), accepting a trade calls `tradeAgreed`,
   ending one goes through `close` or `tradesEnded`, closing a week calls
-  `weekClosed`, and `writePick` needs the pick's `round`.
+  `weekClosed` and then `weekWrappedUp` (in that order: the wrap-up stands
+  above the results by its id), and `writePick` needs the pick's `round`.
+- A week's wrap-up is read from `team_weeks`, which only `weighWeek` writes,
+  at the close, after `freezePoints`. It repeats what a lineup may hold (one
+  game a player, only games he was on the team for); change that in
+  `lineups.ts` or `closing.ts` and it has to follow.
 - Feed writes (posts, comments, reactions) take no league lock; they check
   `endedAt` themselves, so a new kind of feed write must too.
 - Open pages hear of a change because `lockAsMember` and `settle` send the

@@ -1,6 +1,6 @@
 // Closing a league's weeks. When a week closes, every lineup slot still empty
-// is filled with the best last games of players nobody locked, and the week
-// is marked closed.
+// is filled with the best last games of players nobody locked, the week is
+// marked closed, and its results and its wrap-up go into the feed.
 //
 // Nothing runs at the moment a week closes. The next request that reads or
 // changes the league's lineups or rosters closes whatever is due first, under
@@ -23,12 +23,13 @@ import {
 import { leagueChanged } from "../live/signal.ts";
 import { hasPicksDue, makeDuePicks } from "./drafting.ts";
 import { ownPositions, positionLabel } from "./eligibility.ts";
-import { weekClosed } from "./feeditems.ts";
+import { weekClosed, weekWrappedUp } from "./feeditems.ts";
 import { advancePlayoffs } from "./playoffs.ts";
 import { fillOpenSlots, SLOT_ORDER, toPositions } from "./positions.ts";
 import { hasTradesDue, tradesDue } from "./trading.ts";
 import { hasClaimsDue, nextClaimRun, settleClaims } from "./waiving.ts";
 import { addDays, closesAt, lastClosedWeek, lastDayOf, weekOf } from "./weeks.ts";
+import { weighWeek } from "./wrapup.ts";
 
 const EASTERN_DAY = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" });
 
@@ -158,9 +159,12 @@ async function closeWeek(tx: Tx, league: LeagueRow, week: string): Promise<void>
   const fills = roster.length === 0 ? [] : await fillsFor(tx, league, week, roster);
   if (fills.length > 0) await tx.insert(lineupLocks).values(fills);
   await freezePoints(tx, league, week);
+  // While the rosters are still the ones the week was played with.
+  const wrapUp = await weighWeek(tx, league, week, roster);
   await tx.insert(leagueWeeks).values({ leagueId: league.id, week });
   await advancePlayoffs(tx, league.id, week);
   await weekClosed(tx, league.id, week, closesAt(week));
+  if (wrapUp) await weekWrappedUp(tx, league.id, week, closesAt(week));
 }
 
 /**

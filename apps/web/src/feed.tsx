@@ -18,7 +18,7 @@ import {
   type LeagueFeed,
   type ReactionTarget,
 } from "./api.ts";
-import { formatPoints } from "./lineups.ts";
+import { formatPoints, monthDay } from "./lineups.ts";
 import { weekName } from "./matchups.tsx";
 import { PlayerName } from "./players.tsx";
 import { TradeSides } from "./trades.tsx";
@@ -239,6 +239,76 @@ const TRADE_HEADLINES = {
 
 const MOVE_VERBS = { add: "added", drop: "dropped", claim: "claimed" } as const;
 
+type WrapUp = Extract<FeedItem, { kind: "wrap_up" }>["wrapUp"];
+
+/** "Week 3", "Semifinals", or the week by its Monday in a league with no schedule. */
+const wrappedWeek = ({ number, start, playoff }: WrapUp["week"]) =>
+  number === null ? `The week of ${monthDay(start)}` : weekName({ number, playoff });
+
+/**
+ * A week's wrap-up: who had the best week and the worst, and who managed
+ * their team well and who badly. A line is left out when nobody stood out.
+ */
+function WrapUpLines({ leagueId, wrapUp }: { leagueId: number; wrapUp: WrapUp }) {
+  const of = (id: number | null) => wrapUp.teams.find(({ team }) => team.id === id);
+  const link = ({ team }: WrapUp["teams"][number]) => (
+    <Link to={`/leagues/${leagueId}/teams/${team.id}`}>{team.name}</Link>
+  );
+  const [best, worst] = [of(wrapUp.best), of(wrapUp.worst)];
+  const [tidiest, loosest] = [of(wrapUp.bestManaged), of(wrapUp.worstManaged)];
+  /** "left 8.5 points on the table: 285.5 of a possible 294.0" */
+  const unused = ({ score, possible }: WrapUp["teams"][number]) =>
+    possible > score
+      ? `left ${formatPoints(possible - score)} points on the table: ${formatPoints(score)} of a possible ${formatPoints(possible)}`
+      : `left nothing on the table: all ${formatPoints(possible)} it could have scored`;
+  const missed = loosest?.missed;
+  return (
+    <dl className="wrap-up">
+      {best ? (
+        <div>
+          <dt>Best week</dt>
+          <dd>
+            {link(best)} scored {formatPoints(best.score)}, the most in the league.
+          </dd>
+        </div>
+      ) : null}
+      {worst ? (
+        <div>
+          <dt>Worst week</dt>
+          <dd>
+            {link(worst)} scored {formatPoints(worst.score)}, the fewest.
+          </dd>
+        </div>
+      ) : null}
+      {tidiest ? (
+        <div>
+          <dt>Best managed</dt>
+          <dd>
+            {link(tidiest)} {unused(tidiest)}.
+          </dd>
+        </div>
+      ) : null}
+      {loosest ? (
+        <div>
+          <dt>Worst managed</dt>
+          <dd>
+            {link(loosest)} {unused(loosest)}.
+            {missed ? (
+              <>
+                {" "}
+                <PlayerName player={missed.player} />
+                {missed.locked === null
+                  ? ` had a game worth ${formatPoints(missed.points)} that never made the lineup.`
+                  : ` was locked at ${formatPoints(missed.locked)} and had a game worth ${formatPoints(missed.points)} the same week.`}
+              </>
+            ) : null}
+          </dd>
+        </div>
+      ) : null}
+    </dl>
+  );
+}
+
 /** What the item is about: the post itself, or what happened in words. */
 function Subject({ leagueId, item }: { leagueId: number; item: FeedItem }) {
   const league = `/leagues/${leagueId}`;
@@ -353,6 +423,16 @@ function Subject({ leagueId, item }: { leagueId: number; item: FeedItem }) {
         </>
       );
     }
+    case "wrap_up":
+      return (
+        <>
+          <p className="headline">
+            <span className="muted">{wrappedWeek(item.wrapUp.week)} · </span>
+            <strong>The wrap-up</strong>
+          </p>
+          <WrapUpLines leagueId={leagueId} wrapUp={item.wrapUp} />
+        </>
+      );
   }
 }
 
@@ -369,6 +449,8 @@ function nameOf(item: FeedItem): string {
       return `${item.matchup.home.team.name} against ${item.matchup.away.team.name}`;
     case "draft_round":
       return `round ${item.draftRound.round} of the draft`;
+    case "wrap_up":
+      return `the wrap-up of ${wrappedWeek(item.wrapUp.week).replace(/^The /, "the ")}`;
   }
 }
 
