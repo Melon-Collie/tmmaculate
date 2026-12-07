@@ -6,6 +6,7 @@ import {
   type PlayerDetail,
   type PlayerGame,
   type PlayerGameLine,
+  type PlayerSeason,
   type Position,
   type StatLine,
 } from "../api.ts";
@@ -59,6 +60,23 @@ const Heading = ({ short, long }: { short: string; long: string }) => (
     <abbr title={long}>{short}</abbr>
   </th>
 );
+
+const average = (total: number, line: PlayerSeason) => formatPoints(total / line.gamesPlayed);
+
+/** The few averages under a player's name. */
+const AVERAGES: { short: string; long: string; of: (line: PlayerSeason) => string }[] = [
+  { short: "GP", long: "Games played", of: (line) => String(line.gamesPlayed) },
+  {
+    short: "FPTS",
+    long: "Fantasy points",
+    of: (line) =>
+      line.fantasyPointsPerGame === null ? "" : formatPoints(line.fantasyPointsPerGame),
+  },
+  { short: "MIN", long: "Minutes", of: (line) => average(line.minutes, line) },
+  { short: "PTS", long: "Points", of: (line) => average(line.totals.points ?? 0, line) },
+  { short: "REB", long: "Rebounds", of: (line) => average(line.totals.rebounds ?? 0, line) },
+  { short: "AST", long: "Assists", of: (line) => average(line.totals.assists ?? 0, line) },
+];
 
 const POSITION_NAMES: Record<Position, string> = { G: "Guard", F: "Forward", C: "Center" };
 const POSITIONS = Object.keys(POSITION_NAMES) as Position[];
@@ -190,15 +208,17 @@ export function PlayerPage() {
     .sort((a, b) => b - a)
     .map((year) => [String(year), seasonName(year)] as const);
   const perGame = (total: number, gamesPlayed: number) => formatPoints(total / gamesPlayed);
+  // His newest season, for the row of averages under his name.
+  const latest = seasons[0];
   const canSetPositions = league.data.commissionerId === me?.id && league.data.endedAt === null;
 
   return (
     <>
-      <p>
+      <p className="back">
         <Link to={`/leagues/${leagueId}/players`}>← Players</Link>
       </p>
+      <p className="kicker">{facts}</p>
       <h1>{player.name}</h1>
-      <p className="muted">{facts}</p>
       {detail.data.positionsSet ? (
         <p className="muted">
           His positions here were set by the commissioner. Otherwise he would{" "}
@@ -207,21 +227,6 @@ export function PlayerPage() {
             : "have none"}
           .
         </p>
-      ) : null}
-      {canSetPositions ? (
-        editing ? (
-          <PositionsForm
-            leagueId={leagueId}
-            detail={detail.data}
-            onDone={() => setEditing(false)}
-          />
-        ) : (
-          <p className="actions">
-            <button className="button" type="button" onClick={() => setEditing(true)}>
-              Change his positions
-            </button>
-          </p>
-        )
       ) : null}
 
       <p>
@@ -263,6 +268,39 @@ export function PlayerPage() {
           ? ` Projected ${formatPoints(player.projection.pointsPerGame)} a game.`
           : ""}
       </p>
+      {latest && latest.gamesPlayed > 0 ? (
+        <>
+          <dl className="agate" aria-label={`His ${seasonName(latest.season)} averages`}>
+            {AVERAGES.map((average) => (
+              <div key={average.short}>
+                <dt>
+                  <abbr title={average.long}>{average.short}</abbr>
+                </dt>
+                <dd>{average.of(latest)}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="fine">
+            A game, {seasonName(latest.season)} regular season. Fantasy points under this league's
+            scoring.
+          </p>
+        </>
+      ) : null}
+      {canSetPositions ? (
+        editing ? (
+          <PositionsForm
+            leagueId={leagueId}
+            detail={detail.data}
+            onDone={() => setEditing(false)}
+          />
+        ) : (
+          <p className="actions">
+            <button className="button" type="button" onClick={() => setEditing(true)}>
+              Change his positions
+            </button>
+          </p>
+        )
+      ) : null}
 
       <section aria-labelledby="next-heading">
         <h2 id="next-heading">Next games</h2>
@@ -271,7 +309,7 @@ export function PlayerPage() {
             {player.nbaTeam ? "No games on the schedule." : "He is on no NBA team."}
           </p>
         ) : (
-          <table aria-labelledby="next-heading">
+          <table className="fixtures" aria-labelledby="next-heading">
             <tbody>
               {upcoming.map((game) => (
                 <tr key={game.id}>

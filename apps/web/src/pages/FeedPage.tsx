@@ -11,7 +11,7 @@ export function FeedPage() {
   if (!league.data) return <Loading />;
   return (
     <>
-      <p>
+      <p className="back">
         <Link to={`/leagues/${leagueId}`}>← {league.data.name}</Link>
       </p>
       <h1>League feed</h1>

@@ -247,7 +247,7 @@ export function NewTrade() {
   if (!league.data || !trades.data) return <Loading />;
 
   const back = (
-    <p>
+    <p className="back">
       <Link to={`/leagues/${leagueId}/trades`}>← Trades</Link>
     </p>
   );

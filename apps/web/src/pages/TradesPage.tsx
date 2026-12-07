@@ -267,7 +267,7 @@ export function TradesPage() {
 
   return (
     <>
-      <p>
+      <p className="back">
         <Link to={`/leagues/${leagueId}`}>← {league.data.name}</Link>
       </p>
       <h1>Trades</h1>

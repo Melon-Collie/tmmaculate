@@ -4,10 +4,11 @@ import { Link, useNavigate, useParams } from "react-router";
 import { api, type League } from "../api.ts";
 import { Feed } from "../feed.tsx";
 import { describeWeek, formatPoints } from "../lineups.ts";
-import { MatchupList, useSchedule, weekName } from "../matchups.tsx";
+import { headline, inWords, MatchupList, ScoreBand, useSchedule, weekName } from "../matchups.tsx";
 import { ScoringTable } from "../scoring.tsx";
 import { seasonName } from "../seasons.ts";
 import { useMe } from "../session.ts";
+import { SlotList } from "../slots.tsx";
 import { ErrorNote, Field, LoadFailed, Loading } from "../ui.tsx";
 
 export function useLeague(leagueId: number) {
@@ -115,44 +116,13 @@ function InviteLink({ league, canReset }: { league: League; canReset: boolean })
 /** How much of the feed the league page shows before sending the reader to the rest. */
 const FEED_TOP = 5;
 
-/** The way to the league's trades, saying how many of them wait for the viewer. */
-function TradesLink({ leagueId }: { leagueId: number }) {
-  const trades = useQuery({
-    queryKey: ["league", leagueId, "trades"],
-    queryFn: () => api.trades(leagueId),
-  });
-  const waiting =
-    trades.data?.trades.filter(
-      (trade) => trade.can.accept || trade.can.decide || (trade.can.veto && !trade.vetoes?.mine),
-    ).length ?? 0;
-  return (
-    <Link className="button" to={`/leagues/${leagueId}/trades`}>
-      Trades{waiting > 0 ? ` (${waiting})` : ""}
-    </Link>
-  );
-}
-
-/** The way to the league's waivers, saying how many claims the viewer has waiting. */
-function WaiversLink({ leagueId }: { leagueId: number }) {
-  const waivers = useQuery({
-    queryKey: ["league", leagueId, "waivers"],
-    queryFn: () => api.waivers(leagueId),
-  });
-  const waiting = waivers.data?.claims.length ?? 0;
-  return (
-    <Link className="button" to={`/leagues/${leagueId}/waivers`}>
-      Waivers{waiting > 0 ? ` (${waiting})` : ""}
-    </Link>
-  );
-}
-
 /** Which season this is, and the way to the league's other seasons. */
 function Seasons({ league }: { league: League }) {
   const others = league.seasons.filter((one) => one.leagueId !== league.id);
   const next = others.find((one) => one.season > league.season);
   return (
     <>
-      <p className="muted">
+      <p className="fine">
         {seasonName(league.season)} season
         {others.length > 0 ? (
           <>
@@ -244,11 +214,45 @@ function Standings({ leagueId }: { leagueId: number }) {
   );
 }
 
+/** The viewer's own lineup this week, as it stands, with the way to change it. */
+function MyLineup({ leagueId, teamId }: { leagueId: number; teamId: number }) {
+  const lineup = useQuery({
+    queryKey: ["league", leagueId, "lineup", teamId, "current"],
+    queryFn: () => api.lineup(leagueId, teamId),
+    retry: false,
+  });
+  if (!lineup.data) return null;
+  const { slots, week } = lineup.data;
+  const open = slots.filter((slot) => !slot.lock).length;
+  return (
+    <section>
+      <h2>
+        Your lineup{" "}
+        <span className="muted">
+          ({slots.length - open} of {slots.length} locked)
+        </span>
+      </h2>
+      <SlotList slots={slots} label="Your lineup" />
+      {week.closed ? null : (
+        <p className="actions">
+          <Link className="button" to={`/leagues/${leagueId}/teams/${teamId}/lineup`}>
+            {open > 0 ? "Lock a game" : "See your week"}
+          </Link>
+        </p>
+      )}
+    </section>
+  );
+}
+
 /**
- * The week being played: its matchups when the schedule has one for it, and
- * otherwise every team's score so far, each leading to its lineup.
+ * The week being played. With a schedule, the viewer's own matchup leads as
+ * a headline and the others follow; without one, every team's score so far,
+ * each leading to its lineup.
  */
-function ThisWeek({ leagueId, isCommissioner }: { leagueId: number; isCommissioner: boolean }) {
+function ThisWeek({ league, myTeamId }: { league: League; myTeamId: number | undefined }) {
+  const leagueId = league.id;
+  const me = useMe().data;
+  const isCommissioner = league.commissionerId === me?.id;
   const scores = useQuery({
     queryKey: ["league", leagueId, "scores"],
     queryFn: () => api.scores(leagueId),
@@ -260,67 +264,129 @@ function ThisWeek({ leagueId, isCommissioner }: { leagueId: number; isCommission
   const playing = schedule.data.weeks.find((candidate) => candidate.state === "open");
   const over = scheduled && schedule.data.weeks.every((candidate) => candidate.state === "final");
   const schedulePath = `/leagues/${leagueId}/schedule`;
+  const lineup = myTeamId === undefined ? null : <MyLineup leagueId={leagueId} teamId={myTeamId} />;
 
   if (playing) {
+    const mine = playing.matchups.find(
+      (matchup) => matchup.home.team.id === myTeamId || matchup.away.team.id === myTeamId,
+    );
+    const others = playing.matchups.filter((matchup) => matchup !== mine);
+    const dates = `${weekName(playing)} · ${describeWeek(playing)}`;
+    if (!mine) {
+      return (
+        <>
+          <section>
+            <h2>
+              {weekName(playing)} <span className="muted">({describeWeek(playing)})</span>
+            </h2>
+            <MatchupList leagueId={leagueId} week={playing} label="This week's matchups" />
+          </section>
+          {lineup}
+        </>
+      );
+    }
+    // The viewer's side first, whichever it is on the schedule.
+    const [us, them] =
+      mine.home.team.id === myTeamId ? [mine.home, mine.away] : [mine.away, mine.home];
+    const locks = (teamId: number) => teams.find((team) => team.id === teamId);
+    const side = (one: typeof us) => {
+      const locked = locks(one.team.id);
+      return {
+        name: one.team.name,
+        score: one.score,
+        seed: one.seed,
+        ...(locked ? { note: `${locked.locked} of ${locked.slots} locked` } : {}),
+      };
+    };
+    const mineLocks = locks(us.team.id);
     return (
-      <section>
-        <h2>
-          {weekName(playing)} <span className="muted">({describeWeek(playing)})</span>
-        </h2>
-        <MatchupList leagueId={leagueId} week={playing} label="This week's matchups" />
-        <p className="actions">
-          <Link className="button" to={schedulePath}>
-            Schedule
-          </Link>
-        </p>
-      </section>
+      <>
+        <section aria-label="Your matchup">
+          <p className="kicker">{dates}</p>
+          <h2 className="lede">
+            {us.score === null || them.score === null
+              ? `${us.team.name} vs ${them.team.name}`
+              : headline(
+                  {
+                    name: us.team.name,
+                    score: us.score,
+                    open: mineLocks ? mineLocks.slots - mineLocks.locked : 0,
+                  },
+                  { name: them.team.name, score: them.score },
+                )}
+          </h2>
+          <ScoreBand
+            sides={[side(us), side(them)]}
+            to={`/leagues/${leagueId}/matchups/${mine.id}`}
+            label={`Your matchup: ${inWords(mine)}`}
+          />
+        </section>
+        {lineup}
+        {others.length > 0 || playing.byes.length > 0 ? (
+          <section>
+            <h2>Around the league</h2>
+            {others.length > 0 ? (
+              <MatchupList
+                leagueId={leagueId}
+                week={{ ...playing, matchups: others }}
+                label="This week's other matchups"
+              />
+            ) : (
+              <p className="muted">Bye: {playing.byes.map((team) => team.name).join(", ")}</p>
+            )}
+          </section>
+        ) : null}
+      </>
     );
   }
   return (
-    <section>
-      <h2>
-        This week <span className="muted">({describeWeek(week)})</span>
-      </h2>
-      {over ? (
-        <p>
-          The season's last week has been played. <Link to={schedulePath}>See the schedule</Link>
-          {isCommissioner ? (
-            <>
-              {" or "}
-              <Link to={`/leagues/${leagueId}/settings`}>start the next season</Link>
-            </>
-          ) : null}
-        </p>
-      ) : scheduled ? (
-        <p>
-          No matchups this week. <Link to={schedulePath}>See the schedule</Link>
-        </p>
-      ) : isCommissioner ? (
-        <p>
-          Teams are not playing each other yet. <Link to={schedulePath}>Make the schedule</Link>{" "}
-          once everyone has joined.
-        </p>
-      ) : (
-        <p className="muted">The commissioner has not made the schedule yet.</p>
-      )}
-      <ol className="cards" aria-label="This week's scores">
-        {teams.map((team) => (
-          <li key={team.id}>
-            <Link to={`/leagues/${leagueId}/teams/${team.id}/lineup`}>
-              <span className="row">
-                <span>
-                  <strong>{team.name}</strong>{" "}
-                  <span className="muted">
-                    {team.locked} of {team.slots} locked
+    <>
+      <section>
+        <h2>
+          This week <span className="muted">({describeWeek(week)})</span>
+        </h2>
+        {over ? (
+          <p>
+            The season's last week has been played. <Link to={schedulePath}>See the schedule</Link>
+            {isCommissioner ? (
+              <>
+                {" or "}
+                <Link to={`/leagues/${leagueId}/settings`}>start the next season</Link>
+              </>
+            ) : null}
+          </p>
+        ) : scheduled ? (
+          <p>
+            No matchups this week. <Link to={schedulePath}>See the schedule</Link>
+          </p>
+        ) : isCommissioner ? (
+          <p>
+            Teams are not playing each other yet. <Link to={schedulePath}>Make the schedule</Link>{" "}
+            once everyone has joined.
+          </p>
+        ) : (
+          <p className="muted">The commissioner has not made the schedule yet.</p>
+        )}
+        <ol className="cards" aria-label="This week's scores">
+          {teams.map((team) => (
+            <li key={team.id}>
+              <Link to={`/leagues/${leagueId}/teams/${team.id}/lineup`}>
+                <span className="row">
+                  <span>
+                    <strong>{team.name}</strong>{" "}
+                    <span className="muted">
+                      {team.locked} of {team.slots} locked
+                    </span>
                   </span>
+                  <span className="slot-points">{formatPoints(team.total)}</span>
                 </span>
-                <span className="slot-points">{formatPoints(team.total)}</span>
-              </span>
-            </Link>
-          </li>
-        ))}
-      </ol>
-    </section>
+              </Link>
+            </li>
+          ))}
+        </ol>
+      </section>
+      {over ? null : lineup}
+    </>
   );
 }
 
@@ -330,6 +396,7 @@ export function LeaguePage() {
   const queryClient = useQueryClient();
   const me = useMe().data;
   const league = useLeague(leagueId);
+  const schedule = useSchedule(leagueId);
   const [renaming, setRenaming] = useState(false);
 
   const removeTeam = useMutation({
@@ -353,138 +420,146 @@ export function LeaguePage() {
   const ended = league.data.endedAt !== null;
   const isCommissioner = commissionerId === me.id;
   const draftPath = `/leagues/${leagueId}/draft`;
+  const mine = teams.find((team) => team.owner.id === me.id);
+  // Whether the page leads with the viewer's matchup: then the week is the
+  // headline and the league's name the line above it. Known with the schedule,
+  // which is waited for so that the title is not set twice.
+  if (hasSchedule && !ended && schedule.isPending) return <Loading />;
+  const leads =
+    !ended &&
+    mine !== undefined &&
+    (schedule.data?.weeks
+      .find((week) => week.state === "open")
+      ?.matchups.some(
+        (matchup) => matchup.home.team.id === mine.id || matchup.away.team.id === mine.id,
+      ) ??
+      false);
+
+  // Once the league plays, the week is the story and the list of teams is a reference.
+  const teamList = (
+    <section>
+      <h2>
+        Teams{" "}
+        <span className="muted">
+          ({teams.length} of {maxTeams})
+        </span>
+      </h2>
+      <ErrorNote error={removeTeam.error} />
+      <ul className="cards">
+        {teams.map((team) => {
+          const theirs = team.owner.id === commissionerId ? "Commissioner" : null;
+          return (
+            <li key={team.id}>
+              {team === mine && renaming ? (
+                <RenameTeam league={league.data} team={team} onDone={() => setRenaming(false)} />
+              ) : (
+                <div className="row">
+                  <div>
+                    <Link to={`/leagues/${leagueId}/teams/${team.id}`}>
+                      <strong>{team.name}</strong>
+                    </Link>
+                    <span className="muted">
+                      {team === mine ? "You" : team.owner.name}
+                      {theirs ? ` · ${theirs}` : ""}
+                      {` · ${team.playerCount} ${team.playerCount === 1 ? "player" : "players"}`}
+                    </span>
+                  </div>
+                  {ended ? null : team === mine ? (
+                    <button className="button" type="button" onClick={() => setRenaming(true)}>
+                      Rename
+                    </button>
+                  ) : isCommissioner && !hasSchedule ? (
+                    <button
+                      className="button danger"
+                      type="button"
+                      disabled={removeTeam.isPending}
+                      onClick={() => {
+                        if (
+                          window.confirm(
+                            `Remove ${team.name} (${team.owner.name}) from the league?`,
+                          )
+                        ) {
+                          removeTeam.mutate(team);
+                        }
+                      }}
+                    >
+                      Remove
+                    </button>
+                  ) : null}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
 
   return (
-    <>
-      <h1>{name}</h1>
-      <Seasons league={league.data} />
+    <div className="broadsheet">
+      <div>
+        {/* Under a headline about the week, the league's name is the line above it. */}
+        <h1 className={leads ? "kicker" : undefined}>{name}</h1>
+        <Seasons league={league.data} />
 
-      {draftStatus === "active" || draftStatus === "paused" ? (
-        <p className="week-total" role="status">
-          <strong>
-            {draftStatus === "active" ? "The draft is under way." : "The draft is paused."}
-          </strong>{" "}
-          <Link to={draftPath}>Go to the draft</Link>
-        </p>
-      ) : draftStatus === "setup" ? (
-        <p role="status">
-          A draft is set up and has not started. <Link to={draftPath}>Go to the draft</Link>
-        </p>
-      ) : null}
-
-      <section>
-        <h2>
-          Teams{" "}
-          <span className="muted">
-            ({teams.length} of {maxTeams})
-          </span>
-        </h2>
-        <ErrorNote error={removeTeam.error} />
-        <ul className="cards">
-          {teams.map((team) => {
-            const mine = team.owner.id === me.id;
-            const theirs = team.owner.id === commissionerId ? "Commissioner" : null;
-            return (
-              <li key={team.id}>
-                {mine && renaming ? (
-                  <RenameTeam league={league.data} team={team} onDone={() => setRenaming(false)} />
-                ) : (
-                  <div className="row">
-                    <div>
-                      <Link to={`/leagues/${leagueId}/teams/${team.id}`}>
-                        <strong>{team.name}</strong>
-                      </Link>
-                      <span className="muted">
-                        {mine ? "You" : team.owner.name}
-                        {theirs ? ` · ${theirs}` : ""}
-                        {` · ${team.playerCount} ${team.playerCount === 1 ? "player" : "players"}`}
-                      </span>
-                    </div>
-                    {ended ? null : mine ? (
-                      <button className="button" type="button" onClick={() => setRenaming(true)}>
-                        Rename
-                      </button>
-                    ) : isCommissioner && !hasSchedule ? (
-                      <button
-                        className="button danger"
-                        type="button"
-                        disabled={removeTeam.isPending}
-                        onClick={() => {
-                          if (
-                            window.confirm(
-                              `Remove ${team.name} (${team.owner.name}) from the league?`,
-                            )
-                          ) {
-                            removeTeam.mutate(team);
-                          }
-                        }}
-                      >
-                        Remove
-                      </button>
-                    ) : null}
-                  </div>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      </section>
-
-      <p className="actions">
-        <Link className="button primary" to={`/leagues/${leagueId}/players`}>
-          Players
-        </Link>
-        {draftStatus !== null || (isCommissioner && !ended) ? (
-          <Link className="button" to={draftPath}>
-            {draftStatus === "done" ? "Draft results" : "Draft"}
-          </Link>
+        {draftStatus === "active" || draftStatus === "paused" ? (
+          <p className="week-total" role="status">
+            <strong>
+              {draftStatus === "active" ? "The draft is under way." : "The draft is paused."}
+            </strong>{" "}
+            <Link to={draftPath}>Go to the draft</Link>
+          </p>
+        ) : draftStatus === "setup" ? (
+          <p role="status">
+            A draft is set up and has not started. <Link to={draftPath}>Go to the draft</Link>
+          </p>
         ) : null}
-        <TradesLink leagueId={leagueId} />
-        {league.data.waivers !== "none" ? <WaiversLink leagueId={leagueId} /> : null}
-        {ended && hasSchedule ? (
-          <Link className="button" to={`/leagues/${leagueId}/schedule`}>
-            Schedule
-          </Link>
-        ) : null}
-      </p>
 
-      {hasSchedule ? <Standings leagueId={leagueId} /> : null}
+        {hasSchedule ? null : teamList}
 
-      {ended ? null : <ThisWeek leagueId={leagueId} isCommissioner={isCommissioner} />}
+        {ended ? null : <ThisWeek league={league.data} myTeamId={mine?.id} />}
 
-      <section>
-        <h2>League feed</h2>
-        <Feed leagueId={leagueId} top={FEED_TOP} />
-      </section>
+        <section>
+          <h2>League feed</h2>
+          <Feed leagueId={leagueId} top={FEED_TOP} />
+        </section>
+      </div>
 
-      {hasSchedule || ended ? null : <InviteLink league={league.data} canReset={isCommissioner} />}
+      <div>
+        {hasSchedule ? <Standings leagueId={leagueId} /> : null}
 
-      <section>
-        <h2>Scoring</h2>
-        <ScoringTable rules={scoringRules} />
-      </section>
+        {hasSchedule ? teamList : null}
 
-      <p className="actions">
-        {isCommissioner ? (
-          <Link className="button" to={`/leagues/${leagueId}/settings`}>
-            League settings
-          </Link>
-        ) : hasSchedule || ended ? null : (
-          <button
-            className="button danger"
-            type="button"
-            disabled={removeTeam.isPending}
-            onClick={() => {
-              const mine = teams.find((team) => team.owner.id === me.id);
-              if (mine && window.confirm(`Leave ${name}? Your team will be removed.`)) {
-                removeTeam.mutate(mine);
-              }
-            }}
-          >
-            Leave league
-          </button>
+        {hasSchedule || ended ? null : (
+          <InviteLink league={league.data} canReset={isCommissioner} />
         )}
-      </p>
-    </>
+
+        <section>
+          <h2>Scoring</h2>
+          <ScoringTable rules={scoringRules} />
+        </section>
+
+        <p className="actions">
+          {isCommissioner ? (
+            <Link className="button" to={`/leagues/${leagueId}/settings`}>
+              League settings
+            </Link>
+          ) : hasSchedule || ended ? null : (
+            <button
+              className="button danger"
+              type="button"
+              disabled={removeTeam.isPending}
+              onClick={() => {
+                if (mine && window.confirm(`Leave ${name}? Your team will be removed.`)) {
+                  removeTeam.mutate(mine);
+                }
+              }}
+            >
+              Leave league
+            </button>
+          )}
+        </p>
+      </div>
+    </div>
   );
 }

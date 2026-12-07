@@ -1,4 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
+import { useState } from "react";
 import { Link, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from "react-router";
 import { api } from "./api.ts";
 import { LeagueLive } from "./live.tsx";
@@ -24,11 +25,21 @@ import { TradesPage } from "./pages/TradesPage.tsx";
 import { VerifyEmail } from "./pages/VerifyEmail.tsx";
 import { WaiversPage } from "./pages/WaiversPage.tsx";
 import { useEmailEnabled, useMe, useSessionChanged } from "./session.ts";
+import { TabsSlot } from "./tabs.tsx";
 import { ErrorNote, Loading } from "./ui.tsx";
 import { VerifyBanner } from "./verification.tsx";
 
+/** "Monday, Dec 7, 2026", where the reader is. */
+const DATELINE = new Intl.DateTimeFormat("en-US", {
+  weekday: "long",
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+});
+
 function Layout() {
   const me = useMe().data;
+  const [tabsSlot, setTabsSlot] = useState<HTMLElement | null>(null);
   const navigate = useNavigate();
   const sessionChanged = useSessionChanged();
   const emailEnabled = useEmailEnabled();
@@ -44,29 +55,31 @@ function Layout() {
 
   return (
     <>
-      <header>
+      <header className="masthead">
         <Link to="/" className="brand">
           tmmaculate
         </Link>
-        {me ? (
-          <nav>
-            <Link to="/account" className="account-link" aria-label={`${me.name}, your account`}>
-              {me.name}
-            </Link>
-            <button
-              className="button"
-              type="button"
-              disabled={signOut.isPending}
-              onClick={() => signOut.mutate()}
-            >
-              Sign out
-            </button>
-          </nav>
-        ) : null}
+        <div className="masthead-line">
+          <p className="dateline">{DATELINE.format(new Date())}</p>
+          {me ? (
+            <nav className="account" aria-label="Your account">
+              <Link to="/account" aria-label={`${me.name}, your account`}>
+                {me.name}
+              </Link>
+              <button type="button" disabled={signOut.isPending} onClick={() => signOut.mutate()}>
+                Sign out
+              </button>
+            </nav>
+          ) : null}
+        </div>
+        {/* A league's pages put their tabs here. */}
+        <div className="tabs-slot" ref={setTabsSlot} />
       </header>
       <main>
         {me && !me.emailVerified && emailEnabled && !confirming ? <VerifyBanner me={me} /> : null}
-        <Outlet />
+        <TabsSlot value={tabsSlot}>
+          <Outlet />
+        </TabsSlot>
       </main>
     </>
   );

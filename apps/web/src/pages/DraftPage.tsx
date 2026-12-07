@@ -779,7 +779,7 @@ export function DraftPage() {
 
   return (
     <>
-      <p>
+      <p className="back">
         <Link to={`/leagues/${leagueId}`}>← {league.data.name}</Link>
       </p>
       <h1>Draft</h1>

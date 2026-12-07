@@ -77,7 +77,7 @@ export function LineupPage() {
 
   return (
     <>
-      <p>
+      <p className="back">
         <Link to={`/leagues/${leagueId}/teams/${teamId}`}>← {team.name}</Link>
       </p>
       <h1>{team.name} lineup</h1>

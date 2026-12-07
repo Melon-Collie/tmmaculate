@@ -304,7 +304,7 @@ function PastSeason({ league }: { league: League }) {
   const season = seasonName(league.season);
   return (
     <>
-      <p>
+      <p className="back">
         <Link to={`/leagues/${league.id}`}>← {league.name}</Link>
       </p>
       <h1>

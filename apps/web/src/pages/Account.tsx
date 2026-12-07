@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { ApiError, api, type Me } from "../api.ts";
 import { useMe } from "../session.ts";
+import { THEME_LABELS, type Theme, useTheme } from "../theme.ts";
 import { ErrorNote, Field, Loading } from "../ui.tsx";
 
 function NameForm({ me }: { me: Me }) {
@@ -103,6 +104,31 @@ function PasswordForm() {
   );
 }
 
+/** Light or dark, for this browser. It changes as soon as one is picked. */
+function Appearance() {
+  const [theme, setTheme] = useTheme();
+  return (
+    <section>
+      <h2>Appearance</h2>
+      <fieldset className="choices">
+        <legend>Light or dark</legend>
+        {(Object.entries(THEME_LABELS) as [Theme, string][]).map(([option, label]) => (
+          <label className="check" key={option}>
+            <input
+              type="radio"
+              name="theme"
+              checked={theme === option}
+              onChange={() => setTheme(option)}
+            />
+            <span>{label}</span>
+          </label>
+        ))}
+      </fieldset>
+      <p className="muted">Kept on this device only.</p>
+    </section>
+  );
+}
+
 /** The signed-in person's own settings. */
 export function Account() {
   const me = useMe().data;
@@ -113,6 +139,7 @@ export function Account() {
       <p className="muted">Signed in as {me.email}</p>
       <NameForm me={me} />
       <PasswordForm />
+      <Appearance />
     </>
   );
 }

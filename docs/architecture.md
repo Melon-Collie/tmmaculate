@@ -714,6 +714,42 @@ contacts no provider until its operator chooses one.
 `pnpm --filter @tmmaculate/api sync` still runs the same syncs by hand, for a
 one-off repair or to load a few days without starting the server.
 
+## The look
+
+The web app is set like a newspaper's sports page, a direction called Box
+Score while it was being chosen. It is what gives the app a face of its own
+next to the dashboards of the big fantasy sites.
+
+- **Paper, ink and one red.** Five colors, each a light and a dark value:
+  paper, ink, a muted ink, a rule, and the red. Rules do the work of boxes:
+  a heavy one opens a section, a hairline closes a row. The red marks what
+  leads (the higher score, the tab being read) and what can be pressed.
+- **Three typefaces**, all under the Open Font License and shipped with the
+  app (`@fontsource`), so no page asks another site for anything: Barlow
+  Condensed in capitals for names, headings and scores, Barlow for
+  sentences, and IBM Plex Mono for every number, date and table heading.
+- **Light and dark.** The app follows the device. The account page can fix
+  it to one or the other; that choice is kept in the browser
+  (`localStorage`), not in the account, since a phone and a desk can differ.
+  `index.html` applies it before the app loads so the page never flashes.
+- **The masthead** is on every page: the name, the date, and who is reading.
+  On a league's pages it carries the league's tabs. The tabs are drawn by
+  `LeagueLive`, which wraps every league page, and put into the masthead
+  through a portal: drawn there, they ask for the league in the same render
+  as the page under them, and the two share one request.
+- **The league's front page leads with the reader's own matchup**: a
+  headline written from the scores ("Glass Cleaners up 21.2 with two to
+  lock"), the two scores between rules, then the reader's lineup. The
+  headline is a few templates (`headline` in `matchups.tsx`), not written
+  by anyone. The league's name stays the page's title for screen readers
+  and is set small above it. On a wide screen the page is a broadsheet: the
+  week in the main column, the standings and the rest beside it.
+- **A matchup is a box score**: the scores, the week day by day like a
+  line score, and both lineups slot by slot.
+
+All of it is one stylesheet (`apps/web/src/styles.css`) of plain classes, with
+no CSS framework and no build step beyond Vite's.
+
 ## What is not decided yet
 
 Each of these is deliberately left open until a feature needs it.
@@ -729,7 +765,8 @@ Each of these is deliberately left open until a feature needs it.
   none. Something that must happen with nobody there, such as an email when
   you are on the clock, has to run exactly once and likely needs a
   Postgres-backed queue instead of the in-process scheduler.
-- **Web app styling**: the screens use one plain stylesheet. A design and a
-  component system come later.
+- **A component system.** The look is decided (see "The look") and lives in
+  one stylesheet of plain classes. Whether the pages should share components
+  beyond the few in `ui.tsx` is left until the stylesheet starts to hurt.
 - **API docs UI.** The OpenAPI document is served today; a browsable reference
   is not.
