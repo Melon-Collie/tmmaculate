@@ -169,6 +169,8 @@ function Standings({ leagueId }: { leagueId: number }) {
   const champion = useSchedule(leagueId).data?.playoffs?.champion;
   if (!standings.data) return null;
   const { teams, weeksPlayed, weeks, playoffTeams } = standings.data;
+  // The column is there once a week has closed with it written down.
+  const wasted = teams.some((row) => row.pointsLeft !== null);
   return (
     <section>
       {champion ? (
@@ -198,6 +200,13 @@ function Standings({ leagueId }: { leagueId: number }) {
             <th scope="col">
               <abbr title="Points against">PA</abbr>
             </th>
+            {wasted ? (
+              <th scope="col">
+                <abbr title="Points left on the table: what its best lineups would have added">
+                  Left
+                </abbr>
+              </th>
+            ) : null}
           </tr>
         </thead>
         <tbody>
@@ -213,6 +222,9 @@ function Standings({ leagueId }: { leagueId: number }) {
               </td>
               <td>{formatPoints(row.pointsFor)}</td>
               <td>{formatPoints(row.pointsAgainst)}</td>
+              {wasted ? (
+                <td>{row.pointsLeft === null ? "" : formatPoints(row.pointsLeft)}</td>
+              ) : null}
             </tr>
           ))}
         </tbody>

@@ -1984,6 +1984,7 @@ const STANDINGS: LeagueStandings = {
       ties: 0,
       pointsFor: 41.5,
       pointsAgainst: 38,
+      pointsLeft: null,
     },
     {
       rank: 2,
@@ -1993,6 +1994,7 @@ const STANDINGS: LeagueStandings = {
       ties: 0,
       pointsFor: 38,
       pointsAgainst: 41.5,
+      pointsLeft: null,
     },
   ],
 };
@@ -2013,6 +2015,30 @@ describe("a league with a schedule", () => {
     "GET /api/v1/leagues/7": () => Response.json({ ...LEAGUE, hasSchedule: true }),
     "GET /api/v1/leagues/7/schedule": () => Response.json(SCHEDULE),
     "GET /api/v1/leagues/7/standings": () => Response.json(STANDINGS),
+  });
+
+  it("adds the points each team left on the table to the standings once a week has them", async () => {
+    const [first, second] = STANDINGS.teams;
+    if (!first || !second) throw new Error("no standings");
+    open("/leagues/7", {
+      ...answers(ANA),
+      "GET /api/v1/leagues/7/matchups/52": () => Response.json(MATCHUP),
+      "GET /api/v1/leagues/7/standings": () =>
+        Response.json({
+          ...STANDINGS,
+          teams: [
+            { ...first, pointsLeft: 12.5 },
+            { ...second, pointsLeft: null },
+          ],
+        }),
+    });
+    const table = within(await screen.findByRole("table", { name: "Standings" }));
+    expect(table.getAllByRole("row").map((row) => row.textContent)).toEqual([
+      "#TeamW-L-TPFPALeft",
+      "1Bricklayers1-0-041.538.012.5",
+      "2Airballs0-1-038.041.5",
+    ]);
+    expect(table.getByTitle(/Points left on the table/).textContent).toBe("Left");
   });
 
   it("shows the standings, and leads with your own matchup as a headline", async () => {
@@ -4186,6 +4212,17 @@ describe("the league feed", () => {
         worst: 2,
         bestManaged: 3,
         worstManaged: 1,
+        topGame: {
+          player: { id: 12, name: "Rory Mock" },
+          team: { id: 1, name: "Bricklayers" },
+          points: 40,
+        },
+        closest: {
+          id: 31,
+          home: { team: { id: 3, name: "Cherry Pickers" }, score: 55 },
+          away: { team: { id: 1, name: "Bricklayers" }, score: 105 },
+          winner: "away",
+        },
       },
     };
     // A week with no schedule, in which the scores were level and one team sat a game out.
@@ -4199,6 +4236,8 @@ describe("the league feed", () => {
         worst: null,
         bestManaged: 1,
         worstManaged: 2,
+        topGame: null,
+        closest: null,
       },
     };
     open("/leagues/7/feed", {
@@ -4216,6 +4255,8 @@ describe("the league feed", () => {
     expect(lines()).toEqual([
       ["Best week", "Bricklayers scored 105.0, the most in the league."],
       ["Worst week", "Airballs scored 45.0, the fewest."],
+      ["Closest matchup", "Bricklayers beat Cherry Pickers by 50.0, 105.0 to 55.0."],
+      ["Game of the week", "Rory Mock scored 40.0 for Bricklayers."],
       ["Best managed", "Cherry Pickers left nothing on the table: all 55.0 it could have scored."],
       [
         "Worst managed",
@@ -4225,9 +4266,14 @@ describe("the league feed", () => {
     expect(within(item).getByRole("link", { name: "Cherry Pickers" }).getAttribute("href")).toBe(
       "/leagues/7/teams/3",
     );
-    expect(within(item).getByRole("link", { name: "Rory Mock" }).getAttribute("href")).toBe(
+    expect(within(item).getAllByRole("link", { name: "Rory Mock" })[0]?.getAttribute("href")).toBe(
       "/leagues/7/players/12",
     );
+    expect(
+      within(item)
+        .getByRole("link", { name: "Bricklayers beat Cherry Pickers by 50.0, 105.0 to 55.0" })
+        .getAttribute("href"),
+    ).toBe("/leagues/7/matchups/31");
 
     const other = screen.getByRole("listitem", { name: "the wrap-up of the week of Nov 23" });
     expect(other.textContent).toContain("The week of Nov 23 · The wrap-up");

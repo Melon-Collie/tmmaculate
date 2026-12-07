@@ -98,8 +98,10 @@ Left for when they are needed:
   player has done in it so far.
 - Done: the lineup says of a player on the floor what he has so far and what
   his game is heading for.
-- Left: checking the forecast against how weeks really ended, and saying
-  which game it would lock.
+- Left: checking the forecast against how weeks really ended.
+- Not planned: telling a manager which game to lock. When to lock is the
+  game, and the app stays out of it. Playoff chances are not planned for
+  now either.
 - Done: trades of players and draft picks between two teams, reviewed by
   nobody, the commissioner or a league vote, as each league sets it.
 - Done: waivers, as each league sets them: none, a rolling priority order
@@ -142,8 +144,8 @@ Left for when they are needed:
   items and on comments. The commissioner can remove a comment or a post.
 - Done: a wrap-up of every week when it closes: the best and the worst week,
   and the best and worst managed team, by the points each left on the table.
-- Left: more in the wrap-up (the game of the week, the closest matchup), and
-  how well each team has been managed over the season.
+- Done: the wrap-up also has the game of the week and the closest matchup,
+  and the standings add up the points each team has left on the table.
 - Left: replies to a comment, editing, mentions and pictures.
 - Left: an email or a notification when someone comments on your move or
   answers you.

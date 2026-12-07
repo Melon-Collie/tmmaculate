@@ -460,6 +460,10 @@ browser ──▶ app container ──▶ Postgres
   games won with a tie as half a win, then by points scored, then by name so
   the order never wavers (`leagues/standings.ts`). A team that has not played
   yet sits between a win and a loss. A bye week counts for nothing.
+- **The table also has the points each team left on the table** (see the
+  feed's wrap-up for what that is), added up over the same weeks as its
+  points. It ranks nothing. Weeks closed before it was written down are not
+  in the sum, and the column is not shown until one week is.
 - **Not built yet:** changing a schedule once the season is under way, and
   handing a team to a new owner, which is what a league will need when
   someone quits mid-season.
@@ -520,6 +524,12 @@ winning it and the score each is on course for. The rules are in
   change before the week is out; and whether a manager will in fact be
   careful. It has not been checked against how real weeks ended, because
   there are none yet.
+- **It does not tell a manager what to do.** The forecast decides for every
+  team whether a game is worth locking, and it would be easy to show that
+  on the lineup page. That is left out on purpose: when to lock is the game.
+  The wrap-up says afterwards what the best lineup would have been, and
+  that is as far as it goes. Chances of making the playoffs are not
+  forecast either, for now.
 
 ## Playoffs
 
@@ -590,6 +600,9 @@ winning it and the score each is on course for. The rules are in
   lineup had a game in it gets no wrap-up. It judges with hindsight, so luck
   is in it: a manager who took a good game is marked down when the player
   has a better one later. Weeks closed before wrap-ups existed have none.
+- **Two more lines need nothing written down:** the game of the week, which
+  is the best single game in anyone's lineup (a better one nobody locked
+  does not count), and the closest matchup, in a week that had two or more.
 - **What the feed leaves out.** Players that change teams in a trade are in
   the trade's item, not listed again as moves. Why a trade fell through is
   for its two teams only; the feed just says that it did. Claims that lost

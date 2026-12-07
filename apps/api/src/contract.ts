@@ -619,6 +619,12 @@ export interface Standing {
   pointsFor: number;
   /** Its opponents' points in those weeks. */
   pointsAgainst: number;
+  /**
+   * The points it left on the table in those weeks: the most it could have
+   * scored (see `WrapUpTeam.possible`) less what it did. Null when none of
+   * them has that written down.
+   */
+  pointsLeft: number | null;
 }
 
 /** The regular season table after the weeks that have closed. */
@@ -1113,6 +1119,21 @@ export interface FeedWrapUp {
   /** The team that left the fewest of its possible points unused, and the one that left the most. */
   bestManaged: number | null;
   worstManaged: number | null;
+  /** The best game anyone had in a lineup that week. Null when no lineup had one worth anything. */
+  topGame: {
+    player: { id: number; name: string };
+    /** The team that had it in its lineup. */
+    team: { id: number; name: string };
+    points: number;
+  } | null;
+  /** The matchup decided by the fewest points. Null in a week with fewer than two. */
+  closest: {
+    id: number;
+    home: { team: { id: number; name: string }; score: number };
+    away: { team: { id: number; name: string }; score: number };
+    /** A playoff matchup level on points still has a winner, by its tiebreaks. */
+    winner: "home" | "away" | "tie";
+  } | null;
 }
 
 export type FeedKind = "post" | "move" | "trade" | "matchup" | "draft_round" | "wrap_up";
