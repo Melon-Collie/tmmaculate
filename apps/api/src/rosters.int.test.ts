@@ -546,7 +546,7 @@ describe("a player's page", () => {
       gamesPlayed: 2,
       fantasyPoints: 50,
       // Fifty points in two games that count three times, 99 in one that counts twice.
-      projection: { pointsPerGame: 43.5, games: 3 },
+      projection: { pointsPerGame: 43.5, games: 3, draftPick: null },
     });
     expect(sam.seasons).toEqual([
       {

@@ -674,8 +674,9 @@ function Available({
       <h2>Players</h2>
       <p className="muted">
         Best first, by projected points a game under this league's scoring: this season and the two
-        before it, with a game counting three times, twice or once by how recent its season is. The
-        second line is this season alone.
+        before it, with a game counting three times, twice or once by how recent its season is. A
+        rookie is ranked by where he went in the NBA draft until he has games of his own. The second
+        line is this season alone.
       </p>
       <div className="filters">
         <Field

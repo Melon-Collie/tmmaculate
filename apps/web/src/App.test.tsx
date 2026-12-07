@@ -36,6 +36,7 @@ import type {
 } from "./api.ts";
 import { formatChance, headline } from "./matchups.tsx";
 import { clockText } from "./pages/DraftPage.tsx";
+import { ordinal, projectedFrom } from "./players.tsx";
 import { describeTrigger } from "./scoring.tsx";
 import { safeNext } from "./session.ts";
 
@@ -1366,7 +1367,7 @@ describe("a player's page", () => {
     ...more,
   });
   const detail = (changes: Partial<PlayerDetail> = {}): PlayerDetail => ({
-    player: { ...SAM, projection: { pointsPerGame: 43.5, games: 3 } },
+    player: { ...SAM, projection: { pointsPerGame: 43.5, games: 3, draftPick: null } },
     defaultPositions: ["G"],
     positionsSet: false,
     jersey: "7",
@@ -1417,6 +1418,37 @@ describe("a player's page", () => {
     within(row as HTMLElement)
       .getAllByRole("cell")
       .map((cell) => cell.textContent);
+
+  it("says what a rookie's projection goes by", async () => {
+    const rookie = (games: number) =>
+      detail({
+        player: {
+          ...SAM,
+          gamesPlayed: games,
+          projection: { pointsPerGame: 30, games, draftPick: 2 },
+        },
+      });
+    open(
+      "/leagues/7/players/11",
+      answers(() => rookie(0)),
+    );
+    expect(
+      await screen.findByText(
+        /Projected 30\.0 a game: what players picked around 2nd in the NBA draft scored as rookies\./,
+      ),
+    ).toBeDefined();
+    cleanup();
+
+    open(
+      "/leagues/7/players/11",
+      answers(() => rookie(2)),
+    );
+    expect(
+      await screen.findByText(
+        /Projected 30\.0 a game: his games so far, and what players picked around 2nd in the NBA draft scored as rookies\./,
+      ),
+    ).toBeDefined();
+  });
 
   it("shows who he is, what is next, his games and his seasons", async () => {
     open("/leagues/7/players/11", answers(detail));
@@ -2985,7 +3017,11 @@ describe("the draft", () => {
         Response.json(
           draft.picks.length === 0
             ? {
-                players: [{ ...SAM, projection: { pointsPerGame: 31.81, games: 73 } }, RORY],
+                players: [
+                  { ...SAM, projection: { pointsPerGame: 31.81, games: 73, draftPick: null } },
+                  // A rookie yet to play: ranked by where he went in the NBA draft.
+                  { ...RORY, projection: { pointsPerGame: 22.4, games: 0, draftPick: 3 } },
+                ],
                 total: 2,
               }
             : { players: [RORY], total: 1 },
@@ -3011,7 +3047,9 @@ describe("the draft", () => {
     expect(within(board).getAllByRole("listitem")[0]?.textContent).toContain(
       "Projected 31.8 a game · from 73 games25.0 a game · 50.0 pts",
     );
-    expect(within(board).getAllByRole("listitem")[1]?.textContent).not.toContain("Projected");
+    expect(within(board).getAllByRole("listitem")[1]?.textContent).toContain(
+      "Projected 22.4 a game · rookie, going by the 3rd pick of the NBA draft",
+    );
     expect(screen.getByText("Then Bricklayers, Bricklayers, Airballs")).toBeDefined();
 
     await user.click(await screen.findByRole("button", { name: "Queue Rory Mock" }));
@@ -3314,6 +3352,16 @@ describe("the draft", () => {
   });
 
   it("writes the time left as a clock", () => {
+    expect([1, 2, 3, 4, 11, 12, 13, 21, 22, 43, 60].map(ordinal)).toEqual(
+      "1st 2nd 3rd 4th 11th 12th 13th 21st 22nd 43rd 60th".split(" "),
+    );
+    expect(projectedFrom({ pointsPerGame: 20, games: 1, draftPick: null })).toBe("from 1 game");
+    expect(projectedFrom({ pointsPerGame: 20, games: 0, draftPick: 21 })).toBe(
+      "rookie, going by the 21st pick of the NBA draft",
+    );
+    expect(projectedFrom({ pointsPerGame: 20, games: 6, draftPick: 11 })).toBe(
+      "rookie, from 6 games and the 11th pick of the NBA draft",
+    );
     expect([0, 9, 75, 600, 3600, 86399].map(clockText)).toEqual([
       "0:00",
       "0:09",

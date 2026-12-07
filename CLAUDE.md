@@ -192,6 +192,11 @@ and `CONTRIBUTING.md` for conventions.
 - The draft page shows a pick before the server answers (`afterPick`) and
   hides every player in `draft.picks` from its lists. A list of players
   there that is not cut the same way shows a drafted player for a moment.
+- A rookie's projection leans on `players.draft_year` and `draft_pick`,
+  which the roster sync writes and only balldontlie gives (ESPN's rosters
+  do not say). It also needs twelve first seasons of earlier classes among
+  the games loaded, or it is null as before: a test or a development
+  database without them ranks rookies last.
 - A pick's number is its slot, not a count: a team whose roster is full is
   passed over (`picksToCome`), so numbers can have gaps. Use `picksLeft`.
 - With no join, drizzle writes a column without its table, so a subquery in

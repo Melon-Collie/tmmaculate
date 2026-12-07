@@ -99,6 +99,7 @@ describe("getRoster", () => {
         position: "G",
         jersey: "7",
         birthDate: null,
+        draft: { year: 2020, pick: 9 },
       },
       {
         ref: "102",
@@ -107,6 +108,7 @@ describe("getRoster", () => {
         position: "F-C",
         jersey: "12",
         birthDate: null,
+        draft: { year: 2026, pick: 41 },
       },
       {
         ref: "103",
@@ -115,6 +117,7 @@ describe("getRoster", () => {
         position: null,
         jersey: null,
         birthDate: null,
+        draft: null,
       },
     ]);
     expect(urls).toEqual([`${BASE}/players/active?team_ids[]=2&per_page=100`]);

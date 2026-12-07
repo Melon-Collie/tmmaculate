@@ -229,8 +229,15 @@ export type InjuryStatus =
  */
 export interface PlayerProjection {
   pointsPerGame: number;
-  /** How many games that is worked out from. */
+  /** How many games of his own that is worked out from. None, for a rookie yet to play. */
   games: number;
+  /**
+   * Set for a rookie: his place in the NBA draft, counted from the first
+   * pick. What rookies picked around there scored a game in the last two
+   * seasons then counts as ten games of his, next to the ones he has played.
+   * Null for everyone else, and for a rookie nobody drafted.
+   */
+  draftPick: number | null;
 }
 
 export interface LeaguePlayer {
@@ -259,7 +266,8 @@ export interface LeaguePlayer {
   /** The same per game played, to one decimal place. Null before his first game. */
   fantasyPointsPerGame: number | null;
   /**
-   * Null when he played in none of the three seasons, and in every list but
+   * Null when he played in none of the three seasons and is not a rookie
+   * with a place in the NBA draft, and in every list but
    * the ones the draft uses: players sorted by "draft", and draft queues.
    */
   projection: PlayerProjection | null;

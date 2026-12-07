@@ -164,6 +164,8 @@ export async function syncRosters(
           position: player.position,
           jersey: player.jersey,
           birthDate: player.birthDate,
+          // Only what the provider knows: one that says nothing leaves what is there.
+          ...(player.draft ? { draftYear: player.draft.year, draftPick: player.draft.pick } : {}),
         };
         const mappedId = mapped.get(player.ref);
 

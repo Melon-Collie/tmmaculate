@@ -58,6 +58,12 @@ export interface ProviderPlayer {
   jersey: string | null;
   /** `YYYY-MM-DD`. Used to tell apart players who share a name. */
   birthDate: string | null;
+  /**
+   * The NBA draft he was picked in and his place in it, counted from the
+   * first pick. Null for a player nobody drafted, and from a provider that
+   * does not say: what is already known about him is kept then.
+   */
+  draft: { year: number; pick: number } | null;
 }
 
 export interface ProviderSeason {

@@ -70,6 +70,7 @@ describe("getRoster", () => {
         position: "G",
         jersey: "7",
         birthDate: "1998-09-02",
+        draft: null,
       },
       {
         ref: "9000002",
@@ -78,6 +79,7 @@ describe("getRoster", () => {
         position: "C",
         jersey: "00",
         birthDate: "2003-01-15",
+        draft: null,
       },
       {
         ref: "9000003",
@@ -86,6 +88,7 @@ describe("getRoster", () => {
         position: null,
         jersey: null,
         birthDate: null,
+        draft: null,
       },
     ]);
     expect(urls[0]).toMatch(/\/teams\/2\/roster$/);

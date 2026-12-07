@@ -31,6 +31,24 @@ export const INJURY_LABELS: Record<NonNullable<LeaguePlayer["injury"]>, string> 
   other: "Injured",
 };
 
+/** "1st", "2nd", "23rd", "11th". */
+export function ordinal(number: number): string {
+  const teen = number % 100 >= 11 && number % 100 <= 13;
+  const ending = teen ? "th" : (["th", "st", "nd", "rd"][number % 10] ?? "th");
+  return `${number}${ending}`;
+}
+
+/**
+ * What a projection goes by: "from 73 games", and for a rookie his place in
+ * the NBA draft, which is all there is until he has played.
+ */
+export function projectedFrom(projection: NonNullable<LeaguePlayer["projection"]>): string {
+  const games = `${projection.games} ${projection.games === 1 ? "game" : "games"}`;
+  if (projection.draftPick === null) return `from ${games}`;
+  const pick = `the ${ordinal(projection.draftPick)} pick of the NBA draft`;
+  return projection.games === 0 ? `rookie, going by ${pick}` : `rookie, from ${games} and ${pick}`;
+}
+
 const oneDecimal = new Intl.NumberFormat("en-US", {
   minimumFractionDigits: 1,
   maximumFractionDigits: 1,
@@ -80,8 +98,8 @@ export function PlayerRow({
           </span>
           {player.projection ? (
             <span className="muted">
-              Projected {oneDecimal.format(player.projection.pointsPerGame)} a game · from{" "}
-              {player.projection.games} {player.projection.games === 1 ? "game" : "games"}
+              Projected {oneDecimal.format(player.projection.pointsPerGame)} a game ·{" "}
+              {projectedFrom(player.projection)}
             </span>
           ) : null}
           <span className="muted">{production(player)}</span>
