@@ -140,8 +140,8 @@ export function MatchupPage() {
       {outlook ? (
         <p className="fine">
           The chances come from playing the rest of the week out 2,000 times. Every game to come is
-          drawn from the player's last 30, and each team locks the way a careful manager would,
-          bench included.
+          drawn from the player's last 30, a game in progress goes on from what he has in it so far,
+          and each team locks the way a careful manager would, bench included.
         </p>
       ) : null}
       {state === "upcoming" ? null : <ByDay matchup={matchup.data} />}

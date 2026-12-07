@@ -374,7 +374,7 @@ export function registerMatchupRoutes(
       tags: ["matchups"],
       summary: "How the open week is likely to end",
       description:
-        "Every team's expected final score and each side's chance of winning its matchup. The rest of the week is played out two thousand times: every game still to come is drawn from what the player's last thirty games were worth under the league's rules, with a chance that he sits it out, and each team locks its games the way a careful manager would, keeping a game or waiting for the player's next one, bench players included. It is an estimate: it does not know about a game in progress until it is over, and it takes rosters to stay as they are. The numbers change only when something they depend on does.",
+        "Every team's expected final score and each side's chance of winning its matchup. The rest of the week is played out two thousand times: every game still to come is drawn from what the player's last thirty games were worth under the league's rules, with a chance that he sits it out, and each team locks its games the way a careful manager would, keeping a game or waiting for the player's next one, bench players included. A game in progress goes on from what the player has done in it so far, with the rest of it played like one of his recent games. It is an estimate, and it takes rosters to stay as they are. The numbers change only when something they depend on does.",
       security: signedIn,
       middleware: [requireUser] as const,
       request: { params: z.object({ leagueId }) },

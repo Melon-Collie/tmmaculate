@@ -22,6 +22,12 @@ export interface GameToCome {
   at: number;
   /** How likely he is to play in it, from 0 to 1. */
   plays: number;
+  /**
+   * What it may be worth, when more is known about it than his history says:
+   * a game in progress, which starts from what he has done in it so far.
+   * Drawn from in place of `history`.
+   */
+  outcomes?: readonly number[];
 }
 
 export interface SimPlayer {
@@ -77,13 +83,17 @@ export function seeded(seed: number): () => number {
 export function worthOfWaiting(player: Pick<SimPlayer, "history" | "games">): Float64Array {
   const { history, games } = player;
   const worth = new Float64Array(games.length + 1);
-  if (history.length === 0) return worth;
   for (let index = games.length - 1; index >= 0; index--) {
+    const game = games[index] as GameToCome;
     const later = worth[index + 1] as number;
+    const draws = game.outcomes ?? history;
+    if (draws.length === 0) {
+      worth[index] = later;
+      continue;
+    }
     let taken = 0;
-    for (const points of history) taken += Math.max(points, later);
-    const plays = (games[index] as GameToCome).plays;
-    worth[index] = plays * (taken / history.length) + (1 - plays) * later;
+    for (const points of draws) taken += Math.max(points, later);
+    worth[index] = game.plays * (taken / draws.length) + (1 - game.plays) * later;
   }
   return worth;
 }
@@ -215,10 +225,9 @@ export function playOut(team: SimTeam, runs: number, random: () => number): Floa
       if (event.known) {
         // The game is over: it is worth a draw from his history, if he played.
         const game = player.games[event.game] as GameToCome;
-        const played = player.history.length > 0 && random() < game.plays;
-        const points = played
-          ? (player.history[Math.floor(random() * player.history.length)] as number)
-          : Number.NaN;
+        const draws = game.outcomes ?? player.history;
+        const played = draws.length > 0 && random() < game.plays;
+        const points = played ? (draws[Math.floor(random() * draws.length)] as number) : Number.NaN;
         held[index] = points;
         const next = later[event.game + 1] as number;
         worth[index] = played ? Math.max(points, next) : next;

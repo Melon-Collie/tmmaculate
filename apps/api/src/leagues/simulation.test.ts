@@ -51,6 +51,18 @@ describe("worthOfWaiting", () => {
     expect(worthOfWaiting(player([-4, 4], [1]))[0]).toBe(2);
   });
 
+  it("goes by what a game in progress may come to, not by his history", () => {
+    const live = { at: 0, plays: 1, outcomes: [40, 50] };
+    expect(worthOfWaiting({ history: [10, 20, 30], games: [live] })[0]).toBe(45);
+    // With a game after it, 40 is still better than waiting for an average night.
+    const [both] = worthOfWaiting({ history: [10, 20, 30], games: [live, { at: DAY, plays: 1 }] });
+    expect(both).toBe(45);
+    // A newcomer's first game counts for what he has done in it.
+    expect(worthOfWaiting({ history: [], games: [{ at: 0, plays: 1, outcomes: [12] }] })[0]).toBe(
+      12,
+    );
+  });
+
   it("is nothing for a player who has never played", () => {
     expect([...worthOfWaiting(player([], [1, 2]))]).toEqual([0, 0, 0]);
   });
@@ -114,6 +126,14 @@ describe("playOut", () => {
       players: [player([40], [1, 2], { plays: 0 })],
     };
     expect(average(team)).toBe(0);
+  });
+
+  it("ends a game in progress somewhere among what it may come to", () => {
+    const live = player([10, 20, 30], [], {
+      games: [{ at: 0, plays: 1, outcomes: [44, 46] }],
+    });
+    const finals = playOut({ open: slots({ G: 1 }), locked: 0, players: [live] }, 400, seeded(5));
+    expect([...new Set(finals)].sort((a, b) => a - b)).toEqual([44, 46]);
   });
 
   it("locks a finished game that beats what is to come", () => {

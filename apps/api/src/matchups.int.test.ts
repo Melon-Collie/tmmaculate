@@ -1,7 +1,7 @@
 // Matchups end to end: the real app and Postgres, a small made-up NBA, and a
 // clock the tests move by hand.
 import type { StatLine } from "@tmmaculate/scoring";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "./app.ts";
 import { createAuth } from "./auth.ts";
@@ -884,6 +884,33 @@ describe("the forecast", () => {
       [12, 12],
       [0, 40],
     ]);
+  });
+
+  it("plays a game in progress to its end from what the player has done in it", async () => {
+    const { ana, base, teamIds } = await leagueOf(2);
+    await start(ana, base, WEEK_1, 3);
+    for (let game = 0; game < 3; game++) await past([30, 10]);
+    // The half on Tuesday: Ana's guard has 20 already, on a usual night of 30, and Ben's has 2.
+    await db
+      .update(games)
+      .set({ status: "live", period: 3, clock: "12:00" })
+      .where(eq(games.id, tuesday[WEEK_1] as number));
+    await play(WEEK_1, [20, 2]);
+    at("2026-12-02T01:15:00Z");
+
+    const half = await forecastOf(ana, base);
+    expect(half.teams.map((row) => [row.score, row.projected])).toEqual([
+      [0, 35],
+      [0, 7],
+    ]);
+    expect(chances(half, await scheduleOf(ana, base), teamIds[0] as number)).toEqual([1, 0]);
+
+    // Late in the fourth there is little left to add.
+    await db
+      .update(games)
+      .set({ period: 4, clock: "2:24" })
+      .where(eq(games.id, tuesday[WEEK_1] as number));
+    expect((await forecastOf(ana, base)).teams.map((row) => row.projected)).toEqual([21.5, 2.5]);
   });
 
   it("expects nothing of a player who is out", async () => {

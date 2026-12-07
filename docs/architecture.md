@@ -482,6 +482,13 @@ winning it and the score each is on course for. The rules are in
 - **A game to come is drawn from the player's last 30 games**, scored under
   the league's rules, so a league's bonuses are in it. Nothing is fitted to
   them: one of the thirty is picked.
+- **A game in progress goes on from where it is.** The player's line so
+  far, plus one of his thirty games for the share of the game still to play
+  by the game clock: 20 points at the half on a usual night of 30 makes 35.
+  The league's weights count the fractions; a bonus goes by the line rounded
+  to whole numbers. A player who has not been on the floor yet may still
+  come on, less likely the later it gets. A data source that does not say
+  the period is replaced by the time since the tip-off.
 - **He may sit it out.** A player on the injury report goes by what it says
   (out is no chance until the day he is expected back, questionable is even;
   the numbers are our reading of the words, in `forecast.ts`). Anyone else
@@ -505,8 +512,8 @@ winning it and the score each is on course for. The rules are in
   are seeded by what went in as well, so the same week gives the same
   numbers after a restart, and a page loaded twice does not show two
   different chances.
-- **What it does not know:** a game in progress, until it is over; that
-  players' nights go together (teammates, a blowout); that a roster may
+- **What it does not know:** that players' nights go together (teammates,
+  a blowout, which also ends a starter's night early); that a roster may
   change before the week is out; and whether a manager will in fact be
   careful. It has not been checked against how real weeks ended, because
   there are none yet.

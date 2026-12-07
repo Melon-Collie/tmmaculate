@@ -4,11 +4,19 @@
 //
 // This file reads what a team's week looks like right now and what its
 // players have been doing lately; `simulation.ts` plays the rest of the week
-// out from there. Nothing is stored. A team's week is played out again only
+// out from there. A game in progress starts from what the player has done in
+// it so far. Nothing is stored. A team's week is played out again only
 // when something about it has changed, and with the same draws when it has
 // not, so the numbers stand still between two games.
 import { createHash } from "node:crypto";
-import { type ScoringRules, type StatLine, scoreStatLine } from "@tmmaculate/scoring";
+import {
+  earnsBonus,
+  NBA_STAT_KEYS,
+  type ScoringRules,
+  type StatLine,
+  scoreStatLine,
+  scoreTotals,
+} from "@tmmaculate/scoring";
 import { and, asc, between, eq, inArray, notInArray, or, sql } from "drizzle-orm";
 import type { WeekForecast } from "../contract.ts";
 import type { Db, Tx } from "../db/client.ts";
@@ -28,6 +36,7 @@ import { locksOf, openSlots, sumOf } from "./lineups.ts";
 import { toPositions } from "./positions.ts";
 import {
   chanceToBeat,
+  type GameToCome,
   meanOf,
   playOut,
   type SimPlayer,
@@ -100,6 +109,78 @@ export function chanceOfPlaying(
   return all === 0 ? 0 : Math.min(SUREST, played / all);
 }
 
+const REGULATION_MINUTES = 48;
+const PERIOD_MINUTES = 12;
+const OVERTIME_MINUTES = 5;
+
+/** How long a game takes from tip-off to the end, for one whose clock we were not told. */
+const GAME_TAKES = 2.4 * 60 * 60 * 1000;
+
+/**
+ * The minutes left in a period, from the clock as a data source shows it:
+ * "7:42", "Q3 7:42", "42.1" for seconds. Null for no clock at all, and 0 for
+ * words without a time in them ("Half", "End of 3rd"), which are said
+ * between periods.
+ */
+function minutesOn(clock: string | null): number | null {
+  if (clock === null || clock.trim() === "") return null;
+  const time = /(\d{1,2}):(\d{2}(?:\.\d+)?)/.exec(clock);
+  if (time) return Number(time[1]) + Number(time[2]) / 60;
+  const seconds = /^\s*(\d{1,2}(?:\.\d+)?)\s*$/.exec(clock);
+  return seconds ? Number(seconds[1]) / 60 : 0;
+}
+
+/**
+ * How much of a game in progress is still to be played, as a share of a
+ * whole game: 1 at the tip-off, 0.5 at the half, and a little more than
+ * nothing in overtime, which only ever has its own five minutes left.
+ *
+ * A game whose period we were not told goes by the time since it tipped off,
+ * in tenths so that the answer does not change with every request.
+ */
+export function shareLeft(
+  game: { period: number | null; clock: string | null; startsAt: Date },
+  at: Date,
+): number {
+  if (game.period === null || game.period < 1) {
+    const gone = (at.getTime() - game.startsAt.getTime()) / GAME_TAKES;
+    return Math.min(1, Math.max(0.1, Math.round((1 - gone) * 10) / 10));
+  }
+  const overtime = game.period > 4;
+  const length = overtime ? OVERTIME_MINUTES : PERIOD_MINUTES;
+  const inPeriod = Math.min(length, minutesOn(game.clock) ?? length / 2);
+  const left = overtime ? inPeriod : (4 - game.period) * PERIOD_MINUTES + inPeriod;
+  return left / REGULATION_MINUTES;
+}
+
+/**
+ * What a game in progress is worth in the end if the player goes on as he
+ * did in one of his earlier games: his line so far, plus that game's line
+ * for the share of a game still to play. The weights count the fractions
+ * that gives (0.3 of a steal); a bonus is earned or not by the line rounded
+ * to whole numbers, as a real one would be.
+ */
+export function finishedLike(
+  soFar: StatLine,
+  like: StatLine,
+  left: number,
+  rules: ScoringRules,
+): number {
+  const exact: StatLine = {};
+  const whole: StatLine = {};
+  for (const key of NBA_STAT_KEYS) {
+    const value = (soFar[key] ?? 0) + left * (like[key] ?? 0);
+    exact[key] = value;
+    whole[key] = Math.round(value);
+  }
+  const points = scoreTotals(
+    exact,
+    rules.bonuses.map((bonus) => (earnsBonus(whole, bonus) ? 1 : 0)),
+    rules,
+  );
+  return Math.round(points * 100) / 100;
+}
+
 /** The latest weeks played out, by what went into them. */
 const remembered = new Map<string, Float64Array>();
 const REMEMBERED = 500;
@@ -135,10 +216,11 @@ const breathe = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 /**
  * Each of the players' latest regular season games, newest first: whether
- * he played, and what it was worth under the league's rules if he did.
+ * he played, his line, and what it was worth under the league's rules if he
+ * did.
  */
 async function recentGames(tx: Db | Tx, rules: ScoringRules, playerIds: number[]) {
-  const byPlayer = new Map<number, { played: boolean; points: number }[]>();
+  const byPlayer = new Map<number, { played: boolean; points: number; stats: StatLine }[]>();
   if (playerIds.length === 0) return byPlayer;
   const rows = await tx.execute<{ player_id: number; did_not_play: boolean; stats: StatLine }>(sql`
     select player_id, did_not_play, stats
@@ -165,6 +247,7 @@ async function recentGames(tx: Db | Tx, rules: ScoringRules, playerIds: number[]
       played: !row.did_not_play,
       // The line of a game he sat out is empty and would pass every "at most" bonus.
       points: row.did_not_play ? 0 : scoreStatLine(row.stats, rules),
+      stats: row.stats,
     });
     byPlayer.set(row.player_id, lines);
   }
@@ -225,6 +308,8 @@ export async function forecastOf(tx: Db | Tx, league: LeagueRow, at: Date): Prom
             day: games.gameDay,
             startsAt: games.startsAt,
             status: games.status,
+            period: games.period,
+            clock: games.clock,
             homeTeamId: games.homeTeamId,
             awayTeamId: games.awayTeamId,
           })
@@ -250,9 +335,10 @@ export async function forecastOf(tx: Db | Tx, league: LeagueRow, at: Date): Prom
       else toCome.set(side, [...(toCome.get(side) ?? []), game]);
     }
   }
-  const finished = [...new Set([...latest.values()].filter((game) => game.status === "final"))];
+  // The lines of those: of a finished game to lock it, of one in progress to go on from.
+  const tipped = [...new Set(latest.values())];
   const lines =
-    finished.length === 0 || playerIds.length === 0
+    tipped.length === 0 || playerIds.length === 0
       ? []
       : await tx
           .select({
@@ -266,7 +352,7 @@ export async function forecastOf(tx: Db | Tx, league: LeagueRow, at: Date): Prom
             and(
               inArray(
                 playerGameStats.gameId,
-                finished.map((game) => game.id),
+                tipped.map((game) => game.id),
               ),
               inArray(playerGameStats.playerId, playerIds),
             ),
@@ -277,33 +363,56 @@ export async function forecastOf(tx: Db | Tx, league: LeagueRow, at: Date): Prom
   const simPlayer = (row: (typeof waiting)[number]): SimPlayer | null => {
     if (row.nbaTeamId === null) return null;
     const past = recent.get(row.playerId) ?? [];
-    const history = past
-      .filter((game) => game.played)
-      .slice(0, HISTORY_GAMES)
-      .map((game) => game.points);
+    const played = past.filter((game) => game.played).slice(0, HISTORY_GAMES);
     const form = past.map((game) => game.played);
     const injury =
       row.injury === null ? null : { status: row.injury, expectedReturn: row.expectedReturn };
+    const toPlay = (game: (typeof schedule)[number]): GameToCome => ({
+      at: game.startsAt.getTime(),
+      plays: chanceOfPlaying(form, injury, game.day),
+    });
+
+    /** A game that has tipped off and is not over, going by what he has done in it. */
+    const inProgress = (game: (typeof schedule)[number]): GameToCome => {
+      const line = lineOf.get(`${game.id}:${row.playerId}`);
+      // Nothing is known of it yet: it is a game like any other to come.
+      if (game.status !== "live" || !line) return toPlay(game);
+      const left = shareLeft(game, at);
+      if (line.didNotPlay) {
+        // He has not been on the floor. The later it gets, the less likely he will be.
+        return {
+          at: game.startsAt.getTime(),
+          plays: toPlay(game).plays * left,
+          outcomes: played.map((like) => finishedLike({}, like.stats, left, rules)),
+        };
+      }
+      return {
+        at: game.startsAt.getTime(),
+        plays: 1,
+        outcomes:
+          played.length === 0
+            ? [scoreStatLine(line.stats, rules)]
+            : played.map((like) => finishedLike(line.stats, like.stats, left, rules)),
+      };
+    };
 
     const last = latest.get(row.nbaTeamId);
-    const ahead = toCome.get(row.nbaTeamId) ?? [];
-    // A game that has tipped off and is not over is still to come.
-    const left = last && last.status !== "final" ? [last, ...ahead] : ahead;
+    const coming = (toCome.get(row.nbaTeamId) ?? []).map(toPlay);
     let held: number | null = null;
     // Only a game he was on this team for is the team's to lock.
-    if (last?.status === "final" && row.acquiredAt <= last.startsAt) {
-      const line = lineOf.get(`${last.id}:${row.playerId}`);
-      if (line && !line.didNotPlay) held = scoreStatLine(line.stats, rules);
+    if (last && row.acquiredAt <= last.startsAt) {
+      if (last.status !== "final") coming.unshift(inProgress(last));
+      else {
+        const line = lineOf.get(`${last.id}:${row.playerId}`);
+        if (line && !line.didNotPlay) held = scoreStatLine(line.stats, rules);
+      }
     }
-    if (held === null && left.length === 0) return null;
+    if (held === null && coming.length === 0) return null;
     return {
       positions: toPositions(row.position),
-      history,
+      history: played.map((game) => game.points),
       waiting: held,
-      games: left.map((game) => ({
-        at: game.startsAt.getTime(),
-        plays: chanceOfPlaying(form, injury, game.day),
-      })),
+      games: coming,
     };
   };
 
