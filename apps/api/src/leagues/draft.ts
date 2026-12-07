@@ -154,7 +154,8 @@ export function createDraftService(db: Db, now: () => Date = () => new Date()) {
               : (row.pausedSecondsLeft ?? row.pickSeconds),
           }
         : null;
-    const upcoming = (waiting ? later : toCome).slice(0, teams.length * 2);
+    // All of them: the draft board shows who has every pick still to be made.
+    const upcoming = waiting ? later : toCome;
 
     return {
       status: row.status,

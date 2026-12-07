@@ -206,7 +206,7 @@ const unauthenticated = () =>
     { status: 401 },
   );
 
-type Answer = (body: unknown, headers: Record<string, string>) => Response;
+type Answer = (body: unknown, headers: Record<string, string>) => Response | Promise<Response>;
 
 /** Shows the address bar, so a test can check where the app has gone. */
 function Where() {
@@ -3030,7 +3030,7 @@ describe("the draft", () => {
     await waitFor(() =>
       expect(screen.getByRole("status").textContent).toBe("Bricklayers is on the clock"),
     );
-    expect(screen.getByRole("list", { name: "Picks" }).textContent).toContain(
+    expect(screen.getByRole("list", { name: "Latest picks" }).textContent).toContain(
       "1.1 · Airballs Sam Fixture · G · BOS",
     );
     // It is someone else's pick now: Ben can still queue, not draft.
@@ -3040,6 +3040,117 @@ describe("the draft", () => {
     await user.click(screen.getByRole("button", { name: "Take Rory Mock off your queue" }));
     expect(await screen.findByText(/Nobody queued/)).toBeDefined();
     expect(sent.at(-1)?.body).toEqual({ playerIds: [] });
+  });
+
+  it("shows a pick the moment it is made, and takes it back if the server refuses it", async () => {
+    let draft = under([]);
+    let answer: (response: Response) => void = () => {};
+    let queue = [SAM, RORY];
+    const { user } = open("/leagues/7/draft", {
+      ...answers(BEN, () => draft),
+      // The list and the queue are slow to catch up: they still have Sam after he is taken.
+      "GET /api/v1/leagues/7/teams/2/draft/queue": () =>
+        Response.json({ teamId: 2, players: queue }),
+      "POST /api/v1/leagues/7/draft/picks": () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        }),
+    });
+    const players = () => screen.getByRole("list", { name: "Players to draft" }).textContent;
+
+    await user.click(await screen.findByRole("button", { name: "Draft Sam Fixture" }));
+    // Before the server has said anything: Sam is gone and the next team is up.
+    await waitFor(() =>
+      expect(screen.getByRole("status").textContent).toBe("Bricklayers is on the clock"),
+    );
+    expect(players()).not.toContain("Sam Fixture");
+    expect(players()).toContain("Rory Mock");
+    expect(screen.getByRole("list", { name: "Your queue" }).textContent).not.toContain(
+      "Sam Fixture",
+    );
+    expect(screen.getByRole("list", { name: "Latest picks" }).textContent).toContain(
+      "1.1 · Airballs Sam Fixture · G · BOS",
+    );
+    expect(screen.getByRole("timer").textContent).toBe("1:30");
+    expect(screen.queryByRole("button", { name: /^Draft / })).toBeNull();
+
+    answer(
+      Response.json(
+        { error: { code: "conflict", message: "Sam Fixture has already been drafted." } },
+        { status: 409 },
+      ),
+    );
+    expect(await screen.findByText("Sam Fixture has already been drafted.")).toBeDefined();
+    expect(screen.getByRole("status").textContent).toBe("Your pick");
+    expect(players()).toContain("Sam Fixture");
+    expect(screen.queryByRole("list", { name: "Latest picks" })).toBeNull();
+
+    // The second time it goes through, and the server's answer is what stays.
+    await user.click(screen.getByRole("button", { name: "Draft Sam Fixture" }));
+    await waitFor(() => expect(players()).not.toContain("Sam Fixture"));
+    draft = under([pickOf(TURNS[0], SAM), pickOf(TURNS[1], RORY, { auto: true })]);
+    queue = [];
+    answer(Response.json(stateOf(BEN, draft)));
+    await waitFor(() =>
+      expect(screen.getByRole("list", { name: "Latest picks" }).textContent).toContain(
+        "1.2 · Bricklayers Rory Mock · C · DET · auto-pick",
+      ),
+    );
+    expect(screen.getByRole("status").textContent).toBe("Bricklayers is on the clock");
+  });
+
+  it("has a board of every pick, a column a team and a row a round", async () => {
+    // Bricklayers have Airballs' pick in the second round, and keep a player: no pick of their own there.
+    const draft = under([pickOf(TURNS[0], SAM)], {
+      upcoming: [{ pick: 4, round: 2, team: BRICKLAYERS, from: AIRBALLS }],
+      totalPicks: 3,
+    });
+    const { user } = open("/leagues/7/draft", {
+      ...answers(ANA, () => draft),
+      [`${TO_DRAFT}&search=ror`]: () => Response.json({ players: [RORY], total: 1 }),
+    });
+
+    const views = within(await screen.findByRole("navigation", { name: "Views of the draft" }));
+    expect(
+      views.getByRole("link", { name: "Queue and players" }).getAttribute("aria-current"),
+    ).toBe("page");
+    expect(screen.queryByRole("table", { name: "Draft board" })).toBeNull();
+    await screen.findByRole("list", { name: "Players to draft" });
+    await user.click(screen.getByRole("searchbox", { name: "Search by name" }));
+    await user.paste("ror");
+
+    await user.click(views.getByRole("link", { name: "Board" }));
+    expect(address()).toBe("/leagues/7/draft?view=board");
+    const board = within(screen.getByRole("table", { name: "Draft board" }));
+    expect(board.getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual([
+      "AirballsBen",
+      "BricklayersYou",
+    ]);
+    expect(board.getAllByRole("cell").map((cell) => cell.textContent)).toEqual([
+      "1.1Sam FixtureG · BOS",
+      "1.2Your pick",
+      // A snake: the second round runs the other way.
+      "2.2to Bricklayers",
+      "2.1No pick",
+    ]);
+    expect(board.getAllByRole("cell").map((cell) => cell.className)).toEqual([
+      "made",
+      "on-clock mine",
+      "to-come mine",
+      "passed",
+    ]);
+    expect(board.getByRole("link", { name: "Sam Fixture" }).getAttribute("href")).toBe(
+      "/leagues/7/players/11",
+    );
+    expect(screen.getByText(/A team whose roster is full has no pick/)).toBeDefined();
+    expect(screen.getByRole("list", { name: "Picks" }).textContent).toContain("Sam Fixture");
+    // The players are only out of sight: what was typed is still there on the way back.
+    expect(screen.queryByRole("list", { name: "Players to draft" })).toBeNull();
+    await user.click(views.getByRole("link", { name: "Queue and players" }));
+    expect(
+      (screen.getByRole("searchbox", { name: "Search by name" }) as HTMLInputElement).value,
+    ).toBe("ror");
+    expect(screen.queryByRole("table", { name: "Draft board" })).toBeNull();
   });
 
   it("lets the commissioner pick for a team, pause, take a pick back and resume", async () => {
@@ -3077,7 +3188,7 @@ describe("the draft", () => {
     await user.click(await screen.findByRole("button", { name: "Draft Sam Fixture for Airballs" }));
     expect(asked).toEqual(["Draft Sam Fixture for Airballs?"]);
     expect(sent[0]?.body).toEqual({ playerId: 11, pick: 1 });
-    expect((await screen.findByRole("list", { name: "Picks" })).textContent).toContain(
+    expect((await screen.findByRole("list", { name: "Latest picks" })).textContent).toContain(
       "by the commissioner",
     );
 
@@ -3089,7 +3200,7 @@ describe("the draft", () => {
 
     await user.click(screen.getByRole("button", { name: "Take back the last pick" }));
     expect(asked[1]).toBe("Take back pick 1, Sam Fixture to Airballs?");
-    await waitFor(() => expect(screen.queryByRole("list", { name: "Picks" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("list", { name: "Latest picks" })).toBeNull());
     expect(screen.getByRole("timer").textContent).toBe("1:30");
     expect(screen.getByRole("button", { name: "Call the draft off" })).toBeDefined();
 
@@ -3153,6 +3264,15 @@ describe("the draft", () => {
     expect(screen.queryByRole("timer")).toBeNull();
     expect(screen.queryByRole("list", { name: "Players to draft" })).toBeNull();
     expect(screen.queryByRole("heading", { name: "Your queue" })).toBeNull();
+    // The board is all there is to see: nothing to switch to.
+    expect(screen.queryByRole("navigation", { name: "Views of the draft" })).toBeNull();
+    const cells = within(screen.getByRole("table", { name: "Draft board" })).getAllByRole("cell");
+    expect(cells.map((cell) => cell.textContent)).toEqual([
+      "1.1Sam FixtureG · BOS",
+      "1.2Rory MockC · DET",
+      "2.2Lee Benchwarmer",
+      "2.1Kit UnrealG · BOS",
+    ]);
     cleanup();
 
     open(

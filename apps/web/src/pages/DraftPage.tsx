@@ -5,12 +5,13 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { type FormEvent, useEffect, useState } from "react";
-import { Link, useParams } from "react-router";
+import { type CSSProperties, type FormEvent, useEffect, useState } from "react";
+import { Link, useParams, useSearchParams } from "react-router";
 import {
   api,
   type Draft,
   type DraftClock,
+  type DraftPick,
   type LeagueDraft,
   type LeaguePlayer,
   PLAYER_PAGE_SIZE,
@@ -84,19 +85,89 @@ export function useDraft(leagueId: number) {
   });
 }
 
+type Work = () => Promise<LeagueDraft>;
+
+/**
+ * A change that shows before the server has answered: `guess` makes the
+ * draft as it should come back, from the draft as it is.
+ */
+interface Guessed {
+  work: Work;
+  guess: (state: LeagueDraft) => LeagueDraft;
+}
+
 /**
  * Every change to the draft answers with the draft as it is afterwards. This
  * shows that at once, then reloads whatever else of the league it touched.
+ * A change that comes with a guess shows the guess until then, and the draft
+ * as it was if the server refuses it.
  */
 function useChange(leagueId: number) {
   const queryClient = useQueryClient();
+  const key = ["league", leagueId, "draft"];
   return useMutation({
-    mutationFn: (work: () => Promise<LeagueDraft>) => work(),
-    onSuccess: (state) => queryClient.setQueryData(["league", leagueId, "draft"], state),
+    mutationFn: (change: Work | Guessed) =>
+      typeof change === "function" ? change() : change.work(),
+    onMutate: async (change) => {
+      if (typeof change === "function") return undefined;
+      // An answer already on its way was asked for before the change, and
+      // would put the old draft back over the guess.
+      await queryClient.cancelQueries({ queryKey: key, exact: true });
+      const before = queryClient.getQueryData<LeagueDraft>(key);
+      if (before) queryClient.setQueryData(key, change.guess(before));
+      return before;
+    },
+    onError: (_error, _change, before) => {
+      if (before) queryClient.setQueryData(key, before);
+    },
+    onSuccess: (state) => queryClient.setQueryData(key, state),
     onSettled: () => queryClient.invalidateQueries({ queryKey: ["league", leagueId] }),
   });
 }
 type Change = ReturnType<typeof useChange>;
+
+/**
+ * The draft as it will be once the team on the clock has taken a player: he
+ * is its pick, and the next team is up. The server's answer replaces this a
+ * moment later, with whatever picks were made for teams on auto-pick.
+ */
+export function afterPick(
+  state: LeagueDraft,
+  player: DraftPick["player"],
+  byCommissioner: boolean,
+): LeagueDraft {
+  const draft = state.draft;
+  const clock = draft?.onTheClock;
+  if (!draft || !clock) return state;
+  const [next, ...later] = draft.upcoming;
+  const pick: DraftPick = {
+    pick: clock.pick,
+    round: clock.round,
+    team: clock.team,
+    from: clock.from,
+    player: {
+      id: player.id,
+      name: player.name,
+      positions: player.positions,
+      nbaTeam: player.nbaTeam,
+    },
+    auto: false,
+    byCommissioner,
+    at: new Date().toISOString(),
+  };
+  return {
+    ...state,
+    rosteredPlayers: state.rosteredPlayers + 1,
+    draft: {
+      ...draft,
+      picks: [...draft.picks, pick],
+      // Its time starts when the server has the pick. Until it says when
+      // that was, the whole of it stands still.
+      onTheClock: next ? { ...next, deadline: null, secondsLeft: draft.pickSeconds } : null,
+      upcoming: later,
+    },
+  };
+}
 
 /** The time a pick has left, counted down between answers from the server. */
 function useSecondsLeft(clock: DraftClock | null, answeredAt: number): number {
@@ -446,10 +517,10 @@ function Controls({ leagueId, draft, change }: { leagueId: number; draft: Draft;
   );
 }
 
-function useQueue(leagueId: number, teamId: number, picks: number) {
+function useQueue(leagueId: number, teamId: number, picks: readonly DraftPick[]) {
   const queryClient = useQueryClient();
   // A drafted player leaves every queue, so the queue is read again after each pick.
-  const key = ["league", leagueId, "draft", "queue", teamId, picks];
+  const key = ["league", leagueId, "draft", "queue", teamId, picks.length];
   const queue = useQuery({
     queryKey: key,
     queryFn: () => api.draftQueue(leagueId, teamId),
@@ -459,7 +530,9 @@ function useQueue(leagueId: number, teamId: number, picks: number) {
     mutationFn: (playerIds: number[]) => api.setDraftQueue(leagueId, teamId, playerIds),
     onSuccess: (saved) => queryClient.setQueryData(key, saved),
   });
-  return { players: queue.data?.players ?? [], save };
+  // Until it has been, the queue is the one from before the pick: he goes at once.
+  const taken = new Set(picks.map((pick) => pick.player.id));
+  return { players: (queue.data?.players ?? []).filter((player) => !taken.has(player.id)), save };
 }
 type Queue = ReturnType<typeof useQueue>;
 
@@ -575,7 +648,12 @@ function Available({
     },
     placeholderData: keepPreviousData,
   });
-  const players = list.data?.pages.flatMap((page) => page.players) ?? [];
+  // A list from before a pick still has the player it took. He goes the
+  // moment the pick is known, not when the list has been read again.
+  const taken = new Set(draft.picks.map((pick) => pick.player.id));
+  const players = (list.data?.pages.flatMap((page) => page.players) ?? []).filter(
+    (player) => !taken.has(player.id),
+  );
 
   const clock = draft.status === "active" ? draft.onTheClock : null;
   const mine = clock?.team.id === myTeamId;
@@ -585,7 +663,10 @@ function Available({
     if (!clock) return;
     const question = `Draft ${player.name} for ${clock.team.name}?`;
     if (!mine && !window.confirm(question)) return;
-    change.mutate(() => api.draftPlayer(leagueId, player.id, clock.pick));
+    change.mutate({
+      work: () => api.draftPlayer(leagueId, player.id, clock.pick),
+      guess: (before) => afterPick(before, player, !mine),
+    });
   };
 
   return (
@@ -671,6 +752,56 @@ function Available({
   );
 }
 
+/** "2.1": the round, and the place in it. */
+const slotOf = (pick: { pick: number; round: number }, teams: number) =>
+  `${pick.round}.${pick.pick - (pick.round - 1) * teams}`;
+
+/** "G · BOS", as much of it as is known. */
+const factsOf = (player: DraftPick["player"]) =>
+  [positionLabel(player), player.nbaTeam].filter(Boolean);
+
+/** One pick as a line: which it was, whose, and who was taken. */
+function PickLine({ pick, teams }: { pick: DraftPick; teams: number }) {
+  return (
+    <li>
+      <span className="muted">
+        {slotOf(pick, teams)} · {pick.team.name}
+        {pick.from ? ` (from ${pick.from.name})` : ""}
+      </span>{" "}
+      <strong>
+        <PlayerName player={pick.player} />
+      </strong>
+      <span className="muted">
+        {factsOf(pick.player)
+          .map((fact) => ` · ${fact}`)
+          .join("")}
+        {pick.auto ? " · auto-pick" : pick.byCommissioner ? " · by the commissioner" : ""}
+      </span>
+    </li>
+  );
+}
+
+/** How many of the latest picks stand above the players to draft. */
+const LATEST = 3;
+
+/** The last few picks, for whoever is looking at the players and not the board. */
+function Latest({ draft }: { draft: Draft }) {
+  if (draft.picks.length === 0) return null;
+  return (
+    <section>
+      <h2>Latest picks</h2>
+      <ol className="moves" aria-label="Latest picks">
+        {draft.picks
+          .slice(-LATEST)
+          .reverse()
+          .map((pick) => (
+            <PickLine key={pick.pick} pick={pick} teams={draft.teams.length} />
+          ))}
+      </ol>
+    </section>
+  );
+}
+
 /** Every pick made: latest first while the draft runs, in order once it is over. */
 function Picks({ draft }: { draft: Draft }) {
   if (draft.picks.length === 0) return null;
@@ -685,24 +816,111 @@ function Picks({ draft }: { draft: Draft }) {
       </h2>
       <ol className="moves" aria-label="Picks">
         {picks.map((pick) => (
-          <li key={pick.pick}>
-            <span className="muted">
-              {pick.round}.{pick.pick - (pick.round - 1) * draft.teams.length} · {pick.team.name}
-              {pick.from ? ` (from ${pick.from.name})` : ""}
-            </span>{" "}
-            <strong>
-              <PlayerName player={pick.player} />
-            </strong>
-            <span className="muted">
-              {[positionLabel(pick.player), pick.player.nbaTeam]
-                .filter(Boolean)
-                .map((fact) => ` · ${fact}`)
-                .join("")}
-              {pick.auto ? " · auto-pick" : pick.byCommissioner ? " · by the commissioner" : ""}
-            </span>
-          </li>
+          <PickLine key={pick.pick} pick={pick} teams={draft.teams.length} />
         ))}
       </ol>
+    </section>
+  );
+}
+
+/**
+ * The whole draft at a glance: a column for every team, in the order of the
+ * first round, and a row for every round. A pick stays in the column of the
+ * team whose place in the order it is, and says so when another team has it.
+ */
+function Board({ state }: { state: LeagueDraft & { draft: Draft } }) {
+  const { draft, myTeamId } = state;
+  const teams = draft.teams.length;
+  if (teams === 0) return null;
+  const made = new Map(draft.picks.map((pick) => [pick.pick, pick]));
+  const toCome = new Map(draft.upcoming.map((turn) => [turn.pick, turn]));
+  const clock = draft.onTheClock;
+  const rounds = Array.from({ length: draft.rounds }, (_, index) => index + 1);
+  /** A snake draft turns around after every round. */
+  const pickAt = (round: number, column: number) =>
+    (round - 1) * teams +
+    (draft.order === "snake" && round % 2 === 0 ? teams - 1 - column : column) +
+    1;
+  /** "to Airballs", on a pick that is not its column's any more. */
+  const traded = (turn: { team: { name: string }; from: object | null }) =>
+    turn.from ? <span className="muted">to {turn.team.name}</span> : null;
+  const classOf = (kind: string, teamId?: number) => (teamId === myTeamId ? `${kind} mine` : kind);
+
+  const cell = (round: number, column: number) => {
+    const number = pickAt(round, column);
+    const slot = <span className="slot">{slotOf({ pick: number, round }, teams)}</span>;
+    const pick = made.get(number);
+    if (pick) {
+      return (
+        <td key={column} className={classOf("made", pick.team.id)}>
+          {slot}
+          <strong>
+            <PlayerName player={pick.player} />
+          </strong>
+          <span className="muted">{factsOf(pick.player).join(" · ")}</span>
+          {traded(pick)}
+        </td>
+      );
+    }
+    if (clock?.pick === number) {
+      return (
+        <td key={column} className={classOf("on-clock", clock.team.id)} aria-current="true">
+          {slot}
+          <strong>{clock.team.id === myTeamId ? "Your pick" : "On the clock"}</strong>
+          {traded(clock)}
+        </td>
+      );
+    }
+    const turn = toCome.get(number);
+    if (turn) {
+      return (
+        <td key={column} className={classOf("to-come", turn.team.id)}>
+          {slot}
+          {traded(turn)}
+        </td>
+      );
+    }
+    return (
+      <td key={column} className="passed">
+        {slot}
+        <span className="muted">No pick</span>
+      </td>
+    );
+  };
+
+  const passed = draft.rounds * teams > draft.totalPicks;
+  return (
+    <section>
+      <h2>Board</h2>
+      <div className="wide">
+        <table
+          className="board"
+          aria-label="Draft board"
+          style={{ "--teams": teams } as CSSProperties}
+        >
+          <thead>
+            <tr>
+              {draft.teams.map(({ team }) => (
+                <th key={team.id} scope="col" className={team.id === myTeamId ? "mine" : undefined}>
+                  {team.name}
+                  <span className="muted">{team.id === myTeamId ? "You" : team.owner.name}</span>
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rounds.map((round) => (
+              <tr key={round}>{draft.teams.map((_, column) => cell(round, column))}</tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {passed ? (
+        <p className="muted">
+          A team whose roster is full has no pick, so every player a team keeps costs it its last
+          one.
+        </p>
+      ) : null}
     </section>
   );
 }
@@ -722,8 +940,12 @@ function Room({
   ended: boolean;
 }) {
   const { draft, canEdit, myTeamId } = state;
-  const queue = useQueue(leagueId, myTeamId, draft.picks.length);
+  const queue = useQueue(leagueId, myTeamId, draft.picks);
   const open = draft.status !== "done";
+  // While there are players to pick, the board is the other half of the
+  // room. Afterwards it is the whole of it.
+  const onBoard = useSearchParams()[0].get("view") === "board";
+  const board = !open || onBoard;
   return (
     <>
       <p className="muted">
@@ -755,9 +977,35 @@ function Room({
       {draft.status === "setup" ? (
         <Order leagueId={leagueId} state={state} change={change} />
       ) : null}
-      {open ? <QueueList leagueId={leagueId} state={state} change={change} queue={queue} /> : null}
-      {open ? <Available leagueId={leagueId} state={state} change={change} queue={queue} /> : null}
-      <Picks draft={draft} />
+      {open ? (
+        <nav className="actions views" aria-label="Views of the draft">
+          <Link className="button" to="." aria-current={onBoard ? undefined : "page"} replace>
+            Queue and players
+          </Link>
+          <Link
+            className="button"
+            to="?view=board"
+            aria-current={onBoard ? "page" : undefined}
+            replace
+          >
+            Board
+          </Link>
+        </nav>
+      ) : null}
+      {/* Hidden, not taken away, on the board: the search and the pages read stay as they were. */}
+      {open ? (
+        <div hidden={onBoard}>
+          <Latest draft={draft} />
+          <QueueList leagueId={leagueId} state={state} change={change} queue={queue} />
+          <Available leagueId={leagueId} state={state} change={change} queue={queue} />
+        </div>
+      ) : null}
+      {board ? (
+        <>
+          <Board state={state} />
+          <Picks draft={draft} />
+        </>
+      ) : null}
       {draft.status !== "setup" ? (
         <Order leagueId={leagueId} state={state} change={change} />
       ) : null}

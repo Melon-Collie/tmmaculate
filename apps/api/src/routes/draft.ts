@@ -123,7 +123,8 @@ const DraftSchema = z
         description: "Whose pick it is. Null before the draft starts and after it ends.",
       }),
     upcoming: z.array(TurnSchema).openapi({
-      description: "The picks after that one, soonest first; at most two rounds' worth.",
+      description:
+        "Every pick after that one, soonest first. A pick that is neither here nor in `picks` is not made: its team's roster is full by then.",
     }),
     startedAt: z.string().nullable().openapi({ format: "date-time" }),
     finishedAt: z.string().nullable().openapi({ format: "date-time" }),

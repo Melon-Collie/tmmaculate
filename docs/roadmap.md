@@ -122,6 +122,8 @@ Left for when they are needed:
   rules, recent games counting more, so a draft before opening night works.
 - Done: keepers, from none to the whole roster (dynasty). Each costs the
   team its last pick.
+- Done: the draft board, every pick in a grid of teams and rounds, during
+  the draft and after it. A pick shows the moment it is made.
 - Left: a way to rank rookies before their first game.
 - Left: an email when you are on the clock, for slow drafts.
 - Done: traded picks. The team that owns a pick makes it, in the place of

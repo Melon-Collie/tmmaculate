@@ -849,6 +849,9 @@ describe("trading draft picks", () => {
       "4 Team Ana",
       "5 Team Ben",
       "6 Team Cat",
+      "7 Team Ana",
+      "8 Team Ana (from Team Ben)",
+      "9 Team Cat",
     ]);
     // Ben has room for three players: his own third pick would be a fourth,
     // but that one is Ana's now.
