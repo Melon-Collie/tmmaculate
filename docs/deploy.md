@@ -101,6 +101,19 @@ The web server fetches the certificate by itself within a minute, and from
 then on the app is at `https://fantasy.example.com` only. Sign in again
 there; accounts and leagues are untouched.
 
+**The same site under `www`, or any other name.** The app lives at one
+address. To have `www.example.com` send people on to it, add an A record for
+that name too, wait until it answers, and run:
+
+```bash
+tmmaculate redirect www.example.com
+```
+
+It takes several names at once, and `tmmaculate redirect none` stops it. A
+server set up before this existed needs the setup command from step 2 run
+once more first; that fetches the new files and leaves your settings and
+data alone.
+
 ## 5. Turn on NBA data
 
 Until you do, the app has no players. Data comes from
@@ -171,16 +184,17 @@ To let anyone sign up, set `SIGNUPS=open` in `.env` and `tmmaculate restart`.
 
 Everything is one command on the server:
 
-| Command                   | What it does                                            |
-| ------------------------- | ------------------------------------------------------- |
-| `tmmaculate status`       | What is running, and whether the app answers            |
-| `tmmaculate logs [name]`  | Follow the logs of `app`, `db` or `caddy` (all without) |
-| `tmmaculate update`       | Fetch the newest version now                            |
-| `tmmaculate restart`      | Start again with the settings in `.env`                 |
-| `tmmaculate domain NAME`  | Serve the app at `https://NAME` from now on             |
-| `tmmaculate backup`       | Save the database now                                   |
-| `tmmaculate backups`      | List the saved copies                                   |
-| `tmmaculate restore FILE` | Replace the database with a saved copy                  |
+| Command                    | What it does                                            |
+| -------------------------- | ------------------------------------------------------- |
+| `tmmaculate status`        | What is running, and whether the app answers            |
+| `tmmaculate logs [name]`   | Follow the logs of `app`, `db` or `caddy` (all without) |
+| `tmmaculate update`        | Fetch the newest version now                            |
+| `tmmaculate restart`       | Start again with the settings in `.env`                 |
+| `tmmaculate domain NAME`   | Serve the app at `https://NAME` from now on             |
+| `tmmaculate redirect NAME` | Send whoever opens `https://NAME` on to the app         |
+| `tmmaculate backup`        | Save the database now                                   |
+| `tmmaculate backups`       | List the saved copies                                   |
+| `tmmaculate restore FILE`  | Replace the database with a saved copy                  |
 
 **Updates.** Every five minutes the server looks for a newer image and
 switches to it. A switch restarts the app, which takes a few seconds; open

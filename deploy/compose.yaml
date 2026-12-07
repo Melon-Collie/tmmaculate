@@ -15,6 +15,9 @@ services:
     environment:
       # A domain, once there is one. Until then, plain HTTP on the server's address.
       SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+      # Other names that only send people on to the app's address, if any.
+      REDIRECT_FROM: ${REDIRECT_FROM:-http://redirect.invalid}
+      REDIRECT_TO: ${APP_URL:-http://localhost}
     ports:
       - "80:80"
       - "443:443"

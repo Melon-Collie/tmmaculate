@@ -9,3 +9,10 @@
 
 	reverse_proxy app:3000
 }
+
+# Other names for the same site, `www` usually: whoever opens one is sent on
+# to the same page at the app's own address. `tmmaculate redirect` sets them.
+# With none, this is a name nobody can ask for.
+{$REDIRECT_FROM:http://redirect.invalid} {
+	redir {$REDIRECT_TO:http://localhost}{uri} permanent
+}
