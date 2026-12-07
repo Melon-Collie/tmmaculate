@@ -157,7 +157,9 @@ Left for when they are needed:
 - Done: sign-up by invitation, for running a private installation.
 - Left: copies of the database off the server, error reporting.
 - Left: opening sign-up to everyone, which waits on the NBA data source.
-- Left: installable web app (PWA) and notifications.
+- Done: the web app installs on a phone's home screen, with its own icon.
+- Left: notifications, which need a service worker and somewhere to keep
+  each device's subscription.
 
 ## Later
 

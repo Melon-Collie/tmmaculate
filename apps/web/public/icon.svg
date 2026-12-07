@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>tmmaculate</title>
+  <!-- The app's mark: a masthead rule, a T, and the red. Everything sits inside the
+       middle four fifths, so a phone can cut the square to any shape it likes. -->
+  <style>
+    .paper { fill: #f2f2ef; }
+    .ink { fill: #111111; }
+    .red { fill: #b91c1c; }
+    @media (prefers-color-scheme: dark) {
+      .paper { fill: #151513; }
+      .ink { fill: #ecece6; }
+      .red { fill: #f2695c; }
+    }
+  </style>
+  <rect class="paper" width="512" height="512" />
+  <rect class="ink" x="116" y="108" width="280" height="24" />
+  <rect class="ink" x="136" y="164" width="240" height="60" />
+  <rect class="ink" x="220" y="224" width="72" height="148" />
+  <rect class="red" x="116" y="394" width="280" height="14" />
+</svg>

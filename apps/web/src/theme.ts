@@ -26,10 +26,20 @@ function stored(): Theme {
   }
 }
 
-/** Puts the choice on the page: the stylesheet's colors follow `data-theme`. */
+/** The paper, as `styles.css` has it: the color the browser's own bars take. */
+const PAPER = { light: "#f2f2ef", dark: "#151513" };
+
+/**
+ * Puts the choice on the page: the stylesheet's colors follow `data-theme`,
+ * and the browser's bars the two `theme-color` tags of `index.html`, one for
+ * a light device and one for a dark one.
+ */
 function apply(theme: Theme) {
   if (theme === "auto") delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = theme;
+  for (const bar of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) {
+    bar.content = PAPER[theme === "auto" ? (bar.media.includes("dark") ? "dark" : "light") : theme];
+  }
 }
 
 export function setTheme(theme: Theme) {

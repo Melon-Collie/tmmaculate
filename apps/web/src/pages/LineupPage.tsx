@@ -92,18 +92,20 @@ export function LineupPage() {
             : `· ${filled} of ${slots.length} slots filled · closes ${describeMoment(shown.closesAt)}`}
         </span>
       </p>
-      <nav className="actions" aria-label="Weeks">
-        {shown.previous ? (
-          <Link className="button" to={`${here}?week=${shown.previous}`}>
-            ← Week before
-          </Link>
-        ) : null}
-        {shown.next ? (
-          <Link className="button" to={`${here}?week=${shown.next}`}>
-            Week after →
-          </Link>
-        ) : null}
-      </nav>
+      {shown.previous || shown.next ? (
+        <nav className="actions" aria-label="Weeks">
+          {shown.previous ? (
+            <Link className="button" to={`${here}?week=${shown.previous}`}>
+              ← Week before
+            </Link>
+          ) : null}
+          {shown.next ? (
+            <Link className="button" to={`${here}?week=${shown.next}`}>
+              Week after →
+            </Link>
+          ) : null}
+        </nav>
+      ) : null}
 
       <SlotList slots={slots} label="Lineup" />
 
