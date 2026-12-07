@@ -5,7 +5,7 @@
 // Nothing here changes a roster or a score, so it takes no lock: a comment
 // and a trade can go on side by side. A season that is over can still be
 // read, and nothing more can be written in it.
-import { and, asc, desc, eq, inArray, isNull, lt, or } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, lt, or } from "drizzle-orm";
 import type {
   FeedAuthor,
   FeedComment,
@@ -28,6 +28,7 @@ import {
   feedItems,
   feedReactions,
   type leagues,
+  lineupLocks,
   matchups,
   players,
   rosterMoves,
@@ -337,8 +338,48 @@ export function createFeedService(db: Db, now: () => Date = () => new Date()) {
             .from(teamWeeks)
             .leftJoin(players, eq(players.id, teamWeeks.missedPlayerId))
             .where(and(eq(teamWeeks.leagueId, league.id), inArray(teamWeeks.week, wrappedUp)));
+    // The best games anyone had in a lineup in those weeks, the best first.
+    const topGames =
+      wrappedUp.length === 0
+        ? []
+        : await db
+            .select({
+              week: lineupLocks.week,
+              teamId: lineupLocks.teamId,
+              points: lineupLocks.points,
+              playerId: players.id,
+              playerName: players.fullName,
+            })
+            .from(lineupLocks)
+            .innerJoin(players, eq(players.id, lineupLocks.playerId))
+            .where(
+              and(
+                eq(lineupLocks.leagueId, league.id),
+                inArray(lineupLocks.week, wrappedUp),
+                gt(lineupLocks.points, 0),
+              ),
+            )
+            .orderBy(desc(lineupLocks.points), asc(lineupLocks.id));
+    const weeksMatchups =
+      wrappedUp.length === 0
+        ? []
+        : await db
+            .select()
+            .from(matchups)
+            .where(and(eq(matchups.leagueId, league.id), inArray(matchups.week, wrappedUp)))
+            .orderBy(asc(matchups.id));
     const wrapUpOf = (week: string): FeedWrapUp | null => {
       if (!scoreOf) return null;
+      const top = topGames.find((game) => game.week === week);
+      // One matchup is not the closest of anything.
+      const played = weeksMatchups.filter((row) => row.week === week);
+      const margin = (row: (typeof played)[number]) =>
+        Math.abs(scoreOf(row.homeTeamId, week).total - scoreOf(row.awayTeamId, week).total);
+      const close =
+        played.length < 2 ? undefined : [...played].sort((a, b) => margin(a) - margin(b))[0];
+      const lead = close
+        ? scoreOf(close.homeTeamId, week).total - scoreOf(close.awayTeamId, week).total
+        : 0;
       const weeks = weighed
         .filter((row) => row.week === week)
         .map((row) => ({ ...row, id: row.teamId, score: scoreOf(row.teamId, week).total }));
@@ -371,6 +412,35 @@ export function createFeedService(db: Db, now: () => Date = () => new Date()) {
                   },
           })),
         ...named,
+        topGame:
+          top?.points == null
+            ? null
+            : {
+                player: { id: top.playerId, name: top.playerName },
+                team: teamNamed(top.teamId),
+                points: top.points / 100,
+              },
+        closest: close
+          ? {
+              id: close.id,
+              home: {
+                team: teamNamed(close.homeTeamId),
+                score: scoreOf(close.homeTeamId, week).total / 100,
+              },
+              away: {
+                team: teamNamed(close.awayTeamId),
+                score: scoreOf(close.awayTeamId, week).total / 100,
+              },
+              winner:
+                close.kind === "regular"
+                  ? lead > 0
+                    ? "home"
+                    : lead < 0
+                      ? "away"
+                      : "tie"
+                  : decided(close, scoreOf).winner,
+            }
+          : null,
       };
     };
 

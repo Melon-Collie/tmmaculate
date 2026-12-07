@@ -5,7 +5,7 @@ import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "./app.ts";
 import { createAuth, resolveAuthSecret } from "./auth.ts";
-import type { League, Me } from "./contract.ts";
+import type { ApiToken, League, LeagueFeed, Me, NewApiToken, TokenAccess } from "./contract.ts";
 import { createDb } from "./db/client.ts";
 import { instanceSecrets, leagues, users } from "./db/schema.ts";
 import type { EmailMessage } from "./email/mailer.ts";
@@ -23,6 +23,7 @@ import { createWaiverService } from "./leagues/waivers.ts";
 import { createLiveService } from "./live/index.ts";
 import { MIGRATIONS_DIR } from "./paths.ts";
 import { TEST_ORIGIN, testBrowser } from "./testing.ts";
+import { createTokenService } from "./tokens.ts";
 
 const database = createDb(loadEnv().DATABASE_URL);
 const { db } = database;
@@ -39,7 +40,7 @@ const auth = createAuth({
   trustedOrigins: [DEV_ORIGIN],
   sendEmail: (message) => sent.push(message),
 });
-const app = createApp({
+const deps = {
   pingDb: database.ping,
   authHandler: auth.handler,
   getUser: auth.getUser,
@@ -53,8 +54,10 @@ const app = createApp({
   trades: createTradeService(db),
   waivers: createWaiverService(db),
   feed: createFeedService(db),
+  tokens: createTokenService(db),
   live: createLiveService(db),
-});
+};
+const app = createApp(deps);
 
 /** The same app as an installation with no mail server would run it. */
 const authWithoutEmail = createAuth({
@@ -77,6 +80,7 @@ const appWithoutEmail = createApp({
   trades: createTradeService(db),
   waivers: createWaiverService(db),
   feed: createFeedService(db),
+  tokens: createTokenService(db),
   live: createLiveService(db),
 });
 
@@ -103,6 +107,7 @@ const appByInvite = createApp({
   trades: createTradeService(db),
   waivers: createWaiverService(db),
   feed: createFeedService(db),
+  tokens: createTokenService(db),
   live: createLiveService(db),
 });
 
@@ -938,5 +943,143 @@ describe("running a league", () => {
     const res = await ana.deleteFrom("https://evil.example", `/api/v1/leagues/${league.id}`);
     expect(res.status).toBe(403);
     expect((await ana.get(`/api/v1/leagues/${league.id}`)).status).toBe(200);
+  });
+});
+
+describe("API tokens", () => {
+  /** A script: no cookies and no Origin, only the token. */
+  const script = (token: string) => {
+    const request = (method: string, path: string, body?: unknown) =>
+      app.request(path, {
+        method,
+        headers: {
+          authorization: `Bearer ${token}`,
+          ...(body === undefined ? {} : { "content-type": "application/json" }),
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+    return {
+      get: (path: string) => request("GET", path),
+      post: (path: string, body?: unknown) => request("POST", path, body),
+      delete: (path: string) => request("DELETE", path),
+    };
+  };
+  const made = async (user: Browser, name: string, access: TokenAccess) => {
+    const res = await user.post("/api/v1/me/tokens", { name, access });
+    expect(res.status).toBe(201);
+    return (await res.json()) as NewApiToken;
+  };
+  const listed = async (user: Browser) =>
+    (await (await user.get("/api/v1/me/tokens")).json()) as ApiToken[];
+
+  it("are made on an account, shown once, and sign a script in as their owner", async () => {
+    const ana = await signedUp("Ana");
+    const league = await leagueOf(ana);
+    const made1 = await made(ana, "Discord bot", "read");
+    expect(made1.token).toMatch(/^tmm_[\w-]{43}$/);
+    expect(made1).toMatchObject({
+      name: "Discord bot",
+      access: "read",
+      ending: made1.token.slice(-4),
+      lastUsedAt: null,
+    });
+    // The list never has the token itself.
+    const { token: _, ...kept } = made1;
+    expect(await listed(ana)).toEqual([kept]);
+
+    const bot = script(made1.token);
+    const me = await bot.get("/api/v1/me");
+    expect(me.status).toBe(200);
+    expect(await me.json()).toMatchObject({ id: ana.id, name: "Ana" });
+    const mine = (await (await bot.get("/api/v1/leagues")).json()) as {
+      leagues: { id: number }[];
+    };
+    expect(mine.leagues.map((one) => one.id)).toEqual([league.id]);
+    // Using it is written down.
+    expect((await listed(ana))[0]?.lastUsedAt).not.toBeNull();
+  });
+
+  it("change nothing when they were made to read, and anything their owner can otherwise", async () => {
+    const ana = await signedUp("Ana");
+    const league = await leagueOf(ana);
+    const reader = script((await made(ana, "Reader", "read")).token);
+    const writer = script((await made(ana, "Writer", "write")).token);
+    const base = `/api/v1/leagues/${league.id}`;
+
+    const refused = await reader.post(`${base}/feed/posts`, { body: "Hello" });
+    expect(refused.status).toBe(403);
+    expect(((await refused.json()) as { error: { message: string } }).error.message).toBe(
+      "This API token can only read. Make one that can also write on your account page.",
+    );
+    expect((await reader.get(`${base}/feed`)).status).toBe(200);
+
+    expect((await writer.post(`${base}/feed/posts`, { body: "Hello" })).status).toBe(201);
+    const feed = (await (await reader.get(`${base}/feed`)).json()) as LeagueFeed;
+    expect(feed.items.map((item) => (item.kind === "post" ? item.post.author.name : ""))).toEqual([
+      "Ana",
+    ]);
+  });
+
+  it("are refused when wrong or revoked, whatever cookies come along", async () => {
+    const ana = await signedUp("Ana");
+    const ben = await signedUp("Ben");
+    const token = await made(ana, "Bot", "write");
+    const bot = script(token.token);
+
+    const wrong = await script("tmm_not-a-token").get("/api/v1/me");
+    expect(wrong.status).toBe(401);
+    expect(await errorCode(wrong)).toBe("unauthenticated");
+    expect((await script("something-else").get("/api/v1/me")).status).toBe(401);
+
+    // Only its owner can revoke it.
+    expect((await ben.delete(`/api/v1/me/tokens/${token.id}`)).status).toBe(404);
+    expect(await listed(ben)).toEqual([]);
+    expect((await bot.get("/api/v1/me")).status).toBe(200);
+    expect((await ana.delete(`/api/v1/me/tokens/${token.id}`)).status).toBe(204);
+    expect((await bot.get("/api/v1/me")).status).toBe(401);
+    expect(await listed(ana)).toEqual([]);
+  });
+
+  it("cannot make or revoke tokens, and an account keeps ten", async () => {
+    const ana = await signedUp("Ana");
+    const first = await made(ana, "Bot", "write");
+    const bot = script(first.token);
+    for (const res of [
+      await bot.get("/api/v1/me/tokens"),
+      await bot.post("/api/v1/me/tokens", { name: "Another", access: "write" }),
+      await bot.delete(`/api/v1/me/tokens/${first.id}`),
+    ]) {
+      expect(res.status).toBe(403);
+    }
+    expect(await listed(ana)).toHaveLength(1);
+
+    for (let count = 2; count <= 10; count++) await made(ana, `Bot ${count}`, "read");
+    const tooMany = await ana.post("/api/v1/me/tokens", { name: "One more", access: "read" });
+    expect(tooMany.status).toBe(409);
+    expect((await ana.post("/api/v1/me/tokens", { name: " ", access: "read" })).status).toBe(400);
+    expect((await ana.post("/api/v1/me/tokens", { name: "Bot", access: "all" })).status).toBe(400);
+  });
+
+  it("go when the account does, and are slowed down after 120 requests in a minute", async () => {
+    let clock = new Date("2026-12-07T12:00:00Z");
+    const timed = createApp({
+      ...deps,
+      tokens: createTokenService(db, () => clock),
+    });
+    const ana = await signedUp("Ana");
+    const token = await made(ana, "Bot", "read");
+    const ask = () =>
+      timed.request("/api/v1/me", { headers: { authorization: `Bearer ${token.token}` } });
+    for (let count = 1; count <= 120; count++) expect((await ask()).status).toBe(200);
+    const slowed = await ask();
+    expect(slowed.status).toBe(429);
+    expect(await errorCode(slowed)).toBe("rate_limited");
+    expect(slowed.headers.get("retry-after")).toBe("60");
+    // The next minute is a new one.
+    clock = new Date("2026-12-07T12:01:00Z");
+    expect((await ask()).status).toBe(200);
+
+    await db.execute(sql`delete from users where id = ${ana.id}`);
+    expect((await ask()).status).toBe(401);
   });
 });

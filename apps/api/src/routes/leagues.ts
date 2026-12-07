@@ -482,7 +482,7 @@ export function registerLeagueRoutes(
       },
     }),
     async (c) => {
-      const user = await getUser(c.req.raw.headers);
+      const user = c.get("tokenUser") ?? (await getUser(c.req.raw.headers));
       return c.json(await leagues.previewInvite(user, c.req.valid("param").inviteCode), 200);
     },
   );

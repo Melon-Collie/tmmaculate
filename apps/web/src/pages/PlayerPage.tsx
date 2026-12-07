@@ -3,6 +3,8 @@ import { type FormEvent, useState } from "react";
 import { Link, useParams } from "react-router";
 import {
   api,
+  type League,
+  type LeaguePlayer,
   type PlayerDetail,
   type PlayerGame,
   type PlayerGameLine,
@@ -15,7 +17,7 @@ import { INJURY_LABELS, positionLabel } from "../players.tsx";
 import { seasonName } from "../seasons.ts";
 import { useMe } from "../session.ts";
 import { Choice, ErrorNote, LoadFailed, Loading } from "../ui.tsx";
-import { runTime } from "../waivers.tsx";
+import { ClaimForm, runTime } from "../waivers.tsx";
 import { useLeague } from "./LeaguePage.tsx";
 
 /** The stats with a column of their own, in the order a box score has them. */
@@ -166,6 +168,88 @@ function PositionsForm({
  * One NBA player: who has him in this league, what his team plays next, his
  * games one by one and his seasons added up.
  */
+/**
+ * Getting a free agent onto the viewer's own team, from his page: adding
+ * him, or putting in a claim where the league wants one. The commissioner
+ * fills other teams from the players list.
+ */
+function GetHim({
+  league,
+  team,
+  player,
+}: {
+  league: League;
+  team: League["teams"][number];
+  player: LeaguePlayer;
+}) {
+  const queryClient = useQueryClient();
+  const [claiming, setClaiming] = useState(false);
+  const runsAt = player.claimRunsAt;
+  const waivers = useQuery({
+    queryKey: ["league", league.id, "waivers"],
+    queryFn: () => api.waivers(league.id),
+    enabled: runsAt !== null,
+  });
+  const add = useMutation({
+    mutationFn: () => api.addPlayer(league.id, team.id, player.id),
+    // Whether it worked or someone else got there first, he is not where he was.
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["league", league.id] }),
+  });
+  const full = team.playerCount >= league.rosterSize;
+
+  if (runsAt === null) {
+    return (
+      <>
+        <p className="actions">
+          <button
+            className="button primary"
+            type="button"
+            disabled={full || add.isPending}
+            onClick={() => add.mutate()}
+          >
+            Add him to {team.name}
+          </button>
+        </p>
+        {full ? (
+          <p className="muted">
+            Your roster is full, with {team.playerCount} of {league.rosterSize} players.{" "}
+            <Link to={`/leagues/${league.id}/teams/${team.id}`}>Drop one to make room</Link>
+          </p>
+        ) : null}
+        <ErrorNote error={add.error} />
+      </>
+    );
+  }
+  if (waivers.error) return <ErrorNote error={waivers.error} />;
+  if (!waivers.data) return null;
+  if (waivers.data.claims.some((claim) => claim.player.id === player.id)) {
+    return (
+      <p>
+        Your claim for him is in. <Link to={`/leagues/${league.id}/waivers`}>Your claims</Link>
+      </p>
+    );
+  }
+  if (!claiming) {
+    return (
+      <p className="actions">
+        <button className="button primary" type="button" onClick={() => setClaiming(true)}>
+          Claim him for {team.name}
+        </button>
+      </p>
+    );
+  }
+  return (
+    <ClaimForm
+      league={league}
+      teamId={team.id}
+      player={player}
+      runsAt={runsAt}
+      faabLeft={waivers.data.teams.find((row) => row.team.id === team.id)?.faabLeft ?? null}
+      onDone={() => setClaiming(false)}
+    />
+  );
+}
+
 export function PlayerPage() {
   const leagueId = Number(useParams().leagueId);
   const playerId = Number(useParams().playerId);
@@ -211,6 +295,12 @@ export function PlayerPage() {
   // His newest season, for the row of averages under his name.
   const latest = seasons[0];
   const canSetPositions = league.data.commissionerId === me?.id && league.data.endedAt === null;
+  // Until a draft is over, it is the only way onto a roster.
+  const { draftStatus } = league.data;
+  const canGet = league.data.endedAt === null && (draftStatus === null || draftStatus === "done");
+  const mine = league.data.teams.find((team) => team.owner.id === me?.id);
+  // A commissioner with no team of their own fills the others' from the list.
+  const canFill = canGet && league.data.commissionerId === me?.id;
 
   return (
     <>
@@ -242,17 +332,20 @@ export function PlayerPage() {
             {player.claimRunsAt === null
               ? "Free agent"
               : `${league.data.freeAgents === "claims" ? "By claim" : "On waivers"}: claims for him are settled ${runTime(player.claimRunsAt)}`}
-            {league.data.endedAt === null ? (
+            {canFill && !mine ? (
               <>
                 {" · "}
                 <Link to={`/leagues/${leagueId}/players?search=${encodeURIComponent(player.name)}`}>
-                  {player.claimRunsAt === null ? "Add him" : "Claim him"} from the players list
+                  Add him to a team from the players list
                 </Link>
               </>
             ) : null}
           </>
         )}
       </p>
+      {mine && canGet && !player.fantasyTeam ? (
+        <GetHim league={league.data} team={mine} player={player} />
+      ) : null}
       {injury ? (
         <p>
           <span className="injury">{INJURY_LABELS[injury.status]}</span>

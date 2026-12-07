@@ -28,6 +28,7 @@ import {
   matchups,
   playoffSeeds,
   schedules,
+  teamWeeks,
   users,
 } from "../db/schema.ts";
 import { LeagueError, lockAsCommissioner, requireMember, type Viewer } from "./access.ts";
@@ -410,11 +411,15 @@ export function createMatchupService(db: Db, now: () => Date = () => new Date())
       const { league } = await requireMember(db, leagueId, viewer);
       await settle(db, league, now());
       const at = now();
-      const [schedule, teams, pairings, scoreOf] = await Promise.all([
+      const [schedule, teams, pairings, scoreOf, weighed] = await Promise.all([
         scheduleRow(db, leagueId),
         teamsOf(db, leagueId),
         pairingsOf(db, leagueId),
         frozenScores(db, leagueId),
+        db
+          .select({ teamId: teamWeeks.teamId, week: teamWeeks.week, possible: teamWeeks.possible })
+          .from(teamWeeks)
+          .where(eq(teamWeeks.leagueId, leagueId)),
       ]);
       const played = pairings.filter(
         (pairing) => pairing.kind === "regular" && stateOf(pairing.week, at) === "final",
@@ -433,11 +438,28 @@ export function createMatchupService(db: Db, now: () => Date = () => new Date())
         weeksPlayed: regular.filter((week) => stateOf(week.start, at) === "final").length,
         weeks: regular.length,
         playoffTeams: schedule?.playoffTeams ?? 0,
-        teams: table.map((row) => ({
-          ...row,
-          pointsFor: row.pointsFor / 100,
-          pointsAgainst: row.pointsAgainst / 100,
-        })),
+        teams: table.map((row) => {
+          // Like the points, over the weeks the team had a matchup.
+          const mine = weighed.filter(
+            (week) =>
+              week.teamId === row.team.id &&
+              played.some(
+                (pairing) =>
+                  pairing.week === week.week &&
+                  (pairing.homeTeamId === row.team.id || pairing.awayTeamId === row.team.id),
+              ),
+          );
+          const left = mine.reduce(
+            (sum, week) => sum + week.possible - scoreOf(row.team.id, week.week).total,
+            0,
+          );
+          return {
+            ...row,
+            pointsFor: row.pointsFor / 100,
+            pointsAgainst: row.pointsAgainst / 100,
+            pointsLeft: mine.length === 0 ? null : left / 100,
+          };
+        }),
       };
     },
   };

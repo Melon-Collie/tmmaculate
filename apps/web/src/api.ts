@@ -1,6 +1,7 @@
 // Every call the web app makes to the API. Body types come from the API's own
 // contract, so a change there that this file does not follow fails typecheck.
 import type {
+  ApiToken,
   ClaimChanges,
   Draft,
   DraftClock,
@@ -40,6 +41,7 @@ import type {
   MatchupDetail,
   MatchupLineup,
   Me,
+  NewApiToken,
   NewClaim,
   NewLeague,
   NewSchedule,
@@ -56,6 +58,7 @@ import type {
   StatLine,
   TeamLineup,
   TeamRoster,
+  TokenAccess,
   Trade,
   TradePick,
   TradeReview,
@@ -68,6 +71,7 @@ import type {
 } from "@tmmaculate/api/contract";
 
 export type {
+  ApiToken,
   ClaimChanges,
   Draft,
   DraftClock,
@@ -105,6 +109,7 @@ export type {
   MatchupDetail,
   MatchupLineup,
   Me,
+  NewApiToken,
   NewClaim,
   NewLeague,
   NewSchedule,
@@ -121,6 +126,7 @@ export type {
   StatLine,
   TeamLineup,
   TeamRoster,
+  TokenAccess,
   Trade,
   TradePick,
   TradeReview,
@@ -283,6 +289,10 @@ export const api = {
   instance: () => request<Instance>("GET", "/instance"),
 
   me: () => request<Me>("GET", "/me"),
+  tokens: () => request<ApiToken[]>("GET", "/me/tokens"),
+  createToken: (name: string, access: TokenAccess) =>
+    request<NewApiToken>("POST", "/me/tokens", { name, access }),
+  revokeToken: (tokenId: number) => request<void>("DELETE", `/me/tokens/${tokenId}`),
 
   leagues: async () => (await request<{ leagues: LeagueSummary[] }>("GET", "/leagues")).leagues,
   league: (id: number) => request<League>("GET", `/leagues/${id}`),

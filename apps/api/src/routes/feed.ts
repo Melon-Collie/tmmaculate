@@ -259,6 +259,32 @@ const ItemSchema = z
           worstManaged: z.number().int().nullable().openapi({
             description: "The team that left the most of them unused.",
           }),
+          topGame: z
+            .object({
+              player,
+              team: team.openapi({ description: "The team that had it in its lineup." }),
+              points: z.number(),
+            })
+            .nullable()
+            .openapi({
+              description:
+                "The best game anyone had in a lineup that week. Null when no lineup had one worth anything.",
+            }),
+          closest: z
+            .object({
+              id: z.number().int(),
+              home: z.object({ team, score: z.number() }),
+              away: z.object({ team, score: z.number() }),
+              winner: z.enum(["home", "away", "tie"]).openapi({
+                description:
+                  "A playoff matchup level on points still has a winner, by its tiebreaks.",
+              }),
+            })
+            .nullable()
+            .openapi({
+              description:
+                "The matchup decided by the fewest points. Null in a week with fewer than two.",
+            }),
         })
         .openapi({
           description:

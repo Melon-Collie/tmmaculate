@@ -76,6 +76,22 @@ browser ──▶ app container ──▶ Postgres
   inbox. Asking for one answers the same whether or not the address has an
   account, and does not wait for the mail server, so neither the answer nor
   its timing tells who is registered.
+- **A script signs in with an API token** (`apps/api/src/tokens.ts`). A
+  person makes one on their account page, names it, and chooses whether it
+  can only read or can also write. Sent as `Authorization: Bearer tmm_...`,
+  it makes the request its owner's, in every league they are in; there are
+  no tokens for one league or one kind of thing yet. A read-only token is
+  refused every request but a GET. The token is 32 random bytes, shown once;
+  the database keeps its SHA-256 and its last four characters. An account
+  keeps ten, and revoking one signs out whatever uses it at once.
+- **A token cannot look after tokens.** Listing, making and revoking them
+  takes a browser session, so a token that leaks cannot make itself a
+  successor or end the others. Nor does it reach anything under
+  `/api/auth`: changing a password or an email stays with the person.
+- **One token makes 120 requests a minute**, counted in the server's memory,
+  and gets a 429 with `Retry-After` beyond that. It is there to stop a
+  script that has run away, not to meter anyone: a restart forgets the
+  count, and browser sessions are not counted at all.
 - **Sign-up can be by invitation** (`SIGNUPS=invite`; the default is open).
   Then a new account needs the invite code of a league that has not ended,
   which the web app sends along when someone signs up from an invite link.
@@ -460,6 +476,10 @@ browser ──▶ app container ──▶ Postgres
   games won with a tie as half a win, then by points scored, then by name so
   the order never wavers (`leagues/standings.ts`). A team that has not played
   yet sits between a win and a loss. A bye week counts for nothing.
+- **The table also has the points each team left on the table** (see the
+  feed's wrap-up for what that is), added up over the same weeks as its
+  points. It ranks nothing. Weeks closed before it was written down are not
+  in the sum, and the column is not shown until one week is.
 - **Not built yet:** changing a schedule once the season is under way, and
   handing a team to a new owner, which is what a league will need when
   someone quits mid-season.
@@ -520,6 +540,12 @@ winning it and the score each is on course for. The rules are in
   change before the week is out; and whether a manager will in fact be
   careful. It has not been checked against how real weeks ended, because
   there are none yet.
+- **It does not tell a manager what to do.** The forecast decides for every
+  team whether a game is worth locking, and it would be easy to show that
+  on the lineup page. That is left out on purpose: when to lock is the game.
+  The wrap-up says afterwards what the best lineup would have been, and
+  that is as far as it goes. Chances of making the playoffs are not
+  forecast either, for now.
 
 ## Playoffs
 
@@ -590,6 +616,9 @@ winning it and the score each is on course for. The rules are in
   lineup had a game in it gets no wrap-up. It judges with hindsight, so luck
   is in it: a manager who took a good game is marked down when the player
   has a better one later. Weeks closed before wrap-ups existed have none.
+- **Two more lines need nothing written down:** the game of the week, which
+  is the best single game in anyone's lineup (a better one nobody locked
+  does not count), and the closest matchup, in a week that had two or more.
 - **What the feed leaves out.** Players that change teams in a trade are in
   the trade's item, not listed again as moves. Why a trade fell through is
   for its two teams only; the feed just says that it did. Claims that lost
@@ -845,8 +874,6 @@ Each of these is deliberately left open until a feature needs it.
   ESPN refuses the server, with sign-up by invitation. Decide
   before opening it up, once balldontlie has answered whether its cheaper tier
   updates during games and ESPN's stability has been watched for a while.
-- **API tokens.** How scripts and other apps sign in. Today only the browser
-  session cookie does.
 - **Background jobs beyond data refresh**: so far everything with a deadline
   (weeks, picks, trades, waivers) is settled by the next request, which needs
   none. Something that must happen with nobody there, such as an email when

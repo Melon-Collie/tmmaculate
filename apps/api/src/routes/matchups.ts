@@ -193,6 +193,10 @@ const StandingsSchema = z
           ties: z.number().int(),
           pointsFor: z.number(),
           pointsAgainst: z.number(),
+          pointsLeft: z.number().nullable().openapi({
+            description:
+              "The points it left on the table in the weeks it had a matchup: the most it could have scored, with the best lineup there was among its players' games, less what it did. Null when none of those weeks has that written down.",
+          }),
         }),
       )
       .openapi({

@@ -17,6 +17,7 @@ import { createWaiverService } from "./leagues/waivers.ts";
 import { createHub, createLiveService, feedHub } from "./live/index.ts";
 import { MIGRATIONS_DIR } from "./paths.ts";
 import { createProvider } from "./providers/index.ts";
+import { createTokenService } from "./tokens.ts";
 
 const env = loadEnv();
 const database = createDb(env.DATABASE_URL);
@@ -61,6 +62,7 @@ const app = createApp({
   trades: createTradeService(database.db),
   waivers: createWaiverService(database.db),
   feed: createFeedService(database.db),
+  tokens: createTokenService(database.db),
   live: createLiveService(database.db, hub),
 });
 

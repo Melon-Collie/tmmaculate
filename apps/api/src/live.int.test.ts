@@ -21,6 +21,7 @@ import { createHub, createLiveService, feedHub, LIVE_CHANNEL } from "./live/inde
 import { leagueChanged, parseSignal, type Signal } from "./live/signal.ts";
 import { MIGRATIONS_DIR } from "./paths.ts";
 import { reading, TEST_ORIGIN, testBrowser } from "./testing.ts";
+import { createTokenService } from "./tokens.ts";
 
 const database = createDb(loadEnv().DATABASE_URL);
 const { db } = database;
@@ -56,6 +57,7 @@ const app = createApp({
   trades: createTradeService(db, now),
   waivers: createWaiverService(db, now),
   feed: createFeedService(db, now),
+  tokens: createTokenService(db, now),
   live: createLiveService(db, hub),
 });
 

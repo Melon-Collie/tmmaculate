@@ -92,6 +92,13 @@ jobs:
           echo restore | ./tmmaculate restore backups/*.dump
           docker compose up --detach --wait
           ./tmmaculate status
+          # Another name for the site sends people on to the same page of the app.
+          echo REDIRECT_FROM=http://also.localhost >> .env
+          docker compose up --detach --wait
+          sent="$(curl --silent --output /dev/null --write-out '%{http_code} %{redirect_url}' \
+            --header 'Host: also.localhost' 'http://localhost/leagues/7?week=2')"
+          [ "$sent" = '301 http://localhost/leagues/7?week=2' ] || { echo "Got: $sent"; exit 1; }
+          curl --fail --silent --show-error http://localhost/ | grep --quiet '<div id="root">'
 
       - name: Server logs
         if: failure()

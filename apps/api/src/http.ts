@@ -10,6 +10,8 @@ export type AppEnv = {
   Variables: {
     /** Set by `requireUser` on routes that need someone signed in. */
     user: SessionUser;
+    /** Whose API token the request carries, when it carries one instead of a session. */
+    tokenUser?: SessionUser;
   };
 };
 
@@ -23,6 +25,7 @@ export const ErrorSchema = z
         "forbidden",
         "not_found",
         "conflict",
+        "rate_limited",
         "internal_error",
       ]),
       /** Written for people; safe to show as is. */
@@ -41,6 +44,7 @@ export const STATUS_OF = {
   forbidden: 403,
   not_found: 404,
   conflict: 409,
+  rate_limited: 429,
   internal_error: 500,
 } as const satisfies Record<ErrorCode, number>;
 

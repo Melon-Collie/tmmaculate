@@ -11,6 +11,7 @@ import type {
   LeagueDraft,
   LeagueFeed,
   LeagueSchedule,
+  LeagueStandings,
   NewClaim,
   Trade,
 } from "./contract.ts";
@@ -28,6 +29,7 @@ import { createWaiverService } from "./leagues/waivers.ts";
 import { createLiveService } from "./live/index.ts";
 import { MIGRATIONS_DIR } from "./paths.ts";
 import { TEST_ORIGIN, testBrowser } from "./testing.ts";
+import { createTokenService } from "./tokens.ts";
 
 const database = createDb(loadEnv().DATABASE_URL);
 const { db } = database;
@@ -60,6 +62,7 @@ const app = createApp({
   trades: createTradeService(db, now),
   waivers: createWaiverService(db, now),
   feed: createFeedService(db, now),
+  tokens: createTokenService(db, now),
   live: createLiveService(db),
 });
 
@@ -788,8 +791,28 @@ describe("what happens in the league", () => {
         worst: benTeam,
         bestManaged: catTeam,
         worstManaged: anaTeam,
+        // The best game in a lineup: the 90 nobody locked is not one.
+        topGame: { player: ace, team: { id: anaTeam, name: "Team Ana" }, points: 40 },
+        // Three teams play one matchup a week, which is not the closest of anything.
+        closest: null,
       },
     });
+    // The season's table has what each team left, over the weeks it played in.
+    const table = async () =>
+      ((await (await cat.get(`${base}/standings`)).json()) as LeagueStandings).teams.map((row) => [
+        row.team.name,
+        row.pointsLeft,
+      ]);
+    const [matchup] = feed.items.flatMap((item) => (item.kind === "matchup" ? item.matchup : []));
+    const sat = (name: string) =>
+      matchup?.home.team.name !== name && matchup?.away.team.name !== name;
+    expect((await table()).sort()).toEqual(
+      [
+        ["Team Ana", sat("Team Ana") ? null : 50],
+        ["Team Ben", sat("Team Ben") ? null : 8],
+        ["Team Cat", sat("Team Cat") ? null : 0],
+      ].sort(),
+    );
     // It is an item like any other: it can be commented on.
     const commented = await itemOf(
       cat.post(`${base}/feed/items/${first.id}/comments`, { body: "Robbed." }),
@@ -813,6 +836,45 @@ describe("what happens in the league", () => {
       [55, 55, null],
       [53, 53, null],
     ]);
+  });
+
+  it("names the closest matchup of a week that had more than one", async () => {
+    const { ana, league, base, teamIds } = await made({}, [
+      ["Ace Guard"],
+      ["Bo Forward"],
+      ["Cy Center"],
+    ]);
+    const dee = await signedUp("Dee");
+    const joined = await dee.post(`/api/v1/invites/${league.inviteCode}/join`, {
+      teamName: "Team Dee",
+    });
+    expect(joined.status).toBe(201);
+    const deeTeam = ((await joined.json()) as League).teams.find(
+      (team) => !teamIds.includes(team.id),
+    )?.id;
+    const added = await ana.post(`${base}/teams/${deeTeam}/players`, {
+      playerId: idOf["Di Guard"],
+    });
+    expect(added.status).toBe(201);
+    const scheduled = await ana.post(`${base}/schedule`, { firstWeek: "2026-11-30", weeks: 3 });
+    expect(scheduled.status).toBe(201);
+
+    // The four score 40, 35, 30 and 28, whoever plays whom.
+    at("2026-12-07T17:00:00Z");
+    const { items } = await feedOf(dee, base);
+    const [wrapUp] = items.flatMap((item) => (item.kind === "wrap_up" ? item.wrapUp : []));
+    const results = items.flatMap((item) => (item.kind === "matchup" ? item.matchup : []));
+    expect(results).toHaveLength(2);
+    const margin = (matchup: (typeof results)[number]) =>
+      Math.abs((matchup.home.score ?? 0) - (matchup.away.score ?? 0));
+    const [tight] = [...results].sort((a, b) => margin(a) - margin(b));
+    expect(wrapUp?.closest).toEqual({
+      id: tight?.id,
+      home: { team: tight?.home.team, score: tight?.home.score },
+      away: { team: tight?.away.team, score: tight?.away.score },
+      winner: tight?.winner,
+    });
+    expect(wrapUp?.topGame).toMatchObject({ player: { name: "Ace Guard" }, points: 40 });
   });
 
   it("counts what a team could have had: the locked game of a player who left, and no game from before one came", async () => {

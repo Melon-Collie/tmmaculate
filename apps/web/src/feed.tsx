@@ -262,6 +262,9 @@ function WrapUpLines({ leagueId, wrapUp }: { leagueId: number; wrapUp: WrapUp })
       ? `left ${formatPoints(possible - score)} points on the table: ${formatPoints(score)} of a possible ${formatPoints(possible)}`
       : `left nothing on the table: all ${formatPoints(possible)} it could have scored`;
   const missed = loosest?.missed;
+  const { topGame, closest } = wrapUp;
+  const [won, lost] =
+    closest?.winner === "away" ? [closest.away, closest.home] : [closest?.home, closest?.away];
   return (
     <dl className="wrap-up">
       {best ? (
@@ -277,6 +280,30 @@ function WrapUpLines({ leagueId, wrapUp }: { leagueId: number; wrapUp: WrapUp })
           <dt>Worst week</dt>
           <dd>
             {link(worst)} scored {formatPoints(worst.score)}, the fewest.
+          </dd>
+        </div>
+      ) : null}
+      {closest && won && lost ? (
+        <div>
+          <dt>Closest matchup</dt>
+          <dd>
+            <Link to={`/leagues/${leagueId}/matchups/${closest.id}`}>
+              {won.score !== lost.score
+                ? `${won.team.name} beat ${lost.team.name} by ${formatPoints(won.score - lost.score)}, ${formatPoints(won.score)} to ${formatPoints(lost.score)}`
+                : closest.winner === "tie"
+                  ? `${won.team.name} and ${lost.team.name} tied, ${formatPoints(won.score)} each`
+                  : `${won.team.name} and ${lost.team.name} were level at ${formatPoints(won.score)}, and ${won.team.name} went through`}
+            </Link>
+            .
+          </dd>
+        </div>
+      ) : null}
+      {topGame ? (
+        <div>
+          <dt>Game of the week</dt>
+          <dd>
+            <PlayerName player={topGame.player} /> scored {formatPoints(topGame.points)} for{" "}
+            {topGame.team.name}.
           </dd>
         </div>
       ) : null}

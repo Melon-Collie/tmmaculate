@@ -279,6 +279,34 @@ export const users = pgTable("users", {
   updatedAt: updatedAt(),
 });
 
+export const tokenAccess = pgEnum("token_access", ["read", "write"]);
+
+/**
+ * A person's API tokens: how their scripts sign in as them. The token itself
+ * is shown once, when it is made, and never kept.
+ */
+export const apiTokens = pgTable(
+  "api_tokens",
+  {
+    id: integer().primaryKey().generatedAlwaysAsIdentity(),
+    userId: text()
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** What its owner calls it. */
+    name: text().notNull(),
+    /** The SHA-256 of the token, in hex. */
+    hash: text().notNull().unique(),
+    /** The token's last four characters, to tell one from another. */
+    ending: text().notNull(),
+    /** "read" makes no changes; "write" does whatever its owner can. */
+    access: tokenAccess().notNull(),
+    createdAt: createdAt(),
+    /** Written every few minutes at most, not with every request. */
+    lastUsedAt: timestamp({ withTimezone: true }),
+  },
+  (t) => [index().on(t.userId)],
+);
+
 export const sessions = pgTable(
   "sessions",
   {

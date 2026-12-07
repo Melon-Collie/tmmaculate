@@ -6,6 +6,7 @@ import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App.tsx";
 import type {
+  ApiToken,
   Draft,
   DraftPick,
   FeedComment,
@@ -226,6 +227,7 @@ const authError = (code: string, message: string, status = 400) =>
 function open(path: string, given: Record<string, Answer>) {
   const answers: Record<string, Answer> = {
     "GET /api/v1/instance": () => Response.json({ emailEnabled: true }),
+    "GET /api/v1/me/tokens": () => Response.json([]),
     "GET /api/v1/leagues/7/scores": () => Response.json(SCORES),
     "GET /api/v1/leagues/7/schedule": () => Response.json(NO_SCHEDULE),
     ...given,
@@ -1107,6 +1109,64 @@ describe("your account", () => {
     await screen.findByRole("heading", { name: "Sign in" });
     expect(address()).toBe("/sign-in?next=%2Faccount");
   });
+
+  it("makes an API token, shows it once, and revokes one", async () => {
+    const kept: ApiToken = {
+      id: 1,
+      name: "Standings script",
+      access: "read",
+      ending: "x7Qa",
+      createdAt: "2026-12-01T12:00:00.000Z",
+      lastUsedAt: "2026-12-06T12:00:00.000Z",
+    };
+    const fresh: ApiToken = {
+      id: 2,
+      name: "Discord bot",
+      access: "write",
+      ending: "9fZk",
+      createdAt: "2026-12-07T12:00:00.000Z",
+      lastUsedAt: null,
+    };
+    let tokens = [kept];
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const { sent, user } = open("/account", {
+      "GET /api/v1/me": () => Response.json(ANA),
+      "GET /api/v1/me/tokens": () => Response.json(tokens),
+      "POST /api/v1/me/tokens": () => {
+        tokens = [kept, fresh];
+        return Response.json({ ...fresh, token: "tmm_made-up-token-9fZk" }, { status: 201 });
+      },
+      "DELETE /api/v1/me/tokens/1": () => {
+        tokens = [fresh];
+        return new Response(null, { status: 204 });
+      },
+    });
+
+    const list = await screen.findByRole("list", { name: "Your API tokens" });
+    expect(within(list).getAllByRole("listitem")[0]?.textContent).toContain(
+      "Standings scriptRead only · ends in x7Qa · made Dec 1, 2026 · last used Dec 6, 2026",
+    );
+    expect(screen.queryByText(/^tmm_/)).toBeNull();
+
+    await user.type(screen.getByLabelText(/Name for a new token/), "Discord bot");
+    await user.selectOptions(screen.getByLabelText("What it can do"), "write");
+    await user.click(screen.getByRole("button", { name: "Make a token" }));
+
+    expect(await screen.findByText("tmm_made-up-token-9fZk")).toBeDefined();
+    expect(screen.getByRole("status").textContent).toContain("it is not shown again");
+    expect(sent).toEqual([
+      { request: "POST /api/v1/me/tokens", body: { name: "Discord bot", access: "write" } },
+    ]);
+    await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(2));
+    expect(within(list).getAllByRole("listitem")[1]?.textContent).toContain(
+      "Discord botRead and write · ends in 9fZk · made Dec 7, 2026 · never used",
+    );
+
+    await user.click(screen.getByRole("button", { name: "Revoke Standings script" }));
+    await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(1));
+    // The new token stays on the page until it is left.
+    expect(screen.getByText("tmm_made-up-token-9fZk")).toBeDefined();
+  });
 });
 
 const player = (id: number, name: string, extra: Partial<LeaguePlayer> = {}): LeaguePlayer => ({
@@ -1431,24 +1491,65 @@ describe("a player's page", () => {
     );
     cleanup();
 
+    // A free agent is added from his own page, to the viewer's team.
+    let taken = false;
+    const { sent, user } = open("/leagues/7/players/11", {
+      ...answers(() => detail(taken ? { player: { ...SAM, fantasyTeam: KIT.fantasyTeam } } : {})),
+      "POST /api/v1/leagues/7/teams/2/players": () => {
+        taken = true;
+        return Response.json({}, { status: 201 });
+      },
+    });
+    expect(await screen.findByText(/^Free agent/)).toBeDefined();
+    await user.click(screen.getByRole("button", { name: "Add him to Airballs" }));
+    expect(await screen.findByRole("link", { name: "Airballs" })).toBeDefined();
+    expect(sent).toEqual([
+      { request: "POST /api/v1/leagues/7/teams/2/players", body: { playerId: 11 } },
+    ]);
+    expect(screen.queryByRole("button", { name: /Add him/ })).toBeNull();
+    cleanup();
+
+    // With a full roster the button waits, and says what is in the way.
+    open("/leagues/7/players/11", {
+      ...answers(detail),
+      "GET /api/v1/leagues/7": () =>
+        Response.json({
+          ...LEAGUE,
+          teams: LEAGUE.teams.map((team) => ({ ...team, playerCount: 2 })),
+        }),
+    });
+    const add = await screen.findByRole("button", { name: "Add him to Airballs" });
+    expect(add).toHaveProperty("disabled", true);
+    expect(screen.getByRole("link", { name: "Drop one to make room" }).getAttribute("href")).toBe(
+      "/leagues/7/teams/2",
+    );
+    cleanup();
+
+    // Nobody is added while the league drafts, or once the season is over.
+    open("/leagues/7/players/11", {
+      ...answers(detail),
+      "GET /api/v1/leagues/7": () => Response.json({ ...LEAGUE, draftStatus: "active" }),
+    });
+    expect(await screen.findByText(/^Free agent/)).toBeDefined();
+    expect(screen.queryByRole("button", { name: /Add him/ })).toBeNull();
+  });
+
+  it("sends a commissioner with no team of their own to the players list", async () => {
     const { user } = open("/leagues/7/players/11", {
       ...answers(detail),
+      "GET /api/v1/me": () => Response.json(ANA),
+      "GET /api/v1/leagues/7": () =>
+        Response.json({ ...LEAGUE, teams: LEAGUE.teams.filter((team) => team.id !== 1) }),
       "GET /api/v1/leagues/7/players?availability=available&sort=points&limit=50&offset=0&search=Sam+Fixture":
         () => Response.json({ players: [SAM], total: 1 }),
     });
-    expect(await screen.findByText(/^Free agent/)).toBeDefined();
     // The list of players opens with him searched for.
-    await user.click(screen.getByRole("link", { name: "Add him from the players list" }));
-    expect(await screen.findByRole("button", { name: "Add Sam Fixture" })).toBeDefined();
-    expect((screen.getByLabelText("Search by name") as HTMLInputElement).value).toBe("Sam Fixture");
-    cleanup();
-
-    open("/leagues/7/players/11", {
-      ...answers(() => detail({ player: { ...SAM, claimRunsAt: "2026-12-09T13:00:00.000Z" } })),
-      "GET /api/v1/leagues/7": () => Response.json({ ...LEAGUE, waivers: "rolling" }),
-    });
-    expect(await screen.findByText(/^On waivers: claims for him are settled /)).toBeDefined();
-    expect(screen.getByRole("link", { name: "Claim him from the players list" })).toBeDefined();
+    await user.click(
+      await screen.findByRole("link", { name: "Add him to a team from the players list" }),
+    );
+    expect((await screen.findByLabelText("Search by name")).getAttribute("value")).toBe(
+      "Sam Fixture",
+    );
   });
 
   it("shows what the injury report says, and a player with no team or games", async () => {
@@ -1984,6 +2085,7 @@ const STANDINGS: LeagueStandings = {
       ties: 0,
       pointsFor: 41.5,
       pointsAgainst: 38,
+      pointsLeft: null,
     },
     {
       rank: 2,
@@ -1993,6 +2095,7 @@ const STANDINGS: LeagueStandings = {
       ties: 0,
       pointsFor: 38,
       pointsAgainst: 41.5,
+      pointsLeft: null,
     },
   ],
 };
@@ -2013,6 +2116,30 @@ describe("a league with a schedule", () => {
     "GET /api/v1/leagues/7": () => Response.json({ ...LEAGUE, hasSchedule: true }),
     "GET /api/v1/leagues/7/schedule": () => Response.json(SCHEDULE),
     "GET /api/v1/leagues/7/standings": () => Response.json(STANDINGS),
+  });
+
+  it("adds the points each team left on the table to the standings once a week has them", async () => {
+    const [first, second] = STANDINGS.teams;
+    if (!first || !second) throw new Error("no standings");
+    open("/leagues/7", {
+      ...answers(ANA),
+      "GET /api/v1/leagues/7/matchups/52": () => Response.json(MATCHUP),
+      "GET /api/v1/leagues/7/standings": () =>
+        Response.json({
+          ...STANDINGS,
+          teams: [
+            { ...first, pointsLeft: 12.5 },
+            { ...second, pointsLeft: null },
+          ],
+        }),
+    });
+    const table = within(await screen.findByRole("table", { name: "Standings" }));
+    expect(table.getAllByRole("row").map((row) => row.textContent)).toEqual([
+      "#TeamW-L-TPFPALeft",
+      "1Bricklayers1-0-041.538.012.5",
+      "2Airballs0-1-038.041.5",
+    ]);
+    expect(table.getByTitle(/Points left on the table/).textContent).toBe("Left");
   });
 
   it("shows the standings, and leads with your own matchup as a headline", async () => {
@@ -3824,6 +3951,47 @@ describe("waivers", () => {
     expect(screen.queryByRole("link", { name: /Waivers/ })).toBeNull();
   });
 
+  it("take a claim from the player's own page", async () => {
+    let claims: WaiverClaim[] = [];
+    const { sent, user } = open("/leagues/7/players/11", {
+      ...answers(BEN, BIDS, () => waiversOf({ claims })),
+      "GET /api/v1/leagues/7/players/11": () =>
+        Response.json({
+          player: ON_WAIVERS,
+          defaultPositions: ["G"],
+          positionsSet: false,
+          jersey: null,
+          injury: null,
+          seasons: [],
+          season: null,
+          games: [],
+          upcoming: [],
+        }),
+      "GET /api/v1/leagues/7/teams/2": () => Response.json(rosterOf([KIT])),
+      "POST /api/v1/leagues/7/waivers/claims": () => {
+        claims = [claimOf(3, SAM_W, { bid: 4 })];
+        return Response.json(waiversOf({ claims }), { status: 201 });
+      },
+    });
+    expect(await screen.findByText(/^On waivers: claims for him are settled /)).toBeDefined();
+    await user.click(await screen.findByRole("button", { name: "Claim him for Airballs" }));
+    const form = within(await screen.findByRole("form", { name: "Claim Sam Fixture" }));
+    const bid = form.getByRole("spinbutton", { name: "Your bid, in dollars" });
+    await user.clear(bid);
+    await user.type(bid, "4");
+    await user.click(form.getByRole("button", { name: "Put in the claim" }));
+
+    const link = await screen.findByRole("link", { name: "Your claims" });
+    expect(link.getAttribute("href")).toBe("/leagues/7/waivers");
+    expect(sent).toEqual([
+      {
+        request: "POST /api/v1/leagues/7/waivers/claims",
+        body: { playerId: 11, dropPlayerId: null, bid: 4 },
+      },
+    ]);
+    expect(screen.queryByRole("button", { name: /Claim him/ })).toBeNull();
+  });
+
   it("make a player who is on them one to claim, with a bid and someone to drop", async () => {
     let claims: WaiverClaim[] = [];
     const full: League = {
@@ -4186,6 +4354,17 @@ describe("the league feed", () => {
         worst: 2,
         bestManaged: 3,
         worstManaged: 1,
+        topGame: {
+          player: { id: 12, name: "Rory Mock" },
+          team: { id: 1, name: "Bricklayers" },
+          points: 40,
+        },
+        closest: {
+          id: 31,
+          home: { team: { id: 3, name: "Cherry Pickers" }, score: 55 },
+          away: { team: { id: 1, name: "Bricklayers" }, score: 105 },
+          winner: "away",
+        },
       },
     };
     // A week with no schedule, in which the scores were level and one team sat a game out.
@@ -4199,6 +4378,8 @@ describe("the league feed", () => {
         worst: null,
         bestManaged: 1,
         worstManaged: 2,
+        topGame: null,
+        closest: null,
       },
     };
     open("/leagues/7/feed", {
@@ -4216,6 +4397,8 @@ describe("the league feed", () => {
     expect(lines()).toEqual([
       ["Best week", "Bricklayers scored 105.0, the most in the league."],
       ["Worst week", "Airballs scored 45.0, the fewest."],
+      ["Closest matchup", "Bricklayers beat Cherry Pickers by 50.0, 105.0 to 55.0."],
+      ["Game of the week", "Rory Mock scored 40.0 for Bricklayers."],
       ["Best managed", "Cherry Pickers left nothing on the table: all 55.0 it could have scored."],
       [
         "Worst managed",
@@ -4225,9 +4408,14 @@ describe("the league feed", () => {
     expect(within(item).getByRole("link", { name: "Cherry Pickers" }).getAttribute("href")).toBe(
       "/leagues/7/teams/3",
     );
-    expect(within(item).getByRole("link", { name: "Rory Mock" }).getAttribute("href")).toBe(
+    expect(within(item).getAllByRole("link", { name: "Rory Mock" })[0]?.getAttribute("href")).toBe(
       "/leagues/7/players/12",
     );
+    expect(
+      within(item)
+        .getByRole("link", { name: "Bricklayers beat Cherry Pickers by 50.0, 105.0 to 55.0" })
+        .getAttribute("href"),
+    ).toBe("/leagues/7/matchups/31");
 
     const other = screen.getByRole("listitem", { name: "the wrap-up of the week of Nov 23" });
     expect(other.textContent).toContain("The week of Nov 23 · The wrap-up");

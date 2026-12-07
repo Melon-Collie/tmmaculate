@@ -40,6 +40,8 @@ tmmaculate: look after this tmmaculate server
                                (a timer does this every few minutes)
   tmmaculate restart           start again with the settings in .env
   tmmaculate domain NAME       serve the app at https://NAME from now on
+  tmmaculate redirect NAME...  send whoever opens https://NAME (www, say) on
+                               to the app's address; "none" to stop
   tmmaculate backup            save the database now
   tmmaculate backups           list the saved copies
   tmmaculate restore FILE      replace the database with a saved copy
@@ -95,6 +97,44 @@ takes a minute and only works once the name's DNS record points at this
 server (\`tmmaculate logs caddy\` shows how that is going).
 If email is set up, check that EMAIL_FROM in $DIR/.env is an address at a
 domain your mail provider knows.
+EOF
+    ;;
+
+  redirect)
+    shift
+    if [ "$#" -eq 0 ]; then
+      echo "Give the other name, like: tmmaculate redirect www.example.com (or: none)" >&2
+      exit 1
+    fi
+    if [ "$*" = "none" ]; then
+      set_env REDIRECT_FROM ""
+      compose up --detach --remove-orphans
+      echo "No other name is sent on to the app any more."
+      exit 0
+    fi
+    to="$(grep -E '^APP_URL=' "$DIR/.env" | cut -d= -f2-)"
+    if [[ "$to" != https://* ]]; then
+      echo "Give the app a name of its own first: tmmaculate domain NAME" >&2
+      exit 1
+    fi
+    for name in "$@"; do
+      if ! [[ "$name" =~ ^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$ ]]; then
+        echo "Give each name alone, in small letters, like: tmmaculate redirect www.example.com" >&2
+        exit 1
+      fi
+      if [ "https://$name" = "$to" ]; then
+        echo "$name is the app's own address." >&2
+        exit 1
+      fi
+    done
+    # Caddy takes several names for one site with commas between them.
+    names="$(printf '%s, ' "$@")"
+    set_env REDIRECT_FROM "${names%, }"
+    compose up --detach --remove-orphans
+    cat <<EOF
+Whoever opens ${names%, } is sent on to $to from now on. Each name
+needs a DNS record that points at this server, like the app's own; its
+certificate is fetched by itself once it does (\`tmmaculate logs caddy\`).
 EOF
     ;;
 

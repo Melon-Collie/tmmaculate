@@ -29,6 +29,7 @@ import { easternDay } from "./leagues/weeks.ts";
 import { createLiveService } from "./live/index.ts";
 import { MIGRATIONS_DIR } from "./paths.ts";
 import { TEST_ORIGIN, testBrowser } from "./testing.ts";
+import { createTokenService } from "./tokens.ts";
 
 const database = createDb(loadEnv().DATABASE_URL);
 const { db } = database;
@@ -53,6 +54,7 @@ const app = createApp({
   trades: createTradeService(db),
   waivers: createWaiverService(db),
   feed: createFeedService(db),
+  tokens: createTokenService(db),
   live: createLiveService(db),
 });
 
