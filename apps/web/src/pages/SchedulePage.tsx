@@ -3,7 +3,7 @@ import { type FormEvent, useId, useState } from "react";
 import { Link, useParams } from "react-router";
 import { api, type League, type LeagueSchedule } from "../api.ts";
 import { describeWeek, weekAfter } from "../lineups.ts";
-import { MatchupList, useSchedule, weekName } from "../matchups.tsx";
+import { MatchupList, useForecast, useSchedule, weekName } from "../matchups.tsx";
 import { Choice, ErrorNote, Field, LoadFailed, Loading } from "../ui.tsx";
 import { useLeague } from "./LeaguePage.tsx";
 
@@ -178,6 +178,10 @@ export function SchedulePage() {
   const leagueId = Number(useParams().leagueId);
   const league = useLeague(leagueId);
   const schedule = useSchedule(leagueId);
+  const forecast = useForecast(
+    leagueId,
+    schedule.data?.weeks.some((week) => week.state === "open") ?? false,
+  ).data;
 
   const error = league.error ?? schedule.error;
   if (error) return <LoadFailed error={error} />;
@@ -224,7 +228,12 @@ export function SchedulePage() {
                   ({describeWeek(week)}){STATE_WORDS[week.state]}
                 </span>
               </h2>
-              <MatchupList leagueId={leagueId} week={week} label={weekName(week)} />
+              <MatchupList
+                leagueId={leagueId}
+                week={week}
+                label={weekName(week)}
+                forecast={forecast}
+              />
             </section>
           ))}
           <Discard leagueId={leagueId} schedule={schedule.data} />

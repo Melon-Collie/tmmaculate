@@ -425,6 +425,13 @@ export interface LineupCandidate {
   state: "lockable" | "live" | "sat" | "waiting";
   /** The game that can be locked, and what it is worth. Only when "lockable". */
   game: (LineupGame & { fantasyPoints: number }) | null;
+  /**
+   * The game he is playing in, once he has been on the floor: what he has in
+   * it so far, and what it is heading for if he plays the rest of it the way
+   * he usually does. Only when "live", and then only for a game that will be
+   * the team's to lock.
+   */
+  live: { game: LineupGame; fantasyPoints: number; projected: number } | null;
   /** When the chance to lock `game` ends: his next tip-off, or the week's close. */
   lockUntil: string | null;
   /** The empty slots he fits. */
@@ -578,6 +585,27 @@ export interface MatchupDetail {
   /** Null until the week has closed. Only a regular season matchup can be a tie. */
   winner: "home" | "away" | "tie" | null;
   tiebreak: Tiebreak | null;
+}
+
+/**
+ * How the open week is likely to end. The rest of it is played out many
+ * times over: every game to come is drawn from what the player's recent
+ * games were worth, and each team locks its games the way a careful manager
+ * would, bench included.
+ */
+export interface WeekForecast {
+  /** The Monday of the week it is about, the open one. */
+  week: string;
+  /** Every team of the league. Empty for a league that has ended. */
+  teams: {
+    team: { id: number; name: string };
+    /** What it has locked so far. */
+    score: number;
+    /** The score it finishes on, on average. */
+    projected: number;
+  }[];
+  /** The week's matchups, with each side's chance of winning from 0 to 1. The two add up to 1. */
+  matchups: { id: number; home: number; away: number }[];
 }
 
 export interface Standing {

@@ -464,6 +464,63 @@ browser ──▶ app container ──▶ Postgres
   handing a team to a new owner, which is what a league will need when
   someone quits mid-season.
 
+## The forecast
+
+While a week is being played, every matchup shows each side's chance of
+winning it and the score each is on course for. The rules are in
+`apps/api/src/leagues/simulation.ts` (the playing out, no database) and
+`leagues/forecast.ts` (what goes into it).
+
+- **The rest of the week is played out 2,000 times.** In this game a score
+  is not a sum of averages. A player with three games left can turn two of
+  them down, and a bench player's good night can take a slot from a
+  starter's bad one, and what both are worth depends on choices nobody has
+  made yet. Playing the week through is the only way to count them. On a
+  full-size league of real players it comes to about 380 points for a team
+  whose seven best players' last games of the week are worth 260, and whose
+  best possible week, with every result known beforehand, is worth 400.
+- **A game to come is drawn from the player's last 30 games**, scored under
+  the league's rules, so a league's bonuses are in it. Nothing is fitted to
+  them: one of the thirty is picked.
+- **A game in progress goes on from where it is.** The player's line so
+  far, plus one of his thirty games for the share of the game still to play
+  by the game clock: 20 points at the half on a usual night of 30 makes 35.
+  The league's weights count the fractions; a bonus goes by the line rounded
+  to whole numbers. A player who has not been on the floor yet may still
+  come on, less likely the later it gets. A data source that does not say
+  the period is replaced by the time since the tip-off.
+- **The lineup says the same of each player on the floor**: what he has so
+  far and what his game is heading for, which is the average of those thirty
+  endings (`leagues/pace.ts`, which the forecast and the lineup share).
+- **He may sit it out.** A player on the injury report goes by what it says
+  (out is no chance until the day he is expected back, questionable is even;
+  the numbers are our reading of the words, in `forecast.ts`). Anyone else
+  goes by how many of his team's last eight games he played in, the newest
+  counting most, and never more than 19 in 20.
+- **Each team is managed the same careful way.** A finished game is decided
+  on at the last moment the rules allow, the player's next tip-off, knowing
+  every result that is in. It is locked when the lineup to expect with it is
+  at least the one to expect without it, where a player still waiting is
+  worth what he would be with a slot to himself. That is a shortcut, since
+  the best possible play cannot be worked out, but it gets within a few
+  points in a hundred of knowing every result beforehand. Empty slots are
+  filled at the close as the rules fill them.
+- **A chance is every week of one team set against every week of the
+  other**, level scores counting half to each. That is fair because a team's
+  week does not depend on its opponent's in here: nobody plays for variance
+  when behind.
+- **Nothing is stored and nothing runs on a timer.** A team's week is played
+  out when the forecast is asked for, in about fifteen milliseconds, and the
+  server remembers the latest few hundred by what went into them. The draws
+  are seeded by what went in as well, so the same week gives the same
+  numbers after a restart, and a page loaded twice does not show two
+  different chances.
+- **What it does not know:** that players' nights go together (teammates,
+  a blowout, which also ends a starter's night early); that a roster may
+  change before the week is out; and whether a manager will in fact be
+  careful. It has not been checked against how real weeks ended, because
+  there are none yet.
+
 ## Playoffs
 
 - **Chosen with the schedule**: how many teams make them (none, or two up to

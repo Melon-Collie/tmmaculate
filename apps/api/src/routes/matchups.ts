@@ -201,6 +201,37 @@ const StandingsSchema = z
   })
   .openapi("LeagueStandings");
 
+const chance = z.number().min(0).max(1);
+
+const ForecastSchema = z
+  .object({
+    week: z.string().openapi({
+      format: "date",
+      description: "The Monday of the week it is about, the open one.",
+    }),
+    teams: z
+      .array(
+        z.object({
+          team: z.object({ id: z.number().int(), name: z.string() }),
+          score: z.number().openapi({ description: "What it has locked so far." }),
+          projected: z.number().openapi({
+            description: "The score it finishes on, on average over the weeks played out.",
+          }),
+        }),
+      )
+      .openapi({ description: "Every team of the league. Empty for a league that has ended." }),
+    matchups: z
+      .array(
+        z.object({
+          id: z.number().int(),
+          home: chance.openapi({ description: "The home side's chance of winning, from 0 to 1." }),
+          away: chance.openapi({ description: "The away side's. The two add up to 1." }),
+        }),
+      )
+      .openapi({ description: "The week's matchups. Empty when the week has none." }),
+  })
+  .openapi("WeekForecast");
+
 export function registerMatchupRoutes(
   app: OpenAPIHono<AppEnv>,
   { getUser, matchups }: MatchupRouteDeps,
@@ -334,6 +365,26 @@ export function registerMatchupRoutes(
       const { leagueId, matchupId } = c.req.valid("param");
       return c.json(await matchups.matchup(c.get("user"), leagueId, matchupId), 200);
     },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/api/v1/leagues/{leagueId}/forecast",
+      tags: ["matchups"],
+      summary: "How the open week is likely to end",
+      description:
+        "Every team's expected final score and each side's chance of winning its matchup. The rest of the week is played out two thousand times: every game still to come is drawn from what the player's last thirty games were worth under the league's rules, with a chance that he sits it out, and each team locks its games the way a careful manager would, keeping a game or waiting for the player's next one, bench players included. A game in progress goes on from what the player has done in it so far, with the rest of it played like one of his recent games. It is an estimate, and it takes rosters to stay as they are. The numbers change only when something they depend on does.",
+      security: signedIn,
+      middleware: [requireUser] as const,
+      request: { params: z.object({ leagueId }) },
+      responses: {
+        200: { description: "The forecast.", content: json(ForecastSchema) },
+        401: unauthenticated,
+        404: noLeague,
+      },
+    }),
+    async (c) => c.json(await matchups.forecast(c.get("user"), c.req.valid("param").leagueId), 200),
   );
 
   app.openapi(

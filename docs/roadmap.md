@@ -91,6 +91,15 @@ Left for when they are needed:
   week closes. Each team has a score for the week.
 - Left: the "free" lock style, where a team keeps a starting lineup and only
   starters' games can be locked, as a league setting.
+- Done: a forecast of the week being played. Each side's chance of winning
+  its matchup and the score it is on course for, from playing the rest of
+  the week out: every game each player has left and the bench count, not
+  only the starters' last games. A game in progress counts from what the
+  player has done in it so far.
+- Done: the lineup says of a player on the floor what he has so far and what
+  his game is heading for.
+- Left: checking the forecast against how weeks really ended, and saying
+  which game it would lock.
 - Done: trades of players and draft picks between two teams, reviewed by
   nobody, the commissioner or a league vote, as each league sets it.
 - Done: waivers, as each league sets them: none, a rolling priority order

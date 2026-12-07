@@ -63,6 +63,7 @@ import type {
   WaiverClaim,
   WaiverTeam,
   WaiverType,
+  WeekForecast,
   WeekState,
 } from "@tmmaculate/api/contract";
 
@@ -127,6 +128,7 @@ export type {
   WaiverClaim,
   WaiverTeam,
   WaiverType,
+  WeekForecast,
   WeekState,
 };
 
@@ -350,6 +352,8 @@ export const api = {
   discardSchedule: (leagueId: number) => request<void>("DELETE", `/leagues/${leagueId}/schedule`),
   matchup: (leagueId: number, matchupId: number) =>
     request<MatchupDetail>("GET", `/leagues/${leagueId}/matchups/${matchupId}`),
+  /** How the open week is likely to end: expected scores and each matchup's chances. */
+  forecast: (leagueId: number) => request<WeekForecast>("GET", `/leagues/${leagueId}/forecast`),
   standings: (leagueId: number) =>
     request<LeagueStandings>("GET", `/leagues/${leagueId}/standings`),
 

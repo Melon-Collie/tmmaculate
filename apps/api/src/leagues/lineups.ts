@@ -40,6 +40,7 @@ import {
 } from "./access.ts";
 import { closeDueWeeks, firstWeekOf, settle } from "./closing.ts";
 import { ownPositions, positionLabel } from "./eligibility.ts";
+import { HISTORY_GAMES, headingFor, recentGames, shareLeft } from "./pace.ts";
 import { SLOT_NAMES, SLOT_ORDER, slotFits, toPositions } from "./positions.ts";
 import { addDays, closesAt, currentWeek, lastDayOf } from "./weeks.ts";
 
@@ -60,6 +61,8 @@ const gameColumns = {
   day: games.gameDay,
   startsAt: games.startsAt,
   status: games.status,
+  period: games.period,
+  clock: games.clock,
   homeTeamId: games.homeTeamId,
   awayTeamId: games.awayTeamId,
   home: homeTeam.abbreviation,
@@ -71,6 +74,8 @@ interface GameRow {
   day: string;
   startsAt: Date;
   status: (typeof games.status.enumValues)[number];
+  period: number | null;
+  clock: string | null;
   homeTeamId: number;
   awayTeamId: number;
   home: string;
@@ -198,7 +203,7 @@ export function slotsOf(
 }
 
 /** How many of each slot are still empty. */
-function openSlots(slots: LineupSlots, locks: { slot: LineupSlot }[]): LineupSlots {
+export function openSlots(slots: LineupSlots, locks: { slot: LineupSlot }[]): LineupSlots {
   const open = { ...slots };
   for (const slot of SLOT_ORDER) {
     open[slot] = Math.max(0, open[slot] - locks.filter((lock) => lock.slot === slot).length);
@@ -297,6 +302,22 @@ export function createLineupService(db: Db, now: () => Date = () => new Date()) 
               ),
             );
     const lineOf = new Map(lines.map((line) => [`${line.gameId}:${line.playerId}`, line]));
+    const rules = league.scoringRules as ScoringRules;
+
+    /** The game a player is in right now, if it is this team's and he has been on the floor. */
+    const liveGame = (row: (typeof roster)[number]) => {
+      const game = row.nbaTeamId === null ? undefined : latest.get(row.nbaTeamId);
+      if (game?.status !== "live" || game.day > lastDayOf(week)) return null;
+      if (row.acquiredAt > game.startsAt) return null;
+      const line = lineOf.get(`${game.id}:${row.id}`);
+      return line && !line.didNotPlay ? { game, stats: line.stats } : null;
+    };
+    // What each of them usually does, to say what his game is heading for.
+    const usual = await recentGames(
+      tx,
+      rules,
+      roster.filter((row) => liveGame(row) !== null).map((row) => row.id),
+    );
 
     const closes = closesAt(week);
     const lastDay = lastDayOf(week);
@@ -316,13 +337,35 @@ export function createLineupService(db: Db, now: () => Date = () => new Date()) 
         },
         state: "waiting",
         game: null,
+        live: null,
         lockUntil: null,
         openSlots: [],
         nextGame: upcoming ? fromSide(upcoming, row.nbaTeamId) : null,
       };
       // Nothing played yet this week, or his latest game belongs to the next one.
       if (!mine || mine.day > lastDay) return candidate;
-      if (mine.status !== "final") return { ...candidate, state: "live" };
+      if (mine.status !== "final") {
+        const live = liveGame(row);
+        if (!live) return { ...candidate, state: "live" };
+        const endings = headingFor(
+          live.stats,
+          (usual.get(row.id) ?? [])
+            .filter((game) => game.played)
+            .slice(0, HISTORY_GAMES)
+            .map((game) => game.stats),
+          shareLeft(live.game, at),
+          rules,
+        );
+        return {
+          ...candidate,
+          state: "live",
+          live: {
+            game: fromSide(live.game, row.nbaTeamId),
+            fantasyPoints: scoreStatLine(live.stats, rules),
+            projected: Math.round((sumOf(endings) / endings.length) * 10) / 10,
+          },
+        };
+      }
       // A game from before he joined this team is not this team's to lock.
       if (row.acquiredAt > mine.startsAt) return candidate;
       const line = lineOf.get(`${mine.id}:${row.id}`);
@@ -333,7 +376,7 @@ export function createLineupService(db: Db, now: () => Date = () => new Date()) 
         state: "lockable",
         game: {
           ...fromSide(mine, row.nbaTeamId),
-          fantasyPoints: scoreStatLine(line.stats, league.scoringRules as ScoringRules),
+          fantasyPoints: scoreStatLine(line.stats, rules),
         },
         lockUntil: until.toISOString(),
         openSlots: SLOT_ORDER.filter((slot) => open[slot] > 0 && slotFits(slot, positions)),
@@ -345,6 +388,7 @@ export function createLineupService(db: Db, now: () => Date = () => new Date()) 
       (a, b) =>
         rank[a.state] - rank[b.state] ||
         (b.game?.fantasyPoints ?? 0) - (a.game?.fantasyPoints ?? 0) ||
+        (b.live?.projected ?? 0) - (a.live?.projected ?? 0) ||
         a.player.name.localeCompare(b.player.name),
     );
   }

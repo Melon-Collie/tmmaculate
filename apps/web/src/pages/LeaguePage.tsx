@@ -4,7 +4,17 @@ import { Link, useNavigate, useParams } from "react-router";
 import { api, type League } from "../api.ts";
 import { Feed } from "../feed.tsx";
 import { describeWeek, formatPoints } from "../lineups.ts";
-import { headline, inWords, MatchupList, ScoreBand, useSchedule, weekName } from "../matchups.tsx";
+import {
+  formatChance,
+  headline,
+  inWords,
+  MatchupList,
+  outlookOf,
+  ScoreBand,
+  useForecast,
+  useSchedule,
+  weekName,
+} from "../matchups.tsx";
 import { ScoringTable } from "../scoring.tsx";
 import { seasonName } from "../seasons.ts";
 import { useMe } from "../session.ts";
@@ -258,6 +268,10 @@ function ThisWeek({ league, myTeamId }: { league: League; myTeamId: number | und
     queryFn: () => api.scores(leagueId),
   });
   const schedule = useSchedule(leagueId);
+  const forecast = useForecast(
+    leagueId,
+    schedule.data?.weeks.some((candidate) => candidate.state === "open") ?? false,
+  ).data;
   if (!scores.data || !schedule.data) return null;
   const { week, teams } = scores.data;
   const scheduled = schedule.data.weeks.length > 0;
@@ -279,7 +293,12 @@ function ThisWeek({ league, myTeamId }: { league: League; myTeamId: number | und
             <h2>
               {weekName(playing)} <span className="muted">({describeWeek(playing)})</span>
             </h2>
-            <MatchupList leagueId={leagueId} week={playing} label="This week's matchups" />
+            <MatchupList
+              leagueId={leagueId}
+              week={playing}
+              label="This week's matchups"
+              forecast={forecast}
+            />
           </section>
           {lineup}
         </>
@@ -289,15 +308,22 @@ function ThisWeek({ league, myTeamId }: { league: League; myTeamId: number | und
     const [us, them] =
       mine.home.team.id === myTeamId ? [mine.home, mine.away] : [mine.away, mine.home];
     const locks = (teamId: number) => teams.find((team) => team.id === teamId);
+    const outlook = outlookOf(forecast, playing.start, mine);
+    const outlooks = outlook && {
+      [mine.home.team.id]: outlook.home,
+      [mine.away.team.id]: outlook.away,
+    };
     const side = (one: typeof us) => {
       const locked = locks(one.team.id);
       return {
         name: one.team.name,
         score: one.score,
         seed: one.seed,
+        outlook: outlooks?.[one.team.id],
         ...(locked ? { note: `${locked.locked} of ${locked.slots} locked` } : {}),
       };
     };
+    const myChance = outlooks?.[us.team.id]?.chance;
     const mineLocks = locks(us.team.id);
     return (
       <>
@@ -318,7 +344,11 @@ function ThisWeek({ league, myTeamId }: { league: League; myTeamId: number | und
           <ScoreBand
             sides={[side(us), side(them)]}
             to={`/leagues/${leagueId}/matchups/${mine.id}`}
-            label={`Your matchup: ${inWords(mine)}`}
+            label={
+              myChance === undefined
+                ? `Your matchup: ${inWords(mine)}`
+                : `Your matchup: ${inWords(mine)}. Your chance of winning: ${formatChance(myChance)}`
+            }
           />
         </section>
         {lineup}
@@ -330,6 +360,7 @@ function ThisWeek({ league, myTeamId }: { league: League; myTeamId: number | und
                 leagueId={leagueId}
                 week={{ ...playing, matchups: others }}
                 label="This week's other matchups"
+                forecast={forecast}
               />
             ) : (
               <p className="muted">Bye: {playing.byes.map((team) => team.name).join(", ")}</p>

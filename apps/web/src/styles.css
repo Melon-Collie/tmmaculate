@@ -947,6 +947,33 @@ td strong {
   font-size: 0.66rem;
 }
 
+.scoreband .outlook {
+  margin: 0.1rem 0 0.2rem;
+  font-family: var(--mono);
+  font-size: 0.8rem;
+}
+
+/* The two sides' chances as one bar under them, the likelier side's part in red. */
+.scoreband > .bar {
+  grid-column: 1 / -1;
+  height: 0.3rem;
+  padding: 0;
+  border: 0;
+  background: linear-gradient(
+    to right,
+    var(--left, var(--rule)) var(--share),
+    var(--right, var(--rule)) var(--share)
+  );
+}
+
+.scoreband > .bar.first {
+  --left: var(--accent);
+}
+
+.scoreband > .bar.second {
+  --right: var(--accent);
+}
+
 a.scoreband:hover .team {
   color: var(--accent);
 }
@@ -1028,6 +1055,23 @@ a.scoreband:hover .team {
   font-size: 0.9rem;
   font-weight: 400;
   line-height: 1.6;
+}
+
+/* With each side's chance of winning between its name and its score. */
+.versus.chances {
+  grid-template-columns: 1fr auto minmax(3.2rem, auto);
+}
+
+.versus .chance {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  line-height: 2;
+  text-align: right;
+}
+
+.versus.chances .slot-points {
+  text-align: right;
 }
 
 .winner,
