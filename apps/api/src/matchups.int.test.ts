@@ -11,9 +11,10 @@ import type {
   LeagueStandings,
   MatchupDetail,
   TeamLineup,
+  WeekForecast,
 } from "./contract.ts";
 import { createDb } from "./db/client.ts";
-import { games, playerGameStats, players, teams } from "./db/schema.ts";
+import { games, playerGameStats, playerInjuries, players, teams } from "./db/schema.ts";
 import { loadEnv } from "./env.ts";
 import { createDraftService } from "./leagues/draft.ts";
 import { createFeedService } from "./leagues/feed.ts";
@@ -775,5 +776,144 @@ describe("playoffs", () => {
     expect((await scheduleOf(ana, base)).weeks[2]?.matchups.map((m) => m.kind)).toEqual([
       "playoff",
     ]);
+  });
+});
+
+describe("the forecast", () => {
+  const forecastOf = async (user: Browser, base: string) =>
+    (await (await user.get(`${base}/forecast`)).json()) as WeekForecast;
+
+  /** A game from before the season in which the guards scored these points, in order. */
+  let pastGames = 0;
+  async function past(points: number[]) {
+    const day = `2026-11-${10 + pastGames++}`;
+    const [made] = await db
+      .insert(games)
+      .values({
+        season: 2027,
+        stage: "regular",
+        gameDay: day,
+        startsAt: new Date(`${day}T23:00:00Z`),
+        status: "final",
+        homeTeamId: nbaTeam[0] as number,
+        awayTeamId: nbaTeam[1] as number,
+      })
+      .returning({ id: games.id });
+    if (!made) throw new Error("game missing");
+    await db.insert(playerGameStats).values(
+      points.map((scored, index) => ({
+        gameId: made.id,
+        playerId: guard[index] as number,
+        teamId: nbaTeam[index % 2] as number,
+        starter: true,
+        didNotPlay: false,
+        minutes: 30,
+        stats: { points: scored } satisfies StatLine,
+        isFinal: true,
+        sourceProvider: "test",
+      })),
+    );
+  }
+  beforeEach(() => {
+    pastGames = 0;
+  });
+
+  /** Ana's and Ben's chances in the week's only matchup. */
+  const chances = (forecast: WeekForecast, schedule: LeagueSchedule, anaTeam: number) => {
+    const [matchup] = forecast.matchups;
+    const pairing = schedule.weeks
+      .flatMap((week) => week.matchups)
+      .find((m) => m.id === matchup?.id);
+    if (!matchup || !pairing) throw new Error("matchup missing");
+    return pairing.home.team.id === anaTeam
+      ? [matchup.home, matchup.away]
+      : [matchup.away, matchup.home];
+  };
+
+  it("expects of each team what its players have been worth, and favors the better one", async () => {
+    const { ana, users, base, teamIds } = await leagueOf(2);
+    await start(ana, base, WEEK_1, 3);
+    for (let game = 0; game < 3; game++) await past([30, 10]);
+
+    at("2026-11-30T18:00:00Z");
+    const forecast = await forecastOf(users[1] as Browser, base);
+    expect(forecast.week).toBe(WEEK_1);
+    expect(forecast.teams.map((row) => [row.team.name, row.score])).toEqual([
+      ["Team Ana", 0],
+      ["Team Ben", 0],
+    ]);
+    // Each guard has one game to come and is as good as sure to play in it (19 times in 20).
+    const [anaTeam, benTeam] = forecast.teams;
+    expect(anaTeam?.projected).toBeCloseTo(28.5, 0);
+    expect(benTeam?.projected).toBeCloseTo(9.5, 0);
+    // Ben wins only when his guard plays and Ana's does not.
+    const [hers, his] = chances(forecast, await scheduleOf(ana, base), teamIds[0] as number);
+    expect(hers).toBeCloseTo(0.95, 1);
+    expect(hers).toBeGreaterThan(0.9);
+    expect((hers as number) + (his as number)).toBeCloseTo(1);
+    // Asked again, it says the same.
+    expect(await forecastOf(ana, base)).toEqual(forecast);
+
+    // Once the week has closed it is about the next one.
+    at(CLOSE[0]);
+    expect((await forecastOf(ana, base)).week).toBe(WEEK_2);
+  });
+
+  it("takes a finished game for what it was, locked or not", async () => {
+    const { ana, base, teamIds } = await leagueOf(2);
+    await start(ana, base, WEEK_1, 3);
+    for (let game = 0; game < 3; game++) await past([30, 10]);
+    // An off night for Ana's guard and the game of his life for Ben's.
+    await play(WEEK_1, [12, 40]);
+    at("2026-12-02T15:00:00Z");
+
+    const open = await forecastOf(ana, base);
+    expect(open.teams.map((row) => [row.score, row.projected])).toEqual([
+      [0, 12],
+      [0, 40],
+    ]);
+    expect(chances(open, await scheduleOf(ana, base), teamIds[0] as number)).toEqual([0, 1]);
+
+    const locked = await ana.post(`${base}/teams/${teamIds[0]}/lineup/locks`, {
+      playerId: guard[0],
+      gameId: tuesday[WEEK_1],
+      slot: "G",
+    });
+    expect(locked.status).toBe(201);
+    expect((await forecastOf(ana, base)).teams.map((row) => [row.score, row.projected])).toEqual([
+      [12, 12],
+      [0, 40],
+    ]);
+  });
+
+  it("expects nothing of a player who is out", async () => {
+    const { ana, base, teamIds } = await leagueOf(2);
+    await start(ana, base, WEEK_1, 3);
+    for (let game = 0; game < 3; game++) await past([30, 10]);
+    await db.insert(playerInjuries).values({
+      playerId: guard[0] as number,
+      status: "out",
+      rawStatus: "Out",
+      sourceProvider: "test",
+    });
+    at("2026-11-30T18:00:00Z");
+    const forecast = await forecastOf(ana, base);
+    expect(forecast.teams[0]?.projected).toBe(0);
+    const [hers] = chances(forecast, await scheduleOf(ana, base), teamIds[0] as number);
+    expect(hers).toBeLessThan(0.05);
+  });
+
+  it("has no chances without a schedule, and is only for the league's members", async () => {
+    const { ana, base } = await leagueOf(2);
+    for (let game = 0; game < 3; game++) await past([30, 10]);
+    at("2026-11-30T18:00:00Z");
+    const forecast = await forecastOf(ana, base);
+    expect(forecast.matchups).toEqual([]);
+    expect(forecast.teams).toHaveLength(2);
+    expect(forecast.teams[0]?.projected).toBeCloseTo(28.5, 0);
+
+    const stranger = await signedUp("Zed");
+    expect((await stranger.get(`${base}/forecast`)).status).toBe(404);
+    expect((await testBrowser(app).get(`${base}/forecast`)).status).toBe(401);
   });
 });

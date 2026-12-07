@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "react-router";
 import { api, type MatchupDetail, type MatchupLineup } from "../api.ts";
 import { daysOf, describeMoment, describeWeek, formatPoints, weekday } from "../lineups.ts";
-import { ScoreBand, weekName } from "../matchups.tsx";
+import { outlookOf, ScoreBand, useForecast, weekName } from "../matchups.tsx";
 import { SlotList } from "../slots.tsx";
 import { LoadFailed, Loading } from "../ui.tsx";
 
@@ -96,14 +96,19 @@ export function MatchupPage() {
     retry: false,
   });
 
+  const forecast = useForecast(leagueId, matchup.data?.state === "open").data;
+
   if (matchup.error) return <LoadFailed error={matchup.error} />;
   if (!matchup.data) return <Loading />;
   const { kind, week, state, home, away, winner } = matchup.data;
+  const outlook =
+    state === "open" ? outlookOf(forecast, week.start, { id: matchupId, home, away }) : null;
   const title = kind === "third_place" ? "Third place" : weekName(matchup.data);
   const filled = (side: MatchupLineup) => side.slots.filter((slot) => slot.lock).length;
   const band = (side: MatchupLineup) => ({
     name: side.team.name,
     seed: side.seed,
+    outlook: side === home ? outlook?.home : outlook?.away,
     score: state === "upcoming" ? null : side.total,
     note:
       state === "final"
@@ -132,6 +137,13 @@ export function MatchupPage() {
       <p className="week-total">
         <strong>{standing(matchup.data)}</strong>
       </p>
+      {outlook ? (
+        <p className="fine">
+          The chances come from playing the rest of the week out 2,000 times. Every game to come is
+          drawn from the player's last 30, and each team locks the way a careful manager would,
+          bench included.
+        </p>
+      ) : null}
       {state === "upcoming" ? null : <ByDay matchup={matchup.data} />}
       <div className="sides">
         <Side leagueId={leagueId} week={week.start} side={home} />

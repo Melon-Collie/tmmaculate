@@ -30,6 +30,8 @@ and `CONTRIBUTING.md` for conventions.
   (the table), `bracket.ts` (playoff pairings and tiebreaks, by seed),
   `playoffs.ts` (seeding and making each round when a week closes),
   `matchups.ts` (the schedule, matchups and standings as the API gives them),
+  `forecast.ts` (how the open week is likely to end: what a team's week
+  looks like now), `simulation.ts` (playing the rest of it out; no database),
   `players.ts` (every NBA player as a league sees him, and one player's
   games), `draft.ts` (the draft's rules),
   `drafting.ts` (its clock: making the picks that are due),
@@ -190,6 +192,12 @@ and `CONTRIBUTING.md` for conventions.
 - `scoreStatLine` and `earnsBonus` must not be given the line of a player who
   did not play: an empty line passes every "at most" bonus test. Check
   `didNotPlay` first, as the callers in `leagues/` do.
+- The forecast's draws are seeded by what goes into them, and the server
+  remembers weeks played out by the same key. Anything a team's forecast
+  should depend on has to be in its `SimTeam`, or the old numbers stay.
+- `simulation.ts` plays a week by the lineup rules as it knows them (one
+  game a slot, the window to lock, the fill at the close). Change those in
+  `lineups.ts` or `closing.ts` and it has to follow.
 - A closed week's score is the frozen `lineup_locks.points`, never rescored.
   Teams cannot join or leave a league that has a schedule.
 - Integration test files share one database. They run one file at a time and

@@ -18,6 +18,7 @@ import type {
   NewSchedule,
   Playoffs,
   ScheduleWeek,
+  WeekForecast,
   WeekState,
 } from "../contract.ts";
 import type { Db, Tx } from "../db/client.ts";
@@ -32,6 +33,7 @@ import {
 import { LeagueError, lockAsCommissioner, requireMember, type Viewer } from "./access.ts";
 import { MAX_PLAYOFF_TEAMS, playoffRound, roundsFor } from "./bracket.ts";
 import { closeDueWeeks, settle } from "./closing.ts";
+import { forecastOf } from "./forecast.ts";
 import { locksOf, slotsOf } from "./lineups.ts";
 import {
   decided,
@@ -391,6 +393,16 @@ export function createMatchupService(db: Db, now: () => Date = () => new Date())
         away,
         ...resultOf(pairing, state, (teamId) => scores.get(teamId) ?? { total: 0, best: 0 }),
       };
+    },
+
+    /**
+     * How the open week is likely to end: every team's expected final score
+     * and each side's chance in every matchup, for anyone in the league.
+     */
+    async forecast(viewer: Viewer, leagueId: number): Promise<WeekForecast> {
+      const { league } = await requireMember(db, leagueId, viewer);
+      await settle(db, league, now());
+      return forecastOf(db, league, now());
     },
 
     /** The regular season table after the weeks that have closed, for anyone in the league. */

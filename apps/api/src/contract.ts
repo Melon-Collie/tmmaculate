@@ -580,6 +580,27 @@ export interface MatchupDetail {
   tiebreak: Tiebreak | null;
 }
 
+/**
+ * How the open week is likely to end. The rest of it is played out many
+ * times over: every game to come is drawn from what the player's recent
+ * games were worth, and each team locks its games the way a careful manager
+ * would, bench included.
+ */
+export interface WeekForecast {
+  /** The Monday of the week it is about, the open one. */
+  week: string;
+  /** Every team of the league. Empty for a league that has ended. */
+  teams: {
+    team: { id: number; name: string };
+    /** What it has locked so far. */
+    score: number;
+    /** The score it finishes on, on average. */
+    projected: number;
+  }[];
+  /** The week's matchups, with each side's chance of winning from 0 to 1. The two add up to 1. */
+  matchups: { id: number; home: number; away: number }[];
+}
+
 export interface Standing {
   /** 1 for the top team. Teams level on everything share a rank. */
   rank: number;

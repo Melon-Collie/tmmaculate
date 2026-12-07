@@ -198,7 +198,7 @@ export function slotsOf(
 }
 
 /** How many of each slot are still empty. */
-function openSlots(slots: LineupSlots, locks: { slot: LineupSlot }[]): LineupSlots {
+export function openSlots(slots: LineupSlots, locks: { slot: LineupSlot }[]): LineupSlots {
   const open = { ...slots };
   for (const slot of SLOT_ORDER) {
     open[slot] = Math.max(0, open[slot] - locks.filter((lock) => lock.slot === slot).length);

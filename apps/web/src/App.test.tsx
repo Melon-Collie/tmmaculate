@@ -30,8 +30,9 @@ import type {
   TeamRoster,
   Trade,
   WaiverClaim,
+  WeekForecast,
 } from "./api.ts";
-import { headline } from "./matchups.tsx";
+import { formatChance, headline } from "./matchups.tsx";
 import { clockText } from "./pages/DraftPage.tsx";
 import { describeTrigger } from "./scoring.tsx";
 import { safeNext } from "./session.ts";
@@ -233,14 +234,17 @@ function open(path: string, given: Record<string, Answer>) {
     const request = `${init.method ?? "GET"} ${url}`;
     const body: unknown = typeof init.body === "string" ? JSON.parse(init.body) : undefined;
     if (body !== undefined) sent.push({ request, body });
-    // Every league page asks for its trades and its feed; most tests are not about them.
+    // Every league page asks for its trades and its feed, and a week being played for its
+    // forecast; most tests are not about them.
     const answer =
       answers[request] ??
       (/^GET \/api\/v1\/leagues\/\d+\/trades$/.test(request)
         ? () => Response.json({ ...NO_TRADES, myTeamId: 1 })
         : /^GET \/api\/v1\/leagues\/\d+\/feed$/.test(request)
           ? () => Response.json(feedOf([]))
-          : undefined);
+          : /^GET \/api\/v1\/leagues\/\d+\/forecast$/.test(request)
+            ? () => Response.json({ week: "", teams: [], matchups: [] })
+            : undefined);
     if (!answer) throw new Error(`The test has no answer for ${request}`);
     return answer(body, (init.headers ?? {}) as Record<string, string>);
   });
@@ -1968,6 +1972,16 @@ const STANDINGS: LeagueStandings = {
   ],
 };
 
+/** The open week of `SCHEDULE` as the forecast sees it: Bricklayers behind, but likelier to win. */
+const FORECAST: WeekForecast = {
+  week: "2026-11-30",
+  teams: [
+    { team: { id: 1, name: "Bricklayers" }, score: 0, projected: 61.4 },
+    { team: { id: 2, name: "Airballs" }, score: 25, projected: 58.2 },
+  ],
+  matchups: [{ id: 52, home: 0.44, away: 0.56 }],
+};
+
 describe("a league with a schedule", () => {
   const answers = (me: Me) => ({
     "GET /api/v1/me": () => Response.json(me),
@@ -2001,6 +2015,38 @@ describe("a league with a schedule", () => {
     expect(screen.getByText("Bye: Cherry Pickers")).toBeDefined();
     await user.click(band);
     expect(address()).toBe("/leagues/7/matchups/52");
+  });
+
+  it("says how likely each side is to win the week being played", async () => {
+    open("/leagues/7", {
+      ...answers(ANA),
+      "GET /api/v1/leagues/7/forecast": () => Response.json(FORECAST),
+    });
+
+    // Her own chance, in the band and in its name, with what each side is on course for.
+    const band = await screen.findByRole("link", {
+      name: "Your matchup: Airballs 25.0, Bricklayers 0.0. Your chance of winning: 56%",
+    });
+    expect(band.textContent).toBe(
+      "Bricklayers0.056% to winProjected 61.40 of 2 lockedAirballs25.044% to winProjected 58.21 of 2 locked",
+    );
+    // The bar under them is cut where the chances are, her side being the likelier.
+    const bar = band.querySelector(".bar") as HTMLElement;
+    expect(bar.className).toBe("bar first");
+    expect(bar.style.getPropertyValue("--share")).toBe("56%");
+    cleanup();
+
+    // The schedule gives the chances for the week being played and no other.
+    open("/leagues/7/schedule", {
+      ...answers(ANA),
+      "GET /api/v1/leagues/7/forecast": () => Response.json(FORECAST),
+    });
+    const playing = await screen.findByRole("link", {
+      name: "Airballs 25.0, Bricklayers 0.0. Chances: 44% and 56%",
+    });
+    expect(playing.textContent).toBe("Airballs44%25.0Bricklayers56%0.0");
+    expect(screen.getByRole("link", { name: "Bricklayers 41.5, Airballs 38.0" })).toBeDefined();
+    expect(screen.getByRole("link", { name: "Bricklayers vs Airballs" })).toBeDefined();
   });
 
   it("lists every matchup of the week for a team that sits it out", async () => {
@@ -2267,6 +2313,38 @@ describe("a matchup", () => {
     expect(screen.getByRole("link", { name: "← Schedule" }).getAttribute("href")).toBe(
       "/leagues/7/schedule",
     );
+  });
+
+  it("gives each side's chance while the week is open, and says where it comes from", async () => {
+    open("/leagues/7/matchups/52", {
+      ...answers(MATCHUP),
+      "GET /api/v1/leagues/7/forecast": () => Response.json(FORECAST),
+    });
+    const chance = await screen.findByText(/44%/);
+    expect((chance.closest(".scoreband") as HTMLElement).textContent).toBe(
+      "Airballs25.044% to winProjected 58.2Ben · 1 of 2 lockedBricklayers0.056% to winProjected 61.4Ana · 0 of 2 locked",
+    );
+    expect(screen.getByText(/playing the rest of the week out 2,000 times/)).toBeDefined();
+    cleanup();
+
+    // A forecast about another week says nothing about this one.
+    open("/leagues/7/matchups/52", {
+      ...answers(MATCHUP),
+      "GET /api/v1/leagues/7/forecast": () => Response.json({ ...FORECAST, week: "2026-12-07" }),
+    });
+    await screen.findByText("Ben · 1 of 2 locked");
+    expect(screen.queryByText(/to win/)).toBeNull();
+    cleanup();
+
+    // A week that is over has a result and no chances, and none are asked for.
+    open("/leagues/7/matchups/52", {
+      ...answers({ ...MATCHUP, state: "final", winner: "home" }),
+      "GET /api/v1/leagues/7/forecast": () => {
+        throw new Error("asked for a forecast of a finished week");
+      },
+    });
+    await screen.findByText("Final: Airballs won by 25.0.");
+    expect(screen.queryByText(/to win/)).toBeNull();
   });
 
   it("says who won once the week is final, or that it was a tie", async () => {
@@ -4605,6 +4683,18 @@ describe("a matchup's headline", () => {
       "Bricklayers and Airballs level at 40.0 with 12 to lock",
     );
     expect(headline(us(0, 7), them(0))).toBe("Bricklayers vs Airballs");
+  });
+});
+
+describe("a chance of winning", () => {
+  it("is a whole percentage that only calls a certain thing certain", () => {
+    expect(formatChance(0.555)).toBe("56%");
+    expect(formatChance(0.5)).toBe("50%");
+    expect(formatChance(0.994)).toBe("99%");
+    expect(formatChance(0.999)).toBe(">99%");
+    expect(formatChance(1)).toBe("100%");
+    expect(formatChance(0.004)).toBe("<1%");
+    expect(formatChance(0)).toBe("0%");
   });
 });
 
