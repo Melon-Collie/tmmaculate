@@ -132,6 +132,20 @@ const TeamLineupSchema = z
           game: GameSchema.extend({ fantasyPoints: z.number() }).nullable().openapi({
             description: "The game that can be locked and what it is worth.",
           }),
+          live: z
+            .object({
+              game: GameSchema,
+              fantasyPoints: z.number().openapi({ description: "What he has in it so far." }),
+              projected: z.number().openapi({
+                description:
+                  "What it is heading for: his line so far, plus the share of the game still to play by the game clock, played like his last thirty games on average.",
+              }),
+            })
+            .nullable()
+            .openapi({
+              description:
+                'The game he is playing in right now, once he has been on the floor. Only when "live".',
+            }),
           lockUntil: z.string().nullable().openapi({
             format: "date-time",
             description:

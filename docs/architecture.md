@@ -489,6 +489,9 @@ winning it and the score each is on course for. The rules are in
   to whole numbers. A player who has not been on the floor yet may still
   come on, less likely the later it gets. A data source that does not say
   the period is replaced by the time since the tip-off.
+- **The lineup says the same of each player on the floor**: what he has so
+  far and what his game is heading for, which is the average of those thirty
+  endings (`leagues/pace.ts`, which the forecast and the lineup share).
 - **He may sit it out.** A player on the injury report goes by what it says
   (out is no chance until the day he is expected back, questionable is even;
   the numbers are our reading of the words, in `forecast.ts`). Anyone else

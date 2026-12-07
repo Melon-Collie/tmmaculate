@@ -308,6 +308,79 @@ describe("what can be locked", () => {
     expect(candidate(await lineupOf(ben, benTeam), nba.lee).game?.fantasyPoints).toBe(25);
   });
 
+  it("says what a game in progress is heading for, for a player who is on the floor", async () => {
+    const { ana, anaTeam } = await leagueOfTwo();
+    // The week before, Sam scored 30.
+    const [earlier] = await db
+      .insert(games)
+      .values({
+        season: 2027,
+        stage: "regular",
+        gameDay: "2026-11-25",
+        startsAt: new Date("2026-11-26T00:00:00Z"),
+        status: "scheduled",
+        homeTeamId: bos,
+        awayTeamId: det,
+      })
+      .returning({ id: games.id });
+    if (!earlier) throw new Error("game missing");
+    await finish(earlier.id, { [nba.sam]: { points: 30 } });
+
+    // The half on Monday: Sam has 20, Gil has not come on, and nothing is known of Devon.
+    await db
+      .update(games)
+      .set({ status: "live", period: 3, clock: "12:00" })
+      .where(eq(games.id, game.monday));
+    await db.insert(playerGameStats).values(
+      [
+        { playerId: nba.sam, stats: { points: 20 } satisfies StatLine },
+        { playerId: nba.gil, stats: null },
+      ].map(({ playerId, stats }) => ({
+        gameId: game.monday,
+        playerId,
+        teamId: bos,
+        starter: stats !== null,
+        didNotPlay: stats === null,
+        minutes: stats === null ? 0 : 18,
+        stats: stats ?? {},
+        isFinal: false,
+        sourceProvider: "test",
+      })),
+    );
+    at("2026-12-01T01:15:00Z");
+    const lineup = await lineupOf(ana, anaTeam);
+    // Half a game left, on a usual night of 30: 15 more.
+    expect(candidate(lineup, nba.sam)).toMatchObject({
+      state: "live",
+      game: null,
+      openSlots: [],
+      live: {
+        game: { id: game.monday, opponent: "DET", home: true },
+        fantasyPoints: 20,
+        projected: 35,
+      },
+    });
+    expect(candidate(lineup, nba.gil)).toMatchObject({ state: "live", live: null });
+    expect(candidate(lineup, nba.devon)).toMatchObject({ state: "live", live: null });
+    expect(lineup.candidates[0]?.player.id).toBe(nba.sam);
+
+    // With three minutes left there is a sixteenth of a usual night to add.
+    await db.update(games).set({ period: 4, clock: "3:00" }).where(eq(games.id, game.monday));
+    expect(candidate(await lineupOf(ana, anaTeam), nba.sam).live).toMatchObject({
+      fantasyPoints: 20,
+      projected: 21.9,
+    });
+
+    // Once it is over it is a game to lock like any other.
+    await db.delete(playerGameStats).where(eq(playerGameStats.gameId, game.monday));
+    await finish(game.monday, { [nba.sam]: { points: 24 } });
+    expect(candidate(await lineupOf(ana, anaTeam), nba.sam)).toMatchObject({
+      state: "lockable",
+      game: { fantasyPoints: 24 },
+      live: null,
+    });
+  });
+
   it("is only a game the player was on the team for", async () => {
     const { ana, ben, anaTeam, benTeam } = await leagueOfTwo();
     // Ben drops Lee before Monday's game and Ana picks him up after it.

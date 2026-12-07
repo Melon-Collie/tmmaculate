@@ -21,6 +21,7 @@ import type {
   LeagueSummary,
   LeagueTrades,
   LeagueWaivers,
+  LineupCandidate,
   LineupWeek,
   Matchup,
   MatchupDetail,
@@ -1715,6 +1716,7 @@ const lineupOf = (changes: Partial<TeamLineup> = {}): TeamLineup => ({
       player: { ...RORY_C, injury: null },
       state: "lockable",
       game: { ...GAME, fantasyPoints: 32 },
+      live: null,
       lockUntil: "2026-12-06T00:00:00.000Z",
       openSlots: ["C"],
       nextGame: { ...GAME, id: 33, day: "2026-12-05", startsAt: "2026-12-06T00:00:00.000Z" },
@@ -1723,6 +1725,7 @@ const lineupOf = (changes: Partial<TeamLineup> = {}): TeamLineup => ({
       player: { ...KIT_G, injury: "questionable" },
       state: "waiting",
       game: null,
+      live: null,
       lockUntil: null,
       openSlots: [],
       nextGame: {
@@ -1777,6 +1780,28 @@ describe("a team's lineup", () => {
     expect(screen.getByRole("link", { name: "← Week before" }).getAttribute("href")).toBe(
       "/leagues/7/teams/1/lineup?week=2026-11-23",
     );
+  });
+
+  it("says what a player on the floor has so far, and what his game is heading for", async () => {
+    const [rory, kit] = lineupOf().candidates as [LineupCandidate, LineupCandidate];
+    const playing: LineupCandidate = {
+      ...kit,
+      state: "live",
+      live: { game: GAME, fantasyPoints: 18, projected: 29.5 },
+    };
+    // Rory's team is playing too, but he has not come on.
+    const benched: LineupCandidate = { ...rory, state: "live", game: null, lockUntil: null };
+    open("/leagues/7/teams/1/lineup", answers(ANA, lineupOf({ candidates: [playing, benched] })));
+
+    const row = within((await screen.findByText("Kit Unreal")).closest("li") as HTMLElement);
+    expect(row.getByText("18.0 so far")).toBeDefined();
+    expect(row.getByText(/Mon @ BOS/)).toBeDefined();
+    expect(row.getByText("Playing now · heading for 29.5")).toBeDefined();
+    const other = within(screen.getByText("Rory Mock").closest("li") as HTMLElement);
+    expect(other.getByText("Playing now")).toBeDefined();
+    expect(other.queryByText(/so far/)).toBeNull();
+    // A game still being played cannot be locked.
+    expect(screen.getByText("No game can be locked right now.")).toBeDefined();
   });
 
   it("locks a game into the slot you pick, after asking", async () => {

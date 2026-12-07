@@ -32,6 +32,8 @@ and `CONTRIBUTING.md` for conventions.
   `matchups.ts` (the schedule, matchups and standings as the API gives them),
   `forecast.ts` (how the open week is likely to end: what a team's week
   looks like now), `simulation.ts` (playing the rest of it out; no database),
+  `pace.ts` (what a game in progress is heading for; it imports nothing but
+  the schema, so the forecast and the lineup both call it),
   `players.ts` (every NBA player as a league sees him, and one player's
   games), `draft.ts` (the draft's rules),
   `drafting.ts` (its clock: making the picks that are due),

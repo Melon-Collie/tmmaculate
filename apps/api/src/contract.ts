@@ -425,6 +425,13 @@ export interface LineupCandidate {
   state: "lockable" | "live" | "sat" | "waiting";
   /** The game that can be locked, and what it is worth. Only when "lockable". */
   game: (LineupGame & { fantasyPoints: number }) | null;
+  /**
+   * The game he is playing in, once he has been on the floor: what he has in
+   * it so far, and what it is heading for if he plays the rest of it the way
+   * he usually does. Only when "live", and then only for a game that will be
+   * the team's to lock.
+   */
+  live: { game: LineupGame; fantasyPoints: number; projected: number } | null;
   /** When the chance to lock `game` ends: his next tip-off, or the week's close. */
   lockUntil: string | null;
   /** The empty slots he fits. */

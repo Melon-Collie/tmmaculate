@@ -192,7 +192,19 @@ export function LineupPage() {
                             </>
                           ) : null}
                         </span>
-                        <span className="muted">{waitingFor(candidate)}</span>
+                        {candidate.live ? (
+                          <>
+                            <span>
+                              <strong>{formatPoints(candidate.live.fantasyPoints)} so far</strong>{" "}
+                              {describeGame(candidate.live.game)}
+                            </span>
+                            <span className="muted">
+                              Playing now · heading for {formatPoints(candidate.live.projected)}
+                            </span>
+                          </>
+                        ) : (
+                          <span className="muted">{waitingFor(candidate)}</span>
+                        )}
                       </div>
                     </div>
                   </li>

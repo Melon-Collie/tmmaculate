@@ -96,9 +96,10 @@ Left for when they are needed:
   the week out: every game each player has left and the bench count, not
   only the starters' last games. A game in progress counts from what the
   player has done in it so far.
-- Left: checking the forecast against how weeks really ended, saying which
-  game it would lock, and each player's own game as it is heading on the
-  lineup page.
+- Done: the lineup says of a player on the floor what he has so far and what
+  his game is heading for.
+- Left: checking the forecast against how weeks really ended, and saying
+  which game it would lock.
 - Done: trades of players and draft picks between two teams, reviewed by
   nobody, the commissioner or a league vote, as each league sets it.
 - Done: waivers, as each league sets them: none, a rolling priority order
