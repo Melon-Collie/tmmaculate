@@ -31,6 +31,7 @@ import type {
   Trade,
   WaiverClaim,
 } from "./api.ts";
+import { headline } from "./matchups.tsx";
 import { clockText } from "./pages/DraftPage.tsx";
 import { describeTrigger } from "./scoring.tsx";
 import { safeNext } from "./session.ts";
@@ -556,7 +557,7 @@ describe("a league's page", () => {
     open("/leagues/7", answers(ANA));
 
     expect(await screen.findByRole("heading", { name: "Friday Night Hoops" })).toBeDefined();
-    expect(screen.getByText("Airballs")).toBeDefined();
+    expect(screen.getByRole("link", { name: "Airballs" })).toBeDefined();
     const link = screen.getByLabelText("Invite link") as HTMLInputElement;
     expect(link.value).toBe(`${window.location.origin}/join/pZ3kq0Vt8sXw`);
     const scoring = within(screen.getByRole("table"));
@@ -1971,7 +1972,7 @@ describe("a league with a schedule", () => {
     "GET /api/v1/leagues/7/standings": () => Response.json(STANDINGS),
   });
 
-  it("shows the standings and this week's matchups on its page", async () => {
+  it("shows the standings, and leads with your own matchup as a headline", async () => {
     const { user } = open("/leagues/7", {
       ...answers(ANA),
       "GET /api/v1/leagues/7/matchups/52": () => Response.json(MATCHUP),
@@ -1982,22 +1983,84 @@ describe("a league with a schedule", () => {
     const rows = table.getAllByRole("row").map((row) => row.textContent);
     expect(rows).toEqual(["#TeamW-L-TPFPA", "1Bricklayers1-0-041.538.0", "2Airballs0-1-038.041.5"]);
 
-    expect(screen.getByRole("heading", { name: /Week 2.*Nov 30 – Dec 6/ })).toBeDefined();
+    // The league's name is still the page's title, set small above the headline.
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Friday Night Hoops");
+    expect(screen.getByText("Week 2 · Nov 30 – Dec 6")).toBeDefined();
+    expect(
+      screen.getByRole("heading", { name: "Bricklayers down 25.0 with two to lock" }),
+    ).toBeDefined();
+    // Her own side comes first, with how much of each lineup is locked.
+    const band = screen.getByRole("link", { name: "Your matchup: Airballs 25.0, Bricklayers 0.0" });
+    expect(band.textContent).toBe("Bricklayers0.00 of 2 lockedAirballs25.01 of 2 locked");
+    expect(band.querySelector(".ahead")?.textContent).toContain("Airballs");
+    expect(screen.getByRole("heading", { name: "Around the league" })).toBeDefined();
+    expect(screen.getByText("Bye: Cherry Pickers")).toBeDefined();
+    await user.click(band);
+    expect(address()).toBe("/leagues/7/matchups/52");
+  });
+
+  it("lists every matchup of the week for a team that sits it out", async () => {
+    const cy: Me = { id: "u-cy", name: "Cy", email: "cy@example.com", emailVerified: true };
+    const { user } = open("/leagues/7", {
+      ...answers(cy),
+      "GET /api/v1/leagues/7": () =>
+        Response.json({
+          ...LEAGUE,
+          hasSchedule: true,
+          teams: [
+            ...LEAGUE.teams,
+            { id: 3, name: "Cherry Pickers", owner: { id: cy.id, name: "Cy" }, playerCount: 0 },
+          ],
+        }),
+      "GET /api/v1/leagues/7/matchups/52": () => Response.json(MATCHUP),
+    });
+
+    expect(await screen.findByRole("heading", { name: /Week 2.*Nov 30 – Dec 6/ })).toBeDefined();
+    expect(screen.getByRole("heading", { level: 1 }).className).toBe("");
+    expect(screen.queryByRole("link", { name: /^Your matchup/ })).toBeNull();
     const matchups = within(screen.getByRole("list", { name: "This week's matchups" }));
     expect(screen.getByText("Bye: Cherry Pickers")).toBeDefined();
     await user.click(matchups.getByRole("link", { name: "Airballs 25.0, Bricklayers 0.0" }));
     expect(address()).toBe("/leagues/7/matchups/52");
   });
 
+  it("shows your lineup as it stands, with the way to lock a game", async () => {
+    open("/leagues/7", {
+      ...answers(ANA),
+      "GET /api/v1/leagues/7/teams/1/lineup": () =>
+        Response.json({
+          team: { id: 1, leagueId: 7, name: "Bricklayers", owner: { id: ANA.id, name: "Ana" } },
+          canEdit: true,
+          week: THIS_WEEK,
+          slots: [
+            { slot: "G", lock: { player: KIT_G, game: GAME, fantasyPoints: 25, auto: false } },
+            { slot: "C", lock: null },
+          ],
+          total: 25,
+          candidates: [],
+        } satisfies TeamLineup),
+    });
+
+    const lineup = within(await screen.findByRole("list", { name: "Your lineup" }));
+    expect(lineup.getAllByRole("listitem").map((row) => row.textContent)).toEqual([
+      "GKit UnrealMon @ BOS25.0",
+      "CEmpty",
+    ]);
+    expect(screen.getByRole("heading", { name: /Your lineup.*1 of 2 locked/ })).toBeDefined();
+    expect(screen.getByRole("link", { name: "Lock a game" }).getAttribute("href")).toBe(
+      "/leagues/7/teams/1/lineup",
+    );
+  });
+
   it("no longer offers to invite, remove or leave", async () => {
     open("/leagues/7", answers(ANA));
-    await screen.findByRole("list", { name: "This week's matchups" });
+    await screen.findByRole("link", { name: /^Your matchup/ });
     expect(screen.queryByLabelText("Invite link")).toBeNull();
     expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
     cleanup();
 
     open("/leagues/7", answers(BEN));
-    await screen.findByRole("list", { name: "This week's matchups" });
+    await screen.findByRole("link", { name: /^Your matchup/ });
     expect(screen.queryByRole("button", { name: "Leave league" })).toBeNull();
     expect(screen.getByRole("button", { name: "Rename" })).toBeDefined();
   });
@@ -2182,6 +2245,18 @@ describe("a matchup", () => {
     ]);
     const mine = within(screen.getByRole("list", { name: "Bricklayers lineup" }));
     expect(mine.getAllByText("Empty")).toHaveLength(2);
+    // The scores between the two rules, the leader marked, and the week day by day.
+    const band = screen.getByText("Ben · 1 of 2 locked").closest(".scoreband") as HTMLElement;
+    expect(band.textContent).toBe(
+      "Airballs25.0Ben · 1 of 2 lockedBricklayers0.0Ana · 0 of 2 locked",
+    );
+    expect(band.querySelector(".ahead")?.textContent).toContain("Airballs");
+    const byDay = within(screen.getByRole("table", { name: "Points by day" }));
+    expect(byDay.getAllByRole("row").map((row) => row.textContent)).toEqual([
+      "TeamMonTueWedThuFriSatSunTotal",
+      "Airballs25.025.0",
+      "Bricklayers0.0",
+    ]);
     expect(
       screen.getByRole("link", { name: "Bricklayers: the whole week" }).getAttribute("href"),
     ).toBe("/leagues/7/teams/1/lineup?week=2026-11-30");
@@ -2329,8 +2404,10 @@ describe("playoffs", () => {
     const table = within(await screen.findByRole("table", { name: "Standings" }));
     expect(table.getAllByRole("row").map((row) => row.className)).toEqual(["", "cut", ""]);
     expect(screen.getByText("The top 1 make the playoffs.")).toBeDefined();
-    expect(screen.getByRole("heading", { name: /Semifinals.*Nov 30 – Dec 6/ })).toBeDefined();
-    expect(screen.getByRole("link", { name: "Bricklayers 30.0, Dunkers 12.5" })).toBeDefined();
+    expect(screen.getByText("Semifinals · Nov 30 – Dec 6")).toBeDefined();
+    expect(
+      screen.getByRole("link", { name: "Your matchup: Bricklayers 30.0, Dunkers 12.5" }),
+    ).toBeDefined();
     cleanup();
 
     open("/leagues/7", answers(PLAYED));
@@ -4438,5 +4515,118 @@ describe("live updates", () => {
     second.say("ready");
     await act(() => vi.advanceTimersByTimeAsync(100));
     expect(asked.league).toBe(2);
+  });
+});
+
+describe("a league's tabs", () => {
+  const answers = (league: League, more: Record<string, Answer> = {}) => ({
+    "GET /api/v1/me": () => Response.json(BEN),
+    "GET /api/v1/leagues/7": () => Response.json(league),
+    ...more,
+  });
+  const tabs = async () =>
+    within(await screen.findByRole("navigation", { name: "This league" }))
+      .getAllByRole("link")
+      .map((tab) => [tab.textContent, tab.getAttribute("href"), tab.getAttribute("aria-current")]);
+
+  it("lead to its sections from every page, and mark the one being read", async () => {
+    const { user } = open("/leagues/7", answers(LEAGUE));
+    await screen.findByRole("heading", { name: "Friday Night Hoops" });
+    expect(await tabs()).toEqual([
+      ["League", "/leagues/7", "page"],
+      ["Lineup", "/leagues/7/teams/2/lineup", null],
+      ["Players", "/leagues/7/players", null],
+      ["Feed", "/leagues/7/feed", null],
+      ["Schedule", "/leagues/7/schedule", null],
+      ["Trades", "/leagues/7/trades", null],
+    ]);
+
+    await user.click(screen.getByRole("link", { name: "Schedule" }));
+    await screen.findByRole("heading", { name: "Schedule" });
+    expect((await tabs()).filter(([, , current]) => current).map(([name]) => name)).toEqual([
+      "Schedule",
+    ]);
+  });
+
+  it("add waivers and the draft where the league has them", async () => {
+    open(
+      "/leagues/7",
+      answers(
+        { ...LEAGUE, waivers: "rolling", draftStatus: "done" },
+        // The tabs only count the claims; the tests of waivers have the whole answer.
+        { "GET /api/v1/leagues/7/waivers": () => Response.json({ claims: [] }) },
+      ),
+    );
+    await screen.findByRole("link", { name: "Waivers" });
+    expect((await tabs()).map(([name]) => name)).toEqual([
+      "League",
+      "Lineup",
+      "Players",
+      "Feed",
+      "Schedule",
+      "Trades",
+      "Waivers",
+      "Draft results",
+    ]);
+  });
+
+  it("are left out for a league that is not there, and on pages of no league", async () => {
+    open("/leagues/9", {
+      "GET /api/v1/me": () => Response.json(ANA),
+      "GET /api/v1/leagues/9": () =>
+        Response.json(
+          { error: { code: "not_found", message: "No such league." } },
+          { status: 404 },
+        ),
+    });
+    await screen.findByRole("heading", { name: "Not found" });
+    expect(screen.queryByRole("navigation", { name: "This league" })).toBeNull();
+    cleanup();
+
+    open("/account", { "GET /api/v1/me": () => Response.json(ANA) });
+    await screen.findByRole("heading", { name: "Your account" });
+    expect(screen.queryByRole("navigation", { name: "This league" })).toBeNull();
+  });
+});
+
+describe("a matchup's headline", () => {
+  const us = (score: number, open: number) => ({ name: "Bricklayers", score, open });
+  const them = (score: number) => ({ name: "Airballs", score });
+
+  it("says who is up and by how much, from your side, and how many slots you have left", () => {
+    expect(headline(us(293, 2), them(271.8))).toBe("Bricklayers up 21.2 with two to lock");
+    expect(headline(us(20, 1), them(45.5))).toBe("Bricklayers down 25.5 with one to lock");
+    expect(headline(us(300, 0), them(250))).toBe("Bricklayers up 50.0 with every slot locked");
+    expect(headline(us(40, 12), them(40))).toBe(
+      "Bricklayers and Airballs level at 40.0 with 12 to lock",
+    );
+    expect(headline(us(0, 7), them(0))).toBe(
+      "Bricklayers and Airballs yet to score with seven to lock",
+    );
+  });
+});
+
+describe("light and dark", () => {
+  afterEach(() => {
+    window.localStorage.clear();
+    delete document.documentElement.dataset.theme;
+  });
+
+  it("follows the device until you choose one, and remembers the choice on this device", async () => {
+    const { user } = open("/account", { "GET /api/v1/me": () => Response.json(ANA) });
+    const choice = (name: string) => screen.getByRole("radio", { name }) as HTMLInputElement;
+
+    await screen.findByRole("heading", { name: "Appearance" });
+    expect(choice("Match this device").checked).toBe(true);
+    expect(document.documentElement.dataset.theme).toBeUndefined();
+
+    await user.click(choice("Dark, the late edition"));
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(window.localStorage.getItem("tmmaculate:theme")).toBe("dark");
+    expect(choice("Dark, the late edition").checked).toBe(true);
+
+    await user.click(choice("Match this device"));
+    expect(document.documentElement.dataset.theme).toBeUndefined();
+    expect(window.localStorage.getItem("tmmaculate:theme")).toBeNull();
   });
 });

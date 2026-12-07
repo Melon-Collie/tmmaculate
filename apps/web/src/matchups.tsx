@@ -22,7 +22,7 @@ export function weekName(week: Pick<ScheduleWeek, "number" | "playoff">): string
 }
 
 /** "Bricklayers 30.0 – 20.5 Airballs" as words, for a link's name. */
-function inWords({ kind, home, away }: Matchup) {
+export function inWords({ kind, home, away }: Matchup) {
   const game =
     home.score === null || away.score === null
       ? `${home.team.name} vs ${away.team.name}`
@@ -80,5 +80,84 @@ export function MatchupList({
         <p className="muted">Bye: {week.byes.map((team) => team.name).join(", ")}</p>
       ) : null}
     </>
+  );
+}
+
+const COUNTS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
+
+/**
+ * A matchup still being played as a headline, from one team's side:
+ * "Bricklayers up 21.2 with two to lock". `open` is how many of that team's
+ * slots are still empty.
+ */
+export function headline(
+  mine: { name: string; score: number; open: number },
+  theirs: { name: string; score: number },
+): string {
+  const margin = formatPoints(Math.abs(mine.score - theirs.score));
+  const standing =
+    mine.score > theirs.score
+      ? `${mine.name} up ${margin}`
+      : mine.score < theirs.score
+        ? `${mine.name} down ${margin}`
+        : mine.score === 0
+          ? `${mine.name} and ${theirs.name} yet to score`
+          : `${mine.name} and ${theirs.name} level at ${formatPoints(mine.score)}`;
+  return mine.open > 0
+    ? `${standing} with ${COUNTS[mine.open] ?? mine.open} to lock`
+    : `${standing} with every slot locked`;
+}
+
+export interface BandSide {
+  name: string;
+  /** Null before the week has begun. */
+  score: number | null;
+  seed?: number | null;
+  /** The small print under the score. */
+  note?: string;
+}
+
+/** Which of two scores the band prints in red: the higher one, or the winner's. */
+const aheadOf = (a: BandSide, b: BandSide, won?: boolean) =>
+  won ?? (a.score !== null && b.score !== null && a.score > b.score);
+
+/**
+ * Two teams and their scores side by side, the leader's in red. A link when
+ * it leads somewhere, and then `label` is its name.
+ */
+export function ScoreBand({
+  sides: [first, second],
+  winner,
+  to,
+  label,
+}: {
+  sides: [BandSide, BandSide];
+  /** Once it is decided: 0 or 1 for a side, null for a tie. */
+  winner?: 0 | 1 | null;
+  to?: string;
+  label?: string;
+}) {
+  const half = (side: BandSide, ahead: boolean) => (
+    <span className={ahead ? "ahead" : undefined}>
+      <span className="team">
+        {side.seed == null ? null : <span className="seed">{side.seed}</span>}
+        {side.name}
+      </span>
+      <span className="score">{side.score === null ? "–" : formatPoints(side.score)}</span>
+      {side.note ? <span className="note">{side.note}</span> : null}
+    </span>
+  );
+  const halves = (
+    <>
+      {half(first, aheadOf(first, second, winner === undefined ? undefined : winner === 0))}
+      {half(second, aheadOf(second, first, winner === undefined ? undefined : winner === 1))}
+    </>
+  );
+  return to ? (
+    <Link className="scoreband" to={to} aria-label={label}>
+      {halves}
+    </Link>
+  ) : (
+    <div className="scoreband">{halves}</div>
   );
 }

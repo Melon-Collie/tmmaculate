@@ -11,5 +11,17 @@
   "formatter": {
     "indentStyle": "space",
     "lineWidth": 100
-  }
+  },
+  "overrides": [
+    {
+      "includes": ["**/*.css"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noDescendingSpecificity": "off"
+          }
+        }
+      }
+    }
+  ]
 }

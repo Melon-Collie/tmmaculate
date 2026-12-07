@@ -17,12 +17,13 @@ database migrations, generated OpenAPI document.
 - Done: email over SMTP, to confirm an address and to reset a forgotten
   password.
 - Done: an account page to change your display name and your password.
+- Done: a visual design ("Box Score": the app set like a newspaper's sports
+  page), in light and dark, with a league's sections as tabs on every page.
 
 Left for when they are needed:
 
 - Changing the email address of an account.
 - Handing a league to another commissioner.
-- A visual design.
 
 ## 2. NBA data (done, on ESPN and balldontlie)
 

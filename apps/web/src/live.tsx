@@ -6,6 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useState } from "react";
 import { Outlet, useParams } from "react-router";
 import { api, type LiveEvent } from "./api.ts";
+import { LeagueTabs } from "./tabs.tsx";
 
 /**
  * The server says something at least every 20 seconds. A stream that has
@@ -106,11 +107,13 @@ function useLeagueLive(leagueId: number): boolean {
   return live;
 }
 
-/** Around every page of one league: keeps what they show up to date. */
+/** Around every page of one league: its tabs, and keeping what the pages show up to date. */
 export function LeagueLive() {
-  const live = useLeagueLive(Number(useParams().leagueId));
+  const leagueId = Number(useParams().leagueId);
+  const live = useLeagueLive(leagueId);
   return (
     <LiveContext value={live}>
+      <LeagueTabs leagueId={leagueId} />
       <Outlet />
     </LiveContext>
   );

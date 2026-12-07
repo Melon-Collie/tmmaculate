@@ -77,7 +77,11 @@ and `CONTRIBUTING.md` for conventions.
   `src/pages/` has one file per screen. A player's name is shown with
   `PlayerName` (`src/players.tsx`), which links to his page. `src/feed.tsx`
   is the feed as both the league page and its own page show it. `src/live.tsx` wraps every page
-  of a league and loads again what the server says changed.
+  of a league and loads again what the server says changed. It also draws
+  the league's tabs (`src/tabs.tsx`), which land in the masthead.
+  `src/styles.css` is the whole look ("Box Score", in `docs/architecture.md`):
+  plain classes over five colors and three typefaces. `src/theme.ts` is the
+  reader's choice of light or dark.
 - `deploy/`: what a server runs (`docs/deploy.md`). `setup.sh` installs it on
   a new machine, `compose.yaml` is the app behind Caddy with its database,
   and `tmmaculate` is the command for looking after it (update, backup,
@@ -138,6 +142,18 @@ and `CONTRIBUTING.md` for conventions.
 - A web query for anything of a league has a key starting
   `["league", leagueId]`; that is how `live.tsx` finds what to load again.
   Tests get live updates only by putting `FakeStream` in (`live()`).
+- The league's tabs are in the masthead but are drawn inside `LeagueLive`
+  and moved there by a portal (`TabsSlot`). Drawn from the layout they ask
+  for the league a render before the page does, and it is fetched twice.
+- A link in the tabs (Players, Schedule, Trades, Waivers, Draft) is on every
+  league page. A page that adds a link with the same name breaks the tests
+  that find one by it, and tells the reader the same thing twice.
+- Colors come only from the variables at the top of `styles.css`, each a
+  `light-dark()` pair. A color written anywhere else is wrong in one of the
+  two. The key the theme is stored under is written twice: `theme.ts` and
+  the script in `index.html` that runs before the app.
+- The league page's `h1` is the league's name even when a headline about the
+  week is the biggest thing on it (`h1.kicker`, with the headline an `h2`).
 - A test helper that reads a response to its end (`res.text()`, a clone)
   hangs on the event stream; read that with `reading` from `testing.ts`.
 - New leagues default to rolling waivers, where a dropped player cannot be
