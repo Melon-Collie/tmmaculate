@@ -1431,24 +1431,65 @@ describe("a player's page", () => {
     );
     cleanup();
 
+    // A free agent is added from his own page, to the viewer's team.
+    let taken = false;
+    const { sent, user } = open("/leagues/7/players/11", {
+      ...answers(() => detail(taken ? { player: { ...SAM, fantasyTeam: KIT.fantasyTeam } } : {})),
+      "POST /api/v1/leagues/7/teams/2/players": () => {
+        taken = true;
+        return Response.json({}, { status: 201 });
+      },
+    });
+    expect(await screen.findByText(/^Free agent/)).toBeDefined();
+    await user.click(screen.getByRole("button", { name: "Add him to Airballs" }));
+    expect(await screen.findByRole("link", { name: "Airballs" })).toBeDefined();
+    expect(sent).toEqual([
+      { request: "POST /api/v1/leagues/7/teams/2/players", body: { playerId: 11 } },
+    ]);
+    expect(screen.queryByRole("button", { name: /Add him/ })).toBeNull();
+    cleanup();
+
+    // With a full roster the button waits, and says what is in the way.
+    open("/leagues/7/players/11", {
+      ...answers(detail),
+      "GET /api/v1/leagues/7": () =>
+        Response.json({
+          ...LEAGUE,
+          teams: LEAGUE.teams.map((team) => ({ ...team, playerCount: 2 })),
+        }),
+    });
+    const add = await screen.findByRole("button", { name: "Add him to Airballs" });
+    expect(add).toHaveProperty("disabled", true);
+    expect(screen.getByRole("link", { name: "Drop one to make room" }).getAttribute("href")).toBe(
+      "/leagues/7/teams/2",
+    );
+    cleanup();
+
+    // Nobody is added while the league drafts, or once the season is over.
+    open("/leagues/7/players/11", {
+      ...answers(detail),
+      "GET /api/v1/leagues/7": () => Response.json({ ...LEAGUE, draftStatus: "active" }),
+    });
+    expect(await screen.findByText(/^Free agent/)).toBeDefined();
+    expect(screen.queryByRole("button", { name: /Add him/ })).toBeNull();
+  });
+
+  it("sends a commissioner with no team of their own to the players list", async () => {
     const { user } = open("/leagues/7/players/11", {
       ...answers(detail),
+      "GET /api/v1/me": () => Response.json(ANA),
+      "GET /api/v1/leagues/7": () =>
+        Response.json({ ...LEAGUE, teams: LEAGUE.teams.filter((team) => team.id !== 1) }),
       "GET /api/v1/leagues/7/players?availability=available&sort=points&limit=50&offset=0&search=Sam+Fixture":
         () => Response.json({ players: [SAM], total: 1 }),
     });
-    expect(await screen.findByText(/^Free agent/)).toBeDefined();
     // The list of players opens with him searched for.
-    await user.click(screen.getByRole("link", { name: "Add him from the players list" }));
-    expect(await screen.findByRole("button", { name: "Add Sam Fixture" })).toBeDefined();
-    expect((screen.getByLabelText("Search by name") as HTMLInputElement).value).toBe("Sam Fixture");
-    cleanup();
-
-    open("/leagues/7/players/11", {
-      ...answers(() => detail({ player: { ...SAM, claimRunsAt: "2026-12-09T13:00:00.000Z" } })),
-      "GET /api/v1/leagues/7": () => Response.json({ ...LEAGUE, waivers: "rolling" }),
-    });
-    expect(await screen.findByText(/^On waivers: claims for him are settled /)).toBeDefined();
-    expect(screen.getByRole("link", { name: "Claim him from the players list" })).toBeDefined();
+    await user.click(
+      await screen.findByRole("link", { name: "Add him to a team from the players list" }),
+    );
+    expect((await screen.findByLabelText("Search by name")).getAttribute("value")).toBe(
+      "Sam Fixture",
+    );
   });
 
   it("shows what the injury report says, and a player with no team or games", async () => {
@@ -3848,6 +3889,47 @@ describe("waivers", () => {
     );
     await screen.findByRole("link", { name: "Trades" });
     expect(screen.queryByRole("link", { name: /Waivers/ })).toBeNull();
+  });
+
+  it("take a claim from the player's own page", async () => {
+    let claims: WaiverClaim[] = [];
+    const { sent, user } = open("/leagues/7/players/11", {
+      ...answers(BEN, BIDS, () => waiversOf({ claims })),
+      "GET /api/v1/leagues/7/players/11": () =>
+        Response.json({
+          player: ON_WAIVERS,
+          defaultPositions: ["G"],
+          positionsSet: false,
+          jersey: null,
+          injury: null,
+          seasons: [],
+          season: null,
+          games: [],
+          upcoming: [],
+        }),
+      "GET /api/v1/leagues/7/teams/2": () => Response.json(rosterOf([KIT])),
+      "POST /api/v1/leagues/7/waivers/claims": () => {
+        claims = [claimOf(3, SAM_W, { bid: 4 })];
+        return Response.json(waiversOf({ claims }), { status: 201 });
+      },
+    });
+    expect(await screen.findByText(/^On waivers: claims for him are settled /)).toBeDefined();
+    await user.click(await screen.findByRole("button", { name: "Claim him for Airballs" }));
+    const form = within(await screen.findByRole("form", { name: "Claim Sam Fixture" }));
+    const bid = form.getByRole("spinbutton", { name: "Your bid, in dollars" });
+    await user.clear(bid);
+    await user.type(bid, "4");
+    await user.click(form.getByRole("button", { name: "Put in the claim" }));
+
+    const link = await screen.findByRole("link", { name: "Your claims" });
+    expect(link.getAttribute("href")).toBe("/leagues/7/waivers");
+    expect(sent).toEqual([
+      {
+        request: "POST /api/v1/leagues/7/waivers/claims",
+        body: { playerId: 11, dropPlayerId: null, bid: 4 },
+      },
+    ]);
+    expect(screen.queryByRole("button", { name: /Claim him/ })).toBeNull();
   });
 
   it("make a player who is on them one to claim, with a bid and someone to drop", async () => {

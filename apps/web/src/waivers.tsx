@@ -1,7 +1,9 @@
 // How waivers are worded and the pieces of a claim, wherever they appear.
-import { useId } from "react";
-import type { FreeAgentRule, League, LeaguePlayer, WaiverType } from "./api.ts";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type FormEvent, useId, useState } from "react";
+import { api, type FreeAgentRule, type League, type LeaguePlayer, type WaiverType } from "./api.ts";
 import { plural } from "./trades.tsx";
+import { ErrorNote, Field, Loading } from "./ui.tsx";
 
 export const WAIVER_OPTIONS: Record<WaiverType, string> = {
   none: "None: the first team to add a player gets him",
@@ -82,5 +84,92 @@ export function DropChoice({
         ))}
       </select>
     </div>
+  );
+}
+
+/**
+ * Putting in a claim for a player who cannot simply be added: what to bid,
+ * in a league that goes by bids, and whom to drop for him.
+ */
+export function ClaimForm({
+  league,
+  teamId,
+  player,
+  runsAt,
+  faabLeft,
+  onDone,
+}: {
+  league: League;
+  teamId: number;
+  player: LeaguePlayer;
+  runsAt: string;
+  /** What the team has left to bid with. Null in a league that does not use bids. */
+  faabLeft: number | null;
+  onDone: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const team = useQuery({
+    queryKey: ["league", league.id, "team", teamId],
+    queryFn: () => api.team(league.id, teamId),
+  });
+  const [bid, setBid] = useState("0");
+  const [dropId, setDropId] = useState<number | null>(null);
+  const claim = useMutation({
+    mutationFn: () =>
+      api.claimPlayer(league.id, {
+        playerId: player.id,
+        dropPlayerId: dropId,
+        ...(faabLeft === null ? {} : { bid: Number(bid) }),
+      }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["league", league.id, "waivers"] });
+      onDone();
+    },
+  });
+  if (team.error) return <ErrorNote error={team.error} />;
+  if (!team.data) return <Loading />;
+  const full = team.data.players.length >= league.rosterSize;
+
+  return (
+    <form
+      className="claim"
+      aria-label={`Claim ${player.name}`}
+      onSubmit={(event: FormEvent) => {
+        event.preventDefault();
+        claim.mutate();
+      }}
+    >
+      <p className="muted">
+        Claims for {player.name} are settled {runTime(runsAt)}. Nobody else sees yours until then.
+      </p>
+      {faabLeft === null ? null : (
+        <Field
+          label="Your bid, in dollars"
+          hint={`You have $${faabLeft} left. You pay only if you get him.`}
+          type="number"
+          min={0}
+          max={faabLeft}
+          value={bid}
+          onChange={(event) => setBid(event.target.value)}
+          required
+        />
+      )}
+      <DropChoice
+        label={full ? "Drop if you get him (your roster is full)" : "Drop if you get him"}
+        roster={team.data.players}
+        value={dropId}
+        onChange={setDropId}
+        required={full}
+      />
+      <ErrorNote error={claim.error} />
+      <p className="actions">
+        <button className="button primary" type="submit" disabled={claim.isPending}>
+          Put in the claim
+        </button>
+        <button className="button" type="button" onClick={onDone}>
+          Cancel
+        </button>
+      </p>
+    </form>
   );
 }
