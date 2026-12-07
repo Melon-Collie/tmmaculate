@@ -6,6 +6,7 @@ import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App.tsx";
 import type {
+  ApiToken,
   Draft,
   DraftPick,
   FeedComment,
@@ -226,6 +227,7 @@ const authError = (code: string, message: string, status = 400) =>
 function open(path: string, given: Record<string, Answer>) {
   const answers: Record<string, Answer> = {
     "GET /api/v1/instance": () => Response.json({ emailEnabled: true }),
+    "GET /api/v1/me/tokens": () => Response.json([]),
     "GET /api/v1/leagues/7/scores": () => Response.json(SCORES),
     "GET /api/v1/leagues/7/schedule": () => Response.json(NO_SCHEDULE),
     ...given,
@@ -1106,6 +1108,64 @@ describe("your account", () => {
     open("/account", { "GET /api/v1/me": unauthenticated });
     await screen.findByRole("heading", { name: "Sign in" });
     expect(address()).toBe("/sign-in?next=%2Faccount");
+  });
+
+  it("makes an API token, shows it once, and revokes one", async () => {
+    const kept: ApiToken = {
+      id: 1,
+      name: "Standings script",
+      access: "read",
+      ending: "x7Qa",
+      createdAt: "2026-12-01T12:00:00.000Z",
+      lastUsedAt: "2026-12-06T12:00:00.000Z",
+    };
+    const fresh: ApiToken = {
+      id: 2,
+      name: "Discord bot",
+      access: "write",
+      ending: "9fZk",
+      createdAt: "2026-12-07T12:00:00.000Z",
+      lastUsedAt: null,
+    };
+    let tokens = [kept];
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const { sent, user } = open("/account", {
+      "GET /api/v1/me": () => Response.json(ANA),
+      "GET /api/v1/me/tokens": () => Response.json(tokens),
+      "POST /api/v1/me/tokens": () => {
+        tokens = [kept, fresh];
+        return Response.json({ ...fresh, token: "tmm_made-up-token-9fZk" }, { status: 201 });
+      },
+      "DELETE /api/v1/me/tokens/1": () => {
+        tokens = [fresh];
+        return new Response(null, { status: 204 });
+      },
+    });
+
+    const list = await screen.findByRole("list", { name: "Your API tokens" });
+    expect(within(list).getAllByRole("listitem")[0]?.textContent).toContain(
+      "Standings scriptRead only · ends in x7Qa · made Dec 1, 2026 · last used Dec 6, 2026",
+    );
+    expect(screen.queryByText(/^tmm_/)).toBeNull();
+
+    await user.type(screen.getByLabelText(/Name for a new token/), "Discord bot");
+    await user.selectOptions(screen.getByLabelText("What it can do"), "write");
+    await user.click(screen.getByRole("button", { name: "Make a token" }));
+
+    expect(await screen.findByText("tmm_made-up-token-9fZk")).toBeDefined();
+    expect(screen.getByRole("status").textContent).toContain("it is not shown again");
+    expect(sent).toEqual([
+      { request: "POST /api/v1/me/tokens", body: { name: "Discord bot", access: "write" } },
+    ]);
+    await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(2));
+    expect(within(list).getAllByRole("listitem")[1]?.textContent).toContain(
+      "Discord botRead and write · ends in 9fZk · made Dec 7, 2026 · never used",
+    );
+
+    await user.click(screen.getByRole("button", { name: "Revoke Standings script" }));
+    await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(1));
+    // The new token stays on the page until it is left.
+    expect(screen.getByText("tmm_made-up-token-9fZk")).toBeDefined();
   });
 });
 

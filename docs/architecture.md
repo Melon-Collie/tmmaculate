@@ -76,6 +76,22 @@ browser ──▶ app container ──▶ Postgres
   inbox. Asking for one answers the same whether or not the address has an
   account, and does not wait for the mail server, so neither the answer nor
   its timing tells who is registered.
+- **A script signs in with an API token** (`apps/api/src/tokens.ts`). A
+  person makes one on their account page, names it, and chooses whether it
+  can only read or can also write. Sent as `Authorization: Bearer tmm_...`,
+  it makes the request its owner's, in every league they are in; there are
+  no tokens for one league or one kind of thing yet. A read-only token is
+  refused every request but a GET. The token is 32 random bytes, shown once;
+  the database keeps its SHA-256 and its last four characters. An account
+  keeps ten, and revoking one signs out whatever uses it at once.
+- **A token cannot look after tokens.** Listing, making and revoking them
+  takes a browser session, so a token that leaks cannot make itself a
+  successor or end the others. Nor does it reach anything under
+  `/api/auth`: changing a password or an email stays with the person.
+- **One token makes 120 requests a minute**, counted in the server's memory,
+  and gets a 429 with `Retry-After` beyond that. It is there to stop a
+  script that has run away, not to meter anyone: a restart forgets the
+  count, and browser sessions are not counted at all.
 - **Sign-up can be by invitation** (`SIGNUPS=invite`; the default is open).
   Then a new account needs the invite code of a league that has not ended,
   which the web app sends along when someone signs up from an invite link.
@@ -858,8 +874,6 @@ Each of these is deliberately left open until a feature needs it.
   ESPN refuses the server, with sign-up by invitation. Decide
   before opening it up, once balldontlie has answered whether its cheaper tier
   updates during games and ESPN's stability has been watched for a while.
-- **API tokens.** How scripts and other apps sign in. Today only the browser
-  session cookie does.
 - **Background jobs beyond data refresh**: so far everything with a deadline
   (weeks, picks, trades, waivers) is settled by the next request, which needs
   none. Something that must happen with nobody there, such as an email when

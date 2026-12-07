@@ -1,9 +1,16 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
-import { ApiError, api, type Me } from "../api.ts";
+import {
+  ApiError,
+  type ApiToken,
+  api,
+  type Me,
+  type NewApiToken,
+  type TokenAccess,
+} from "../api.ts";
 import { useMe } from "../session.ts";
 import { THEME_LABELS, type Theme, useTheme } from "../theme.ts";
-import { ErrorNote, Field, Loading } from "../ui.tsx";
+import { Choice, ErrorNote, Field, Loading } from "../ui.tsx";
 
 function NameForm({ me }: { me: Me }) {
   const queryClient = useQueryClient();
@@ -129,6 +136,128 @@ function Appearance() {
   );
 }
 
+const ACCESS_LABELS: Record<TokenAccess, string> = {
+  read: "Read only: it can look, and change nothing",
+  write: "Read and write: it can do whatever you can",
+};
+
+const day = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" });
+
+/** "Read only · ends in x7Qa · made Dec 7, 2026 · last used Dec 8, 2026" */
+const describeToken = (token: ApiToken) =>
+  [
+    token.access === "read" ? "Read only" : "Read and write",
+    `ends in ${token.ending}`,
+    `made ${day.format(new Date(token.createdAt))}`,
+    token.lastUsedAt ? `last used ${day.format(new Date(token.lastUsedAt))}` : "never used",
+  ].join(" · ");
+
+/**
+ * API tokens: how a script signs in as this person. One is shown in full
+ * only when it has just been made.
+ */
+function Tokens() {
+  const queryClient = useQueryClient();
+  const tokens = useQuery({ queryKey: ["tokens"], queryFn: api.tokens });
+  const [name, setName] = useState("");
+  const [access, setAccess] = useState<TokenAccess>("read");
+  const [made, setMade] = useState<NewApiToken | null>(null);
+  const changed = () => queryClient.invalidateQueries({ queryKey: ["tokens"] });
+  const create = useMutation({
+    mutationFn: () => api.createToken(name.trim(), access),
+    onSuccess: (token) => {
+      setMade(token);
+      setName("");
+      return changed();
+    },
+  });
+  const revoke = useMutation({
+    mutationFn: (token: ApiToken) => api.revokeToken(token.id),
+    onSuccess: (_, token) => {
+      if (made?.id === token.id) setMade(null);
+      return changed();
+    },
+  });
+
+  function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    if (name.trim()) create.mutate();
+  }
+
+  return (
+    <section>
+      <h2>API tokens</h2>
+      <p className="muted">
+        For a script or a bot of your own. Whatever sends a token is you, in every league you are
+        in, so keep it like a password. <a href="/api/openapi.json">What the API offers</a>, as an
+        OpenAPI document.
+      </p>
+      {made ? (
+        <div className="banner" role="status">
+          <p>
+            <strong>{made.name}</strong> is made. Copy the token now: it is not shown again.
+          </p>
+          <p>
+            <code className="token">{made.token}</code>
+          </p>
+          <p className="muted">
+            Send it with every request, as the header <code>Authorization: Bearer</code> and the
+            token.
+          </p>
+        </div>
+      ) : null}
+      <ErrorNote error={tokens.error ?? revoke.error} />
+      {tokens.data && tokens.data.length > 0 ? (
+        <ul className="cards" aria-label="Your API tokens">
+          {tokens.data.map((token) => (
+            <li key={token.id}>
+              <div className="row">
+                <div>
+                  <strong>{token.name}</strong>
+                  <span className="muted">{describeToken(token)}</span>
+                </div>
+                <button
+                  className="button"
+                  type="button"
+                  aria-label={`Revoke ${token.name}`}
+                  disabled={revoke.isPending}
+                  onClick={() => {
+                    if (window.confirm(`Revoke ${token.name}? Whatever uses it stops working.`)) {
+                      revoke.mutate(token);
+                    }
+                  }}
+                >
+                  Revoke
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <form onSubmit={onSubmit}>
+        <Field
+          label="Name for a new token"
+          hint="What it is for, so you know which one to revoke later."
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          maxLength={60}
+          required
+        />
+        <Choice
+          label="What it can do"
+          value={access}
+          options={ACCESS_LABELS}
+          onChange={setAccess}
+        />
+        <ErrorNote error={create.error} />
+        <button className="button primary" type="submit" disabled={create.isPending}>
+          Make a token
+        </button>
+      </form>
+    </section>
+  );
+}
+
 /** The signed-in person's own settings. */
 export function Account() {
   const me = useMe().data;
@@ -140,6 +269,7 @@ export function Account() {
       <NameForm me={me} />
       <PasswordForm />
       <Appearance />
+      <Tokens />
     </>
   );
 }

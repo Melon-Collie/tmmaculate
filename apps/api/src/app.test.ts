@@ -158,6 +158,8 @@ describe("routing", () => {
       "/api/v1/leagues/{leagueId}/waivers/claims/order",
       "/api/v1/leagues/{leagueId}/waivers/claims/{claimId}",
       "/api/v1/me",
+      "/api/v1/me/tokens",
+      "/api/v1/me/tokens/{tokenId}",
       "/api/v1/scoring/preview",
     ]);
   });
@@ -183,6 +185,9 @@ describe("signed out", () => {
   const json = { "content-type": "application/json" };
   const requests: [method: string, path: string, body?: unknown][] = [
     ["GET", "/api/v1/me"],
+    ["GET", "/api/v1/me/tokens"],
+    ["POST", "/api/v1/me/tokens", { name: "Bot", access: "read" }],
+    ["DELETE", "/api/v1/me/tokens/1"],
     ["GET", "/api/v1/leagues"],
     ["POST", "/api/v1/leagues", { name: "League", teamName: "Team" }],
     ["GET", "/api/v1/leagues/1"],

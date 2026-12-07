@@ -1487,6 +1487,14 @@ label.check input {
   padding-left: 2rem;
 }
 
+/* An API token, shown once: all of it selected with one tap, and never cut off. */
+.token {
+  font-family: var(--mono);
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
 /* A week's wrap-up: what each line is about, small, over the line itself. */
 .wrap-up {
   display: grid;

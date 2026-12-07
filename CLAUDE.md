@@ -53,6 +53,9 @@ and `CONTRIBUTING.md` for conventions.
   `src/routes/` only translates HTTP; shared route pieces are in
   `routes/shared.ts`. `src/contract.ts` has the response types the web app imports as
   `@tmmaculate/api/contract`; keep it free of runtime imports.
+- `apps/api/src/tokens.ts`: API tokens, how a script signs in as a person.
+  `app.ts` looks a token up once, before any route, and puts its owner in
+  `tokenUser`; `routes/tokens.ts` is the account's own tokens.
 - `apps/api/src/live`: live updates. `signal.ts` says that something changed
   (a Postgres NOTIFY from the transaction that changes it; it imports only
   the database's types), `hub.ts` passes signals on to the open streams, and
@@ -211,6 +214,12 @@ and `CONTRIBUTING.md` for conventions.
   Teams cannot join or leave a league that has a schedule.
 - Integration test files share one database. They run one file at a time and
   each must truncate what it uses in `beforeEach`.
+- A route finds who is asking with `createRequireUser`, or `c.get("tokenUser")`
+  before `getUser` where signing in is optional. `getUser` alone knows only
+  the session cookie, so a route that calls just that is closed to API
+  tokens; the routes that look after tokens do so on purpose.
+- A read-only API token is refused by the request's method. A route that
+  changes something on a GET would let one write.
 - Better Auth skips its origin and CSRF checks when `NODE_ENV` is `test`
   unless `disableOriginCheck: false` is set, which `auth.ts` does. Keep it.
 - A request that changes something and carries an `Origin` header not in

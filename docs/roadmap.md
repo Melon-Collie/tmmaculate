@@ -160,7 +160,9 @@ Left for when they are needed:
 
 ## 6. Public API
 
-- Personal API tokens and rate limits.
+- Done: personal API tokens, made on the account page, read-only or
+  read-and-write, with a limit on how fast one may ask.
+- Left: tokens for one league only, and a guide with examples.
 - Browsable API reference.
 - Versioning and deprecation policy; webhooks.
 

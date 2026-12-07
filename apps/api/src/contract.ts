@@ -15,6 +15,7 @@ export type ErrorCode =
   | "forbidden"
   | "not_found"
   | "conflict"
+  | "rate_limited"
   | "internal_error";
 
 /** The body of every non-2xx response. */
@@ -26,6 +27,30 @@ export interface ErrorBody {
     /** Present for `invalid_request`: one entry per failed field. */
     issues?: { path: string; message: string }[] | undefined;
   };
+}
+
+/** "read": the token makes no changes. "write": it does whatever its owner can. */
+export type TokenAccess = "read" | "write";
+
+/**
+ * An API token: how a script signs in as the person who made it, by sending
+ * `Authorization: Bearer <token>`.
+ */
+export interface ApiToken {
+  id: number;
+  /** What its owner calls it. */
+  name: string;
+  access: TokenAccess;
+  /** The token's last four characters, to tell one from another. */
+  ending: string;
+  createdAt: string;
+  /** Kept to within a few minutes. Null until it is first used. */
+  lastUsedAt: string | null;
+}
+
+/** A token as the request that made it answers: the only time the token itself is given. */
+export interface NewApiToken extends ApiToken {
+  token: string;
 }
 
 /** The signed-in person. */

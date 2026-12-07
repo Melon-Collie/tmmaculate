@@ -18,8 +18,10 @@ import { type LineupRouteDeps, registerLineupRoutes } from "./routes/lineups.ts"
 import { type LiveRouteDeps, registerLiveRoutes } from "./routes/live.ts";
 import { type MatchupRouteDeps, registerMatchupRoutes } from "./routes/matchups.ts";
 import { type RosterRouteDeps, registerRosterRoutes } from "./routes/rosters.ts";
+import { registerTokenRoutes, type TokenRouteDeps } from "./routes/tokens.ts";
 import { registerTradeRoutes, type TradeRouteDeps } from "./routes/trades.ts";
 import { registerWaiverRoutes, type WaiverRouteDeps } from "./routes/waivers.ts";
+import { bearerOf } from "./tokens.ts";
 
 export interface AppDeps
   extends LeagueRouteDeps,
@@ -30,6 +32,7 @@ export interface AppDeps
     TradeRouteDeps,
     WaiverRouteDeps,
     FeedRouteDeps,
+    TokenRouteDeps,
     LiveRouteDeps {
   /** Rejects when the database cannot be reached. */
   pingDb: () => Promise<void>;
@@ -159,6 +162,7 @@ export function createApp({
   trades,
   waivers,
   feed,
+  tokens,
   live,
   liveTimings,
 }: AppDeps) {
@@ -201,6 +205,42 @@ export function createApp({
         403,
       );
     }
+    return next();
+  });
+
+  // A request that carries an API token is its owner's, whatever cookies came
+  // with it. Looked up once here, for every route.
+  app.use("/api/v1/*", async (c, next) => {
+    const sent = bearerOf(c.req.header("authorization"));
+    if (sent === null) return next();
+    const token = await tokens.userOf(sent);
+    if (!token) {
+      return c.json(
+        errorBody("unauthenticated", "That API token is not valid. It may have been revoked."),
+        401,
+      );
+    }
+    const wait = tokens.spend(token.id);
+    if (wait !== null) {
+      c.header("Retry-After", String(wait));
+      return c.json(
+        errorBody(
+          "rate_limited",
+          `Too many requests with this API token. Try again in ${wait} seconds.`,
+        ),
+        429,
+      );
+    }
+    if (token.access === "read" && CHANGES.has(c.req.method)) {
+      return c.json(
+        errorBody(
+          "forbidden",
+          "This API token can only read. Make one that can also write on your account page.",
+        ),
+        403,
+      );
+    }
+    c.set("tokenUser", token.user);
     return next();
   });
 
@@ -248,6 +288,7 @@ export function createApp({
   registerTradeRoutes(app, { getUser, trades });
   registerWaiverRoutes(app, { getUser, waivers });
   registerFeedRoutes(app, { getUser, feed });
+  registerTokenRoutes(app, { getUser, tokens });
   registerLiveRoutes(app, { getUser, live, ...(liveTimings ? { liveTimings } : {}) });
 
   app.doc("/api/openapi.json", {
@@ -256,7 +297,7 @@ export function createApp({
       title: "tmmaculate API",
       version: "0.0.0",
       description:
-        "Public API for tmmaculate. Unstable until 1.0. Signing up, in and out is under /api/auth, documented at /api/auth/reference.",
+        "Public API for tmmaculate. Unstable until 1.0. A script signs in with an API token, made on the account page and sent as `Authorization: Bearer <token>`. Signing up, in and out in a browser is under /api/auth, documented at /api/auth/reference.",
     },
   });
 

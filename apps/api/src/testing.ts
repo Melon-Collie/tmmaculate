@@ -9,6 +9,7 @@ import type { LeagueService } from "./leagues/service.ts";
 import type { TradeService } from "./leagues/trades.ts";
 import type { WaiverService } from "./leagues/waivers.ts";
 import type { LiveService } from "./live/index.ts";
+import type { TokenService } from "./tokens.ts";
 
 export const TEST_ORIGIN = "http://localhost:3000";
 
@@ -39,6 +40,7 @@ export function signedOutDeps(): Omit<AppDeps, "pingDb"> {
     trades: refusing<TradeService>("trades"),
     waivers: refusing<WaiverService>("waivers"),
     feed: refusing<FeedService>("feed"),
+    tokens: refusing<TokenService>("tokens"),
     live: refusing<LiveService>("live"),
   };
 }

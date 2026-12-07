@@ -10,7 +10,8 @@ export type GetUser = (headers: Headers) => Promise<SessionUser | null>;
 /** Refuses a request nobody is signed in for, and hands the user to the handler. */
 export const createRequireUser = (getUser: GetUser) =>
   createMiddleware<AppEnv>(async (c, next) => {
-    const user = await getUser(c.req.raw.headers);
+    // An API token has been looked up already, before any route.
+    const user = c.get("tokenUser") ?? (await getUser(c.req.raw.headers));
     if (!user) return c.json(errorBody("unauthenticated", "Sign in to do that."), 401);
     c.set("user", user);
     return next();
@@ -30,8 +31,10 @@ export const teamId = z.coerce
 export const json = <T extends z.ZodType>(schema: T) => ({ "application/json": { schema } });
 export const body = <T extends z.ZodType>(schema: T) => ({ required: true, content: json(schema) });
 
-/** Marks a route as needing the session cookie in the OpenAPI document. */
-export const signedIn = [{ session: [] }];
+/** Marks a route as needing the session cookie or an API token in the OpenAPI document. */
+export const signedIn = [{ session: [] }, { token: [] }];
+/** Marks a route as needing the session cookie: a token will not do. */
+export const signedInHere = [{ session: [] }];
 export const unauthenticated = errorResponse("Nobody is signed in.");
 export const invalid = errorResponse("The request failed validation.");
 export const noLeague = errorResponse("No such league, or you do not have a team in it.");
