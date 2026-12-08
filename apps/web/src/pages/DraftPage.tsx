@@ -52,9 +52,9 @@ const PICK_TIMES: Record<string, string> = {
 const pickTime = (seconds: number) => PICK_TIMES[seconds] ?? `${seconds} seconds`;
 
 const ORDERS = {
-  snake: "Snake: the order turns around after every round",
-  linear: "Linear: the same order every round",
-};
+  snake: ["Snake", "The order turns around after every round."],
+  linear: ["Linear", "The same order every round."],
+} as const;
 
 const two = (value: number) => String(value).padStart(2, "0");
 

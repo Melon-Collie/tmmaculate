@@ -3,17 +3,20 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useId, useState } from "react";
 import { api, type FreeAgentRule, type League, type LeaguePlayer, type WaiverType } from "./api.ts";
 import { plural } from "./trades.tsx";
-import { ErrorNote, Field, Loading } from "./ui.tsx";
+import { ErrorNote, Field, Loading, type Option } from "./ui.tsx";
 
-export const WAIVER_OPTIONS: Record<WaiverType, string> = {
-  none: "None: the first team to add a player gets him",
-  rolling: "A waiver order: whoever wins goes to the back",
-  faab: "Blind bids out of a budget for the season",
+export const WAIVER_OPTIONS: Record<WaiverType, Option> = {
+  none: ["None", "The first team to add a player gets him."],
+  rolling: [
+    "A waiver order",
+    "Of the teams that claim a player, the highest in the order gets him and goes to the back.",
+  ],
+  faab: ["Blind bids", "The highest bid gets him, out of a budget for the season."],
 };
 
-export const FREE_AGENT_OPTIONS: Record<FreeAgentRule, string> = {
-  open: "At once: the first team to add him gets him",
-  claims: "By claim, settled with the rest each morning",
+export const FREE_AGENT_OPTIONS: Record<FreeAgentRule, Option> = {
+  open: ["At once", "The first team to add him gets him."],
+  claims: ["By claim", "Settled with the rest each morning."],
 };
 
 const runFormat = new Intl.DateTimeFormat("en-US", {

@@ -175,6 +175,14 @@ and `CONTRIBUTING.md` for conventions.
   each with its drawing.
 - The league page's `h1` is the league's name even when a headline about the
   week is the biggest thing on it (`h1.kicker`, with the headline an `h2`).
+- The browser's title is read off the page's `h1` (`useTitle` in `App.tsx`),
+  with the league's name after it. A page with no `h1`, or with two, has the
+  wrong title.
+- A drop-down option that needs explaining is a pair in `Choice`'s `options`:
+  its name, and what it means, which is shown under the field. A sentence
+  in the list itself is cut off on a phone.
+- `SOURCE_URL` in `App.tsx` is the link to the code at the foot of every
+  page. A changed copy run for others has to point it at its own code.
 - A test helper that reads a response to its end (`res.text()`, a clone)
   hangs on the event stream; read that with `reading` from `testing.ts`.
 - New leagues default to rolling waivers, where a dropped player cannot be

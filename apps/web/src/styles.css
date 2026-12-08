@@ -50,6 +50,13 @@ body {
   margin: 0;
 }
 
+/* The page is at least as tall as the screen, so that its foot is at the bottom of a short one. */
+#root {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+}
+
 :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -60,6 +67,7 @@ body {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
+  width: 100%;
   max-width: var(--sheet);
   margin: 0 auto;
   padding: 0 var(--gutter);
@@ -255,9 +263,35 @@ body {
 }
 
 main {
+  flex: 1 0 auto;
+  width: 100%;
   max-width: var(--column);
   margin: 0 auto;
   padding: 0.25rem var(--gutter) 4rem;
+}
+
+/* The foot of every page: what this is, and where its code and its API are. */
+.colophon {
+  width: 100%;
+  max-width: var(--sheet);
+  margin: 0 auto;
+  padding: 0 var(--gutter) 1.5rem;
+}
+
+.colophon p {
+  margin: 0;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--ink);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  letter-spacing: 0.04em;
+  line-height: 1.9;
+  text-transform: uppercase;
+}
+
+.colophon a {
+  color: inherit;
 }
 
 /* The league's front page: the story of the week beside the tables. */
@@ -786,15 +820,31 @@ td strong {
 }
 
 /* The search box takes the full width; the three choices share a line. */
+/* The search has a line to itself. On a phone so does the last choice: three in a row are cut off. */
 .filters {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.75rem;
   margin-bottom: 1rem;
 }
 
-.filters > :first-child {
+.filters > :first-child,
+.filters > :last-child:nth-child(even) {
   grid-column: 1 / -1;
+}
+
+.filters select {
+  width: 100%;
+}
+
+@media (min-width: 34rem) {
+  .filters {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .filters > :last-child:nth-child(even) {
+    grid-column: auto;
+  }
 }
 
 .injury {
@@ -1191,20 +1241,24 @@ a.scoreband:hover .team {
   text-decoration: none;
 }
 
+/* The numbers take what they need and the team's name has the rest of the line. */
 .standings th:nth-child(n + 3),
 .standings td:nth-child(n + 3) {
+  width: 1%;
+  padding-right: 0;
+  padding-left: 0.8rem;
   text-align: right;
+  white-space: nowrap;
+}
+
+.standings th:nth-child(2) {
+  padding-right: 0;
 }
 
 .standings th:first-child,
 .standings td:first-child {
   width: 1.75rem;
   padding-right: 0.5rem;
-}
-
-.standings th:last-child,
-.standings td:last-child {
-  padding-right: 0;
 }
 
 /* The two lineups of a matchup: one under the other, or side by side with room. */

@@ -1,7 +1,7 @@
-import { useMutation } from "@tanstack/react-query";
-import { useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 import { Link, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from "react-router";
-import { api } from "./api.ts";
+import { api, type League } from "./api.ts";
 import { LeagueLive } from "./live.tsx";
 import { Account } from "./pages/Account.tsx";
 import { DraftPage } from "./pages/DraftPage.tsx";
@@ -37,9 +37,51 @@ const DATELINE = new Intl.DateTimeFormat("en-US", {
   year: "numeric",
 });
 
+/** Where the code is. Someone running a changed copy for others points this at their own. */
+const SOURCE_URL = "https://github.com/Melon-Collie/tmmaculate";
+
+const NAME = "tmmaculate";
+
+/**
+ * Keeps the browser's title saying which page this is: its heading, then the
+ * league it is in, then us. With several pages open, the titles are all there
+ * is to tell them apart by. It is read off the page as drawn, and again
+ * whenever that changes, so that no page has to say its name twice.
+ */
+function useTitle(main: HTMLElement | null) {
+  const queryClient = useQueryClient();
+  const league = /^\/leagues\/(\d+)/.exec(useLocation().pathname)?.[1];
+  useEffect(() => {
+    if (!main) return;
+    const leagueKey = league ? ["league", Number(league)] : null;
+    const write = () => {
+      const heading = main.querySelector("h1")?.textContent?.trim() ?? "";
+      const leagueName = leagueKey ? queryClient.getQueryData<League>(leagueKey)?.name : undefined;
+      // "Hoops settings" has said which league already.
+      const parts = [heading, leagueName && !heading.includes(leagueName) ? leagueName : "", NAME];
+      const title = parts.filter(Boolean).join(" · ");
+      if (document.title !== title) document.title = title;
+    };
+    write();
+    const watch = new MutationObserver(write);
+    watch.observe(main, { childList: true, subtree: true, characterData: true });
+    // A page can have its heading before the league is there, and the league changes nothing on it.
+    const unsubscribe = queryClient.getQueryCache().subscribe(({ query }) => {
+      if (leagueKey && query.queryKey.length === 2 && query.queryKey[1] === leagueKey[1]) write();
+    });
+    return () => {
+      watch.disconnect();
+      unsubscribe();
+      document.title = NAME;
+    };
+  }, [main, league, queryClient]);
+}
+
 function Layout() {
   const me = useMe().data;
   const [tabsSlot, setTabsSlot] = useState<HTMLElement | null>(null);
+  const [main, setMain] = useState<HTMLElement | null>(null);
+  useTitle(main);
   const navigate = useNavigate();
   const sessionChanged = useSessionChanged();
   const emailEnabled = useEmailEnabled();
@@ -75,12 +117,18 @@ function Layout() {
         {/* A league's pages put their tabs here. */}
         <div className="tabs-slot" ref={setTabsSlot} />
       </header>
-      <main>
+      <main ref={setMain}>
         {me && !me.emailVerified && emailEnabled && !confirming ? <VerifyBanner me={me} /> : null}
         <TabsSlot value={tabsSlot}>
           <Outlet />
         </TabsSlot>
       </main>
+      <footer className="colophon">
+        <p>
+          Open source under the GNU AGPL · <a href={SOURCE_URL}>Source</a> ·{" "}
+          <a href="/api/openapi.json">API</a>
+        </p>
+      </footer>
     </>
   );
 }

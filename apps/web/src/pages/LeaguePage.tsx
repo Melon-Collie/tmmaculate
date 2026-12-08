@@ -232,6 +232,11 @@ function Standings({ leagueId }: { leagueId: number }) {
       {playoffTeams > 0 && playoffTeams < teams.length ? (
         <p className="muted">The top {playoffTeams} make the playoffs.</p>
       ) : null}
+      {/* A phone has no pointer to hold over a heading, so what the columns are is written out. */}
+      <p className="fine">
+        PF and PA are points for and against.
+        {wasted ? " Left is what a team's best lineups would have added." : ""}
+      </p>
     </section>
   );
 }
@@ -464,6 +469,11 @@ export function LeaguePage() {
   const isCommissioner = commissionerId === me.id;
   const draftPath = `/leagues/${leagueId}/draft`;
   const mine = teams.find((team) => team.owner.id === me.id);
+  // While there is room the link is what the league needs most, and it goes
+  // under the teams. In the side column a phone has it below everything else.
+  const invite =
+    hasSchedule || ended ? null : <InviteLink league={league.data} canReset={isCommissioner} />;
+  const room = teams.length < maxTeams;
   // Whether the page leads with the viewer's matchup: then the week is the
   // headline and the league's name the line above it. Known with the schedule,
   // which is waited for so that the title is not set twice.
@@ -560,6 +570,8 @@ export function LeaguePage() {
 
         {hasSchedule ? null : teamList}
 
+        {room ? invite : null}
+
         {ended ? null : <ThisWeek league={league.data} myTeamId={mine?.id} />}
 
         <section>
@@ -573,9 +585,7 @@ export function LeaguePage() {
 
         {hasSchedule ? teamList : null}
 
-        {hasSchedule || ended ? null : (
-          <InviteLink league={league.data} canReset={isCommissioner} />
-        )}
+        {room ? null : invite}
 
         <section>
           <h2>Scoring</h2>

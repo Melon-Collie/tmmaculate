@@ -34,6 +34,7 @@ import type {
   WaiverClaim,
   WeekForecast,
 } from "./api.ts";
+import { describeTipoff } from "./lineups.ts";
 import { formatChance, headline } from "./matchups.tsx";
 import { clockText } from "./pages/DraftPage.tsx";
 import { ordinal, projectedFrom } from "./players.tsx";
@@ -578,6 +579,22 @@ describe("a league's page", () => {
     const bonus = within(screen.getByText("40-point game").closest("li") as HTMLElement);
     expect(bonus.getByText("40+ points")).toBeDefined();
     expect(bonus.getByText("+2")).toBeDefined();
+  });
+
+  it("has the invite link under the teams while there is room, and aside once the league is full", async () => {
+    const comesBefore = (first: HTMLElement, second: HTMLElement) =>
+      Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
+    open("/leagues/7", answers(ANA));
+    const invite = await screen.findByRole("heading", { name: "Invite people" });
+    expect(comesBefore(invite, screen.getByRole("heading", { name: "League feed" }))).toBe(true);
+    cleanup();
+
+    open("/leagues/7", {
+      ...answers(ANA),
+      "GET /api/v1/leagues/7": () => Response.json({ ...LEAGUE, maxTeams: LEAGUE.teams.length }),
+    });
+    const aside = await screen.findByRole("heading", { name: "Invite people" });
+    expect(comesBefore(screen.getByRole("heading", { name: "League feed" }), aside)).toBe(true);
   });
 
   it("gives the commissioner settings and the power to remove teams", async () => {
@@ -2172,6 +2189,12 @@ describe("a league with a schedule", () => {
       "2Airballs0-1-038.041.5",
     ]);
     expect(table.getByTitle(/Points left on the table/).textContent).toBe("Left");
+    // A phone cannot hold a pointer over the heading, so the page says it too.
+    expect(
+      screen.getByText(
+        "PF and PA are points for and against. Left is what a team's best lineups would have added.",
+      ),
+    ).toBeDefined();
   });
 
   it("shows the standings, and leads with your own matchup as a headline", async () => {
@@ -2903,7 +2926,18 @@ describe("the draft", () => {
     const rounds = await screen.findByLabelText("Rounds");
     expect((rounds as HTMLInputElement).value).toBe("2");
     await user.selectOptions(screen.getByLabelText("Time for each pick"), "1 hour");
-    await user.selectOptions(screen.getByLabelText("Order"), "linear");
+    // The list has the names alone; what the one chosen means is under the field.
+    const orderChoice = screen.getByLabelText("Order");
+    const meaning = () =>
+      document.getElementById(orderChoice.getAttribute("aria-describedby") ?? "")?.textContent;
+    expect(
+      within(orderChoice)
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual(["Snake", "Linear"]);
+    expect(meaning()).toBe("The order turns around after every round.");
+    await user.selectOptions(orderChoice, "linear");
+    expect(meaning()).toBe("The same order every round.");
     await user.click(screen.getByRole("button", { name: "Set up the draft" }));
 
     expect(sent).toEqual([
@@ -5125,11 +5159,79 @@ describe("a league's tabs", () => {
     });
     await screen.findByRole("heading", { name: "Not found" });
     expect(screen.queryByRole("navigation", { name: "This league" })).toBeNull();
+    // With no tabs, the page itself has the way on.
+    expect(screen.getByRole("link", { name: "Go to your leagues" }).getAttribute("href")).toBe("/");
     cleanup();
 
     open("/account", { "GET /api/v1/me": () => Response.json(ANA) });
     await screen.findByRole("heading", { name: "Your account" });
     expect(screen.queryByRole("navigation", { name: "This league" })).toBeNull();
+  });
+});
+
+describe("what is around every page", () => {
+  const answers = {
+    "GET /api/v1/me": () => Response.json(ANA),
+    "GET /api/v1/leagues/7": () => Response.json(LEAGUE),
+  };
+
+  it("puts the page's heading in the browser's title, and the league it is in", async () => {
+    open("/account", answers);
+    await screen.findByRole("heading", { name: "Your account" });
+    await waitFor(() => expect(document.title).toBe("Your account · tmmaculate"));
+    cleanup();
+
+    open("/leagues/7/feed", answers);
+    await screen.findByRole("heading", { name: "League feed" });
+    await waitFor(() =>
+      expect(document.title).toBe("League feed · Friday Night Hoops · tmmaculate"),
+    );
+    cleanup();
+
+    // The league's own page, and one named after it, say its name once.
+    open("/leagues/7", answers);
+    await screen.findByRole("heading", { name: "Friday Night Hoops" });
+    await waitFor(() => expect(document.title).toBe("Friday Night Hoops · tmmaculate"));
+    cleanup();
+
+    open("/leagues/7/settings", answers);
+    await screen.findByRole("heading", { name: "Friday Night Hoops settings" });
+    await waitFor(() => expect(document.title).toBe("Friday Night Hoops settings · tmmaculate"));
+  });
+
+  it("follows the page as the reader moves from one to another", async () => {
+    const { user } = open("/leagues/7", answers);
+    await screen.findByRole("heading", { name: "Friday Night Hoops" });
+    await user.click(screen.getByRole("link", { name: "Feed" }));
+    await screen.findByRole("heading", { name: "League feed" });
+    await waitFor(() =>
+      expect(document.title).toBe("League feed · Friday Night Hoops · tmmaculate"),
+    );
+  });
+
+  it("says at the foot where the code and the API are", async () => {
+    open("/", answers);
+    await screen.findByRole("heading", { name: "Your leagues" });
+    const foot = within(screen.getByRole("contentinfo"));
+    expect(foot.getByRole("link", { name: "Source" }).getAttribute("href")).toBe(
+      "https://github.com/Melon-Collie/tmmaculate",
+    );
+    expect(foot.getByRole("link", { name: "API" }).getAttribute("href")).toBe("/api/openapi.json");
+  });
+});
+
+describe("when a game starts", () => {
+  it("leaves the day out when it is the game's own day where the reader is", () => {
+    // Noon in London is the same day almost everywhere.
+    expect(describeTipoff({ day: "2026-12-05", startsAt: "2026-12-05T12:00:00Z" })).toMatch(
+      /^\d{1,2}:00 [AP]M$/,
+    );
+  });
+
+  it("says the day when it is another one there", () => {
+    expect(describeTipoff({ day: "2026-12-05", startsAt: "2026-12-06T12:00:00Z" })).toMatch(
+      /^Sun \d{1,2}:00 [AP]M$/,
+    );
   });
 });
 
