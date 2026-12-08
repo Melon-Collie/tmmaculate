@@ -124,7 +124,8 @@ Left for when they are needed:
   team its last pick.
 - Done: the draft board, every pick in a grid of teams and rounds, during
   the draft and after it. A pick shows the moment it is made.
-- Left: a way to rank rookies before their first game.
+- Done: a rookie is ranked by where he went in the NBA draft, going by what
+  the last two classes scored as rookies, until he has games of his own.
 - Left: an email when you are on the clock, for slow drafts.
 - Done: traded picks. The team that owns a pick makes it, in the place of
   the team it started with.

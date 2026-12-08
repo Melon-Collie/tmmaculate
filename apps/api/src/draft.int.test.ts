@@ -1,7 +1,7 @@
 // The draft end to end: the real app and Postgres, a small made-up NBA, and a
 // clock the tests move by hand.
 import type { StatLine } from "@tmmaculate/scoring";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "./app.ts";
 import { createAuth } from "./auth.ts";
@@ -10,6 +10,7 @@ import type {
   DraftQueue,
   League,
   LeagueDraft,
+  LeaguePlayer,
   LeaguePlayerList,
   TeamRoster,
 } from "./contract.ts";
@@ -832,20 +833,20 @@ describe("ranking players for the draft", () => {
   it("goes by this season and the two before, a game counting 3, 2 or 1", async () => {
     const { ana, base } = await started();
     expect(await top(ana, base)).toEqual([
-      ["Ace Guard", { pointsPerGame: 40, games: 2 }],
-      ["Bo Forward", { pointsPerGame: 35, games: 2 }],
-      ["Cy Center", { pointsPerGame: 30, games: 2 }],
-      ["Di Guard", { pointsPerGame: 28, games: 2 }],
+      ["Ace Guard", { pointsPerGame: 40, games: 2, draftPick: null }],
+      ["Bo Forward", { pointsPerGame: 35, games: 2, draftPick: null }],
+      ["Cy Center", { pointsPerGame: 30, games: 2, draftPick: null }],
+      ["Di Guard", { pointsPerGame: 28, games: 2, draftPick: null }],
     ]);
 
     await history();
     expect(await top(ana, base)).toEqual([
       // (3 x 30 + 2 x 240) / (3 x 2 + 2 x 4)
-      ["Ike Guard", { pointsPerGame: 40.71, games: 6 }],
-      ["Bo Forward", { pointsPerGame: 35, games: 2 }],
+      ["Ike Guard", { pointsPerGame: 40.71, games: 6, draftPick: null }],
+      ["Bo Forward", { pointsPerGame: 35, games: 2, draftPick: null }],
       // (3 x 80 + 1 x 20) / (3 x 2 + 1 x 2)
-      ["Ace Guard", { pointsPerGame: 32.5, games: 4 }],
-      ["Cy Center", { pointsPerGame: 30, games: 2 }],
+      ["Ace Guard", { pointsPerGame: 32.5, games: 4, draftPick: null }],
+      ["Cy Center", { pointsPerGame: 30, games: 2, draftPick: null }],
     ]);
 
     // Lists the draft does not use leave it out, and show this season alone.
@@ -880,7 +881,10 @@ describe("ranking players for the draft", () => {
     expect(changed.status).toBe(200);
     // Ike's four games of 60 last season are 130 each now, his two of 15 this
     // season 30 each: (3 x 60 + 2 x 520) / 14.
-    expect((await top(ana, base))[0]).toEqual(["Ike Guard", { pointsPerGame: 87.14, games: 6 }]);
+    expect((await top(ana, base))[0]).toEqual([
+      "Ike Guard",
+      { pointsPerGame: 87.14, games: 6, draftPick: null },
+    ]);
   });
 
   it("has last season to go by before a new one has a game", async () => {
@@ -903,10 +907,137 @@ describe("ranking players for the draft", () => {
       "Cy Center",
       "Di Guard",
     ]);
-    expect(ranked[0]?.[1]).toEqual({ pointsPerGame: 40, games: 2 });
+    expect(ranked[0]?.[1]).toEqual({ pointsPerGame: 40, games: 2, draftPick: null });
     // The players page shows the new season, in which nobody has played.
     const plain = (await (await ana.get(`${base}/players?limit=1`)).json()) as LeaguePlayerList;
     expect(plain.players[0]).toMatchObject({ gamesPlayed: 0, fantasyPointsPerGame: null });
+  });
+});
+
+describe("ranking a rookie for the draft", () => {
+  /**
+   * The rookies of the last two seasons: six a year, picked 1st, 2nd, 4th,
+   * 8th, 16th and 32nd, who scored 36 a game and four less with every
+   * doubling of the pick, over five games each.
+   */
+  async function rookieClasses() {
+    const [bos] = nbaTeams;
+    const picks = [1, 2, 4, 8, 16, 32];
+    for (const draftYear of [2024, 2025]) {
+      const rookies = await db
+        .insert(players)
+        .values(
+          picks.map((pick) => ({
+            fullName: `Pick ${pick} of ${draftYear}`,
+            position: "F",
+            draftYear,
+            draftPick: pick,
+          })),
+        )
+        .returning({ id: players.id, pick: players.draftPick });
+      for (const day of ["11-03", "11-05", "11-07", "11-09", "11-11"]) {
+        const [game] = await db
+          .insert(games)
+          .values({
+            season: draftYear + 1,
+            stage: "regular",
+            gameDay: `${draftYear}-${day}`,
+            startsAt: new Date(`${draftYear}-${day}T23:00:00Z`),
+            status: "final",
+            homeTeamId: bos,
+            awayTeamId: nbaTeams[1],
+          })
+          .returning({ id: games.id });
+        if (!game) throw new Error("game missing");
+        await db.insert(playerGameStats).values(
+          rookies.map((rookie) => ({
+            gameId: game.id,
+            playerId: rookie.id,
+            teamId: bos,
+            starter: true,
+            didNotPlay: false,
+            minutes: 30,
+            stats: { points: 36 - 4 * Math.log2(rookie.pick ?? 1) } satisfies StatLine,
+            isFinal: true,
+            sourceProvider: "test",
+          })),
+        );
+      }
+    }
+  }
+  const drafted = (name: Name, draftYear: number, draftPick: number) =>
+    db.update(players).set({ draftYear, draftPick }).where(eq(players.id, idOf[name]));
+  /** The players of the pool in the order the draft ranks them, among everyone. */
+  const ranked = async (user: Browser, base: string) =>
+    (
+      (await (await user.get(`${base}/players?sort=draft&limit=100`)).json()) as LeaguePlayerList
+    ).players.filter((player) => player.name in idOf);
+
+  it("goes by where he was picked, until he has games of his own", async () => {
+    const { ana, base } = await leagueOf();
+    await rookieClasses();
+    // Jo went second this summer and has yet to play.
+    await drafted("Jo Rookie", 2026, 2);
+
+    const before = await ranked(ana, base);
+    expect(before.slice(0, 4).map((player) => player.name)).toEqual([
+      "Ace Guard",
+      "Bo Forward",
+      // What second picks scored as rookies: 32 a game.
+      "Jo Rookie",
+      "Cy Center",
+    ]);
+    expect(before[2]?.projection).toEqual({ pointsPerGame: 32, games: 0, draftPick: 2 });
+    expect(before[2]).toMatchObject({ gamesPlayed: 0, fantasyPointsPerGame: null });
+    // His own page has the same number.
+    const page = (await (await ana.get(`${base}/players/${idOf["Jo Rookie"]}`)).json()) as {
+      player: LeaguePlayer;
+    };
+    expect(page.player.projection).toEqual({ pointsPerGame: 32, games: 0, draftPick: 2 });
+
+    // One big night counts as one game next to the ten his pick stands in for.
+    await gameIn(2027, "2026-11-28", { "Jo Rookie": 76 });
+    const after = await ranked(ana, base);
+    expect(after[1]).toMatchObject({
+      name: "Jo Rookie",
+      projection: { pointsPerGame: 36, games: 1, draftPick: 2 },
+    });
+  });
+
+  it("leaves alone a player who is past his first season, and one nobody drafted", async () => {
+    const { ana, base } = await leagueOf();
+    await rookieClasses();
+    // Ike was picked first three drafts ago: he is ranked on his games, like anyone.
+    await drafted("Ike Guard", 2024, 1);
+    // Di was picked in 2025 and played last season.
+    await drafted("Di Guard", 2025, 1);
+    await gameIn(2026, "2025-12-01", { "Di Guard": 28 });
+    const players = await ranked(ana, base);
+    const projectionOf = (name: Name) => players.find((player) => player.name === name)?.projection;
+    expect(projectionOf("Ike Guard")).toEqual({ pointsPerGame: 15, games: 2, draftPick: null });
+    expect(projectionOf("Di Guard")).toEqual({ pointsPerGame: 28, games: 3, draftPick: null });
+    expect(projectionOf("Jo Rookie")).toBeNull();
+    expect(players.at(-1)?.name).toBe("Jo Rookie");
+  });
+
+  it("counts a first season sat out as no season at all", async () => {
+    const { ana, base } = await leagueOf();
+    await rookieClasses();
+    // Picked fourth in 2025, hurt all of last season, and yet to play.
+    await drafted("Jo Rookie", 2025, 4);
+    const players = await ranked(ana, base);
+    expect(players.find((player) => player.name === "Jo Rookie")?.projection).toEqual({
+      pointsPerGame: 28,
+      games: 0,
+      draftPick: 4,
+    });
+  });
+
+  it("has nothing to rank a rookie by without rookie seasons to go on", async () => {
+    const { ana, base } = await leagueOf();
+    await drafted("Jo Rookie", 2026, 1);
+    const players = await ranked(ana, base);
+    expect(players.at(-1)).toMatchObject({ name: "Jo Rookie", projection: null });
   });
 });
 

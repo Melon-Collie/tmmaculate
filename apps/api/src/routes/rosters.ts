@@ -69,12 +69,19 @@ export const LeaguePlayerSchema = z
     projection: z
       .object({
         pointsPerGame: z.number(),
-        games: z.number().int().openapi({ description: "How many games it is worked out from." }),
+        games: z.number().int().openapi({
+          description:
+            "How many games of his own it is worked out from. None, for a rookie yet to play.",
+        }),
+        draftPick: z.number().int().nullable().openapi({
+          description:
+            "Set for a rookie: his place in the NBA draft, counted from the first pick. What rookies picked around there scored a game in the last two seasons then counts as ten games of his, next to the ones he has played. Null for everyone else, and for a rookie nobody drafted.",
+        }),
       })
       .nullable()
       .openapi({
         description:
-          'What the draft ranks him by: his fantasy points per game over this regular season and the two before it, where a game counts three times, twice or once by how recent its season is. Null when he played in none of them, and in every list but the ones the draft uses: players sorted by "draft", and draft queues.',
+          'What the draft ranks him by: his fantasy points per game over this regular season and the two before it, where a game counts three times, twice or once by how recent its season is. Null when he played in none of them and is not a rookie with a place in the NBA draft, and in every list but the ones the draft uses: players sorted by "draft", and draft queues.',
       }),
     claimRunsAt: z.string().nullable().openapi({
       format: "date-time",

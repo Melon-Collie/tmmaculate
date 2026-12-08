@@ -54,6 +54,13 @@ export const players = pgTable(
     correctedPosition: text(),
     jersey: text(),
     birthDate: date(),
+    /**
+     * The NBA draft he was picked in, by its year, and his place in it counted
+     * from the first pick. Both null for a player nobody drafted, and where
+     * the data source does not say. A rookie is ranked by these (`project`).
+     */
+    draftYear: integer(),
+    draftPick: integer(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

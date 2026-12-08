@@ -228,6 +228,22 @@ browser ──▶ app container ──▶ Postgres
   everyone with more. It is worked out when asked for, like season points,
   and only for the lists the draft uses (`projection` is null elsewhere),
   because it reads three seasons of games and not one.
+- **A rookie is ranked by where he went in the NBA draft.** He has no earlier
+  season, so what rookies picked where he was have scored stands in for one.
+  That is read off a straight line through the first seasons of the players
+  drafted for the two seasons before this one: their points per game under
+  the league's rules against the logarithm of the pick, every rookie with
+  five games or more counting once (`rookieCurve` in `leagues/draftpicks.ts`).
+  On the 2024 and 2025 classes under the default rules it gives the first
+  pick 30 a game, the tenth 18.5 and the thirtieth 13, and is off by about
+  six a game for any one player. The number counts as ten games of his
+  current season next to the ones he has played, so it is the whole
+  projection before his first game and fades as he plays. A player picked a
+  year earlier who has not played since counts as a rookie too. Draft year
+  and pick are on `players`, from the data source; balldontlie gives them
+  and ESPN does not, so with ESPN a rookie is ranked as before, after
+  everyone. So is a rookie nobody drafted, and everyone's when there are
+  fewer than twelve rookie seasons to go by.
 - **An automatic pick** takes the first player on the team's queue who is
   still free. With none, it takes the best player left by that ranking. While
   the team cannot yet fill its lineup, the best player who fits an empty slot
@@ -258,10 +274,10 @@ browser ──▶ app container ──▶ Postgres
   draft back if the pick was refused. Lists of players and queues are cut
   by the picks the page knows of, so a player goes the moment his pick is
   known and not when the list has been read again.
-- **Not built yet:** a rookie has no earlier season, so before his first
-  game there is nothing to rank him by and he comes last. Also missing: an
-  email when a team is on the clock, which a slow draft wants; a keeper
-  costing the round he was drafted in; auction drafts.
+- **Not built yet:** an email when a team is on the clock, which a slow
+  draft wants; a keeper costing the round he was drafted in; auction drafts.
+  A rookie's number says nothing of how much he will play: a high pick on a
+  deep team is ranked too high.
 
 ## Seasons
 

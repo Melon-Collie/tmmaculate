@@ -13,7 +13,7 @@ import {
   type StatLine,
 } from "../api.ts";
 import { describeDay, describeTime, formatPoints, monthDay } from "../lineups.ts";
-import { INJURY_LABELS, positionLabel } from "../players.tsx";
+import { INJURY_LABELS, ordinal, positionLabel } from "../players.tsx";
 import { seasonName } from "../seasons.ts";
 import { useMe } from "../session.ts";
 import { Choice, ErrorNote, LoadFailed, Loading } from "../ui.tsx";
@@ -358,7 +358,11 @@ export function PlayerPage() {
           ? "No games yet this season."
           : `${formatPoints(player.fantasyPointsPerGame)} fantasy points a game this season, ${formatPoints(player.fantasyPoints)} in ${player.gamesPlayed} ${player.gamesPlayed === 1 ? "game" : "games"}.`}
         {player.projection
-          ? ` Projected ${formatPoints(player.projection.pointsPerGame)} a game.`
+          ? ` Projected ${formatPoints(player.projection.pointsPerGame)} a game${
+              player.projection.draftPick === null
+                ? ""
+                : `: ${player.projection.games === 0 ? "" : "his games so far, and "}what players picked around ${ordinal(player.projection.draftPick)} in the NBA draft scored as rookies`
+            }.`
           : ""}
       </p>
       {latest && latest.gamesPlayed > 0 ? (

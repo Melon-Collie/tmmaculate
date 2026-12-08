@@ -129,6 +129,25 @@ describe("syncRosters", () => {
     expect(sam.teamId).toBe(celtics?.id);
   });
 
+  it("writes down where a player was drafted, and keeps it when a provider does not say", async () => {
+    const { provider, state } = fakeProvider();
+    await syncTeams(db, provider);
+    const drafted = { ...player("p-sam", "Sam Fixture", "t-bos"), draft: { year: 2026, pick: 3 } };
+    state.rosters["t-bos"] = [drafted, player("p-dev", "Devon Sample", "t-bos")];
+    await syncRosters(db, provider);
+    expect(await playerNamed("Sam Fixture")).toMatchObject({ draftYear: 2026, draftPick: 3 });
+    expect(await playerNamed("Devon Sample")).toMatchObject({ draftYear: null, draftPick: null });
+
+    // The same players from a source that knows nothing of the draft.
+    state.rosters["t-bos"] = [
+      player("p-sam", "Sam Fixture", "t-bos"),
+      { ...player("p-dev", "Devon Sample", "t-bos"), draft: { year: 2025, pick: 40 } },
+    ];
+    expect(await syncRosters(db, provider)).toEqual({ created: 0, updated: 1, released: 0 });
+    expect(await playerNamed("Sam Fixture")).toMatchObject({ draftYear: 2026, draftPick: 3 });
+    expect(await playerNamed("Devon Sample")).toMatchObject({ draftYear: 2025, draftPick: 40 });
+  });
+
   it("moves a traded player and clears the team of a released one", async () => {
     const { provider, state } = fakeProvider();
     await syncTeams(db, provider);

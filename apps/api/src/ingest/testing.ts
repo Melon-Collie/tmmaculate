@@ -12,7 +12,15 @@ import type {
 import { ProviderError } from "../providers/types.ts";
 
 export function player(ref: string, fullName: string, teamRef: string): ProviderPlayer {
-  return { ref, fullName, teamRef, position: "G", jersey: "7", birthDate: "1999-01-02" };
+  return {
+    ref,
+    fullName,
+    teamRef,
+    position: "G",
+    jersey: "7",
+    birthDate: "1999-01-02",
+    draft: null,
+  };
 }
 
 export function game(

@@ -47,6 +47,9 @@ const PlayerSchema = z.object({
   last_name: z.string(),
   position: z.string().nullish(),
   jersey_number: z.string().nullish(),
+  draft_year: z.number().int().nullish(),
+  /** Counted through the whole draft, not within its round. */
+  draft_number: z.number().int().nullish(),
   team: z.object({ id: z.number().int() }).nullish(),
   team_id: z.number().int().nullish(),
 });
@@ -372,6 +375,10 @@ export function createBalldontlieProvider({
         position: player.position?.trim() || null,
         jersey: player.jersey_number?.trim() || null,
         birthDate: null,
+        draft:
+          player.draft_year != null && player.draft_number != null && player.draft_number > 0
+            ? { year: player.draft_year, pick: player.draft_number }
+            : null,
       }));
     },
 

@@ -32,7 +32,13 @@ import {
   rosterPlayers,
   teams,
 } from "../db/schema.ts";
-import { project, SEASON_WEIGHTS, type SeasonLine } from "./draftpicks.ts";
+import {
+  project,
+  type RookieSeason,
+  rookieCurve,
+  SEASON_WEIGHTS,
+  type SeasonLine,
+} from "./draftpicks.ts";
 import { defaultPositionLabel, ownPositions, positionLabel } from "./eligibility.ts";
 import { toPositions } from "./positions.ts";
 
@@ -43,7 +49,12 @@ import { toPositions } from "./positions.ts";
  * counted here, where the games are, with the same test as `earnsBonus` in
  * the scoring package.
  */
-async function seasonTotals(tx: Db | Tx, rules: ScoringRules, seasons: number, only?: number) {
+async function seasonTotals(
+  tx: Db | Tx,
+  rules: ScoringRules,
+  seasons: number,
+  { only, rookieSeasons = false }: { only?: number | undefined; rookieSeasons?: boolean } = {},
+) {
   const stat = (key: NbaStatKey) => sql`coalesce((${playerGameStats.stats}->>${key})::int, 0)`;
   /** A category of one game, stored or derived, as `statValue` works it out. */
   const value = (key: NbaScoringKey) => {
@@ -68,35 +79,69 @@ async function seasonTotals(tx: Db | Tx, rules: ScoringRules, seasons: number, o
     return sql`(count(*) filter (where not ${playerGameStats.didNotPlay} and ${passed} >= ${bonus.required}::int))::int as ${sql.identifier(`bonus_${index}`)}`;
   });
   const latest = sql`(select max(${games.season}) from ${games})`;
-  type Row = { player_id: number; back: number; games_played: number } & StatLine &
+  type Row = {
+    player_id: number;
+    back: number;
+    games_played: number;
+    draft_pick: number | null;
+  } & StatLine &
     Record<string, number>;
+  // The season after a player's draft is his first. The one being played is
+  // left out of those: it is the rookies in it who are waiting for a number.
   const rows = await tx.execute<Row>(sql`
     select ${playerGameStats.playerId} as player_id,
            (${latest} - ${games.season})::int as back,
            (count(*) filter (where not ${playerGameStats.didNotPlay}))::int as games_played,
+           min(${players.draftPick})::int as draft_pick,
            ${sql.join([...sums, ...earned], sql`, `)}
     from ${playerGameStats}
     join ${games} on ${games.id} = ${playerGameStats.gameId}
+    join ${players} on ${players.id} = ${playerGameStats.playerId}
     where ${games.stage} = 'regular'
       and ${games.season} > ${latest} - ${seasons}::int
       ${only === undefined ? sql`` : sql`and ${playerGameStats.playerId} = ${only}::int`}
+      ${
+        rookieSeasons
+          ? sql`and ${games.season} < ${latest}
+                and ${games.season} = ${players.draftYear} + 1
+                and ${players.draftPick} is not null`
+          : sql``
+      }
     group by ${playerGameStats.playerId}, ${games.season}
   `);
-  const byPlayer = new Map<number, SeasonLine[]>();
-  for (const row of rows) {
-    const lines = byPlayer.get(row.player_id) ?? [];
-    lines.push({
-      back: row.back,
-      gamesPlayed: row.games_played,
-      fantasyPoints: scoreTotals(
-        row,
-        rules.bonuses.map((_, index) => row[`bonus_${index}`] ?? 0),
-        rules,
-      ),
-    });
-    byPlayer.set(row.player_id, lines);
-  }
-  return byPlayer;
+  return rows.map((row) => ({
+    playerId: row.player_id,
+    draftPick: row.draft_pick,
+    back: row.back,
+    gamesPlayed: row.games_played,
+    fantasyPoints: scoreTotals(
+      row,
+      rules.bonuses.map((_, index) => row[`bonus_${index}`] ?? 0),
+      rules,
+    ),
+  }));
+}
+
+/**
+ * A player is still a rookie, as far as a projection goes, when the season
+ * after his draft is the latest one or the one before it (he sat his first
+ * year out) and he has no game in an earlier season.
+ */
+const REDSHIRT_SEASONS = 1;
+
+/**
+ * What a rookie can be expected to score a game under these rules, by his
+ * place in the NBA draft: from the first seasons of the players drafted for
+ * the seasons before this one that there are games of. Null when those are
+ * too few to say, as in a database with one season in it.
+ */
+async function rookieOutlook(tx: Db | Tx, rules: ScoringRules) {
+  const seasons = await seasonTotals(tx, rules, SEASON_WEIGHTS.length, { rookieSeasons: true });
+  return rookieCurve(
+    seasons.flatMap((season): RookieSeason[] =>
+      season.draftPick === null ? [] : [{ ...season, pick: season.draftPick }],
+    ),
+  );
 }
 
 /**
@@ -110,11 +155,13 @@ export async function allPlayers(
   rules: ScoringRules,
   { projected = false, only }: { projected?: boolean; only?: number } = {},
 ): Promise<LeaguePlayer[]> {
-  const [rows, totals] = await Promise.all([
+  const [rows, lines, outlook, [latest]] = await Promise.all([
     tx
       .select({
         id: players.id,
         name: players.fullName,
+        draftYear: players.draftYear,
+        draftPick: players.draftPick,
         position: positionLabel,
         nbaTeam: teams.abbreviation,
         injury: playerInjuries.status,
@@ -132,8 +179,22 @@ export async function allPlayers(
       )
       .leftJoin(fantasyTeams, eq(fantasyTeams.id, rosterPlayers.teamId))
       .where(only === undefined ? undefined : eq(players.id, only)),
-    seasonTotals(tx, rules, projected ? SEASON_WEIGHTS.length : 1, only),
+    seasonTotals(tx, rules, projected ? SEASON_WEIGHTS.length : 1, { only }),
+    projected ? rookieOutlook(tx, rules) : null,
+    projected ? tx.select({ season: max(games.season) }).from(games) : [],
   ]);
+  const totals = new Map<number, SeasonLine[]>();
+  for (const line of lines) totals.set(line.playerId, [...(totals.get(line.playerId) ?? []), line]);
+  /** His place in the NBA draft and what it is worth, while that is most of what is known of him. */
+  const rookie = (row: (typeof rows)[number], seasons: readonly SeasonLine[]) => {
+    const season = latest?.season ?? null;
+    if (!outlook || season === null || row.draftYear === null || row.draftPick === null) {
+      return undefined;
+    }
+    if (row.draftYear + 1 < season - REDSHIRT_SEASONS) return undefined;
+    if (seasons.some((line) => line.back > 0 && line.gamesPlayed > 0)) return undefined;
+    return { pick: row.draftPick, perGame: outlook(row.draftPick) };
+  };
 
   return rows.map((row) => {
     const seasons = totals.get(row.id) ?? [];
@@ -155,7 +216,7 @@ export async function allPlayers(
       fantasyPoints,
       fantasyPointsPerGame:
         gamesPlayed === 0 ? null : Math.round((fantasyPoints / gamesPlayed) * 10) / 10,
-      projection: projected ? project(seasons) : null,
+      projection: projected ? project(seasons, rookie(row, seasons)) : null,
       claimRunsAt: null,
     };
   });

@@ -342,6 +342,8 @@ export function createEspnProvider({
         position: athlete.position?.abbreviation ?? null,
         jersey: athlete.jersey ?? null,
         birthDate: athlete.dateOfBirth?.slice(0, 10) ?? null,
+        // A roster here says how long a player has been in the league, not where he was picked.
+        draft: null,
       }));
     },
 
