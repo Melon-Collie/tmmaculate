@@ -49,6 +49,15 @@ export const describeTime = (iso: string) => TIME.format(new Date(iso));
 /** "Sat 7:00 PM", in the reader's time zone. */
 export const describeMoment = (iso: string) => MOMENT.format(new Date(iso));
 
+/**
+ * When a game starts, to go after its day: "7:00 PM". Where the reader is it
+ * can be another day by then, and only then is that day said: "Sun 1:00 AM".
+ */
+export function describeTipoff(game: { day: string; startsAt: string }): string {
+  const moment = describeMoment(game.startsAt);
+  return moment.startsWith(`${weekday(game.day)} `) ? describeTime(game.startsAt) : moment;
+}
+
 const addDays = (day: string, days: number) =>
   new Date(dayOf(day).getTime() + days * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
 

@@ -121,8 +121,8 @@ function NewSchedule({ league, currentWeek }: { league: League; currentWeek: str
           label="After each playoff round"
           value={bracket}
           options={{
-            fixed: "Keep the bracket: everyone stays on their path",
-            reseed: "Reseed: the best seed left plays the worst",
+            fixed: ["Keep the bracket", "Everyone stays on their path."],
+            reseed: ["Reseed", "The best seed left plays the worst."],
           }}
           onChange={setBracket}
         />

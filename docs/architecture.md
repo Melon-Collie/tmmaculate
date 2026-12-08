@@ -883,6 +883,15 @@ next to the dashboards of the big fantasy sites.
   week in the main column, the standings and the rest beside it.
 - **A matchup is a box score**: the scores, the week day by day like a
   line score, and both lineups slot by slot.
+- **The browser's title** is the page's heading, then its league, then
+  "tmmaculate": "Schedule · Friday Night Hoops · tmmaculate". It is read off
+  the page as drawn (`useTitle` in `App.tsx`), so no page sets it.
+- **The foot of every page** says the app is open source and links to its
+  code and to the API's description. Nothing else in the app said where
+  either is.
+- **A drop-down lists names, not sentences.** What the chosen option means
+  is written under the field (`Choice` in `ui.tsx`). A phone cuts a long
+  line off in a closed drop-down, and then the choice cannot be read.
 
 - **On a phone it installs like an app.** A manifest
   (`apps/web/public/manifest.webmanifest`), an icon drawn from the same

@@ -2,6 +2,7 @@
 import type { TradePick, TradeReview, TradeSide } from "./api.ts";
 import { PlayerName, positionLabel } from "./players.tsx";
 import { seasonName } from "./seasons.ts";
+import type { Option } from "./ui.tsx";
 
 /** "2027-28 round 1 pick", with whose it was when that is not who has it. */
 export function pickLabel(pick: TradePick, holderId: number): string {
@@ -9,10 +10,10 @@ export function pickLabel(pick: TradePick, holderId: number): string {
   return `${seasonName(pick.season)} round ${pick.round} pick${whose}`;
 }
 
-export const REVIEW_OPTIONS: Record<TradeReview, string> = {
-  none: "Nobody: a trade happens when both teams agree",
-  commissioner: "The commissioner approves each trade",
-  league: "The league can vote a trade down",
+export const REVIEW_OPTIONS: Record<TradeReview, Option> = {
+  none: ["Nobody", "A trade happens when both teams agree."],
+  commissioner: ["The commissioner", "A trade both teams agree on waits to be approved."],
+  league: ["The league", "A trade both teams agree on can be voted down."],
 };
 
 /** What happens to a trade two teams have agreed on, as one sentence. */

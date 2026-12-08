@@ -4,6 +4,7 @@ import { api, type LineupCandidate, type LineupSlot } from "../api.ts";
 import {
   describeGame,
   describeMoment,
+  describeTipoff,
   describeWeek,
   formatPoints,
   SLOT_LABELS,
@@ -21,7 +22,7 @@ function facts(player: LineupCandidate["player"]) {
 /** What a player who cannot be locked right now is waiting for. */
 function waitingFor(candidate: LineupCandidate): string {
   const next = candidate.nextGame
-    ? `Next: ${describeGame(candidate.nextGame)}, ${describeMoment(candidate.nextGame.startsAt)}`
+    ? `Next: ${describeGame(candidate.nextGame)}, ${describeTipoff(candidate.nextGame)}`
     : "No game coming up";
   if (candidate.state === "live") return "Playing now";
   if (candidate.state === "sat") return `Did not play in his last game · ${next}`;

@@ -10,7 +10,7 @@ import {
 } from "../api.ts";
 import { useMe } from "../session.ts";
 import { THEME_LABELS, type Theme, useTheme } from "../theme.ts";
-import { Choice, ErrorNote, Field, Loading } from "../ui.tsx";
+import { Choice, ErrorNote, Field, Loading, type Option } from "../ui.tsx";
 
 function NameForm({ me }: { me: Me }) {
   const queryClient = useQueryClient();
@@ -136,9 +136,9 @@ function Appearance() {
   );
 }
 
-const ACCESS_LABELS: Record<TokenAccess, string> = {
-  read: "Read only: it can look, and change nothing",
-  write: "Read and write: it can do whatever you can",
+const ACCESS_LABELS: Record<TokenAccess, Option> = {
+  read: ["Read only", "It can look, and change nothing."],
+  write: ["Read and write", "It can do whatever you can."],
 };
 
 const day = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" });
