@@ -10,6 +10,7 @@ import {
   SLOT_LABELS,
 } from "../lineups.ts";
 import { INJURY_LABELS, PlayerName, positionLabel } from "../players.tsx";
+import { PlayingNow } from "../playing.tsx";
 import { useMe } from "../session.ts";
 import { SlotList } from "../slots.tsx";
 import { ErrorNote, LoadFailed, Loading } from "../ui.tsx";
@@ -19,12 +20,11 @@ function facts(player: LineupCandidate["player"]) {
   return [player.nbaTeam ?? "No NBA team", positionLabel(player)].filter(Boolean).join(" · ");
 }
 
-/** What a player who cannot be locked right now is waiting for. */
+/** What a player with no game to lock and none being played is waiting for. */
 function waitingFor(candidate: LineupCandidate): string {
   const next = candidate.nextGame
     ? `Next: ${describeGame(candidate.nextGame)}, ${describeTipoff(candidate.nextGame)}`
     : "No game coming up";
-  if (candidate.state === "live") return "Playing now";
   if (candidate.state === "sat") return `Did not play in his last game · ${next}`;
   return next;
 }
@@ -65,7 +65,10 @@ export function LineupPage() {
   const shown = lineup.data.week;
   const mine = team.owner.id === me.id;
   const lockable = candidates.filter((candidate) => candidate.state === "lockable");
-  const rest = candidates.filter((candidate) => candidate.state !== "lockable");
+  const playing = candidates.filter((candidate) => candidate.state === "live");
+  const rest = candidates.filter(
+    (candidate) => candidate.state !== "lockable" && candidate.state !== "live",
+  );
   const filled = slots.filter((slot) => slot.lock).length;
   const here = `/leagues/${leagueId}/teams/${teamId}/lineup`;
 
@@ -112,6 +115,16 @@ export function LineupPage() {
 
       {shown.closed ? null : (
         <>
+          {playing.length > 0 ? (
+            <section>
+              <h2>Playing now</h2>
+              <PlayingNow candidates={playing} />
+              <p className="fine">
+                These follow the games by themselves. A game can be locked once it is over.
+              </p>
+            </section>
+          ) : null}
+
           <section>
             <h2>Games to lock</h2>
             <p className="muted">
@@ -193,19 +206,7 @@ export function LineupPage() {
                             </>
                           ) : null}
                         </span>
-                        {candidate.live ? (
-                          <>
-                            <span>
-                              <strong>{formatPoints(candidate.live.fantasyPoints)} so far</strong>{" "}
-                              {describeGame(candidate.live.game)}
-                            </span>
-                            <span className="muted">
-                              Playing now · heading for {formatPoints(candidate.live.projected)}
-                            </span>
-                          </>
-                        ) : (
-                          <span className="muted">{waitingFor(candidate)}</span>
-                        )}
+                        <span className="muted">{waitingFor(candidate)}</span>
                       </div>
                     </div>
                   </li>

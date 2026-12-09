@@ -331,7 +331,7 @@ describe("what can be locked", () => {
     // The half on Monday: Sam has 20, Gil has not come on, and nothing is known of Devon.
     await db
       .update(games)
-      .set({ status: "live", period: 3, clock: "12:00" })
+      .set({ status: "live", period: 3, clock: "12:00", homeScore: 58, awayScore: 51 })
       .where(eq(games.id, game.monday));
     await db.insert(playerGameStats).values(
       [
@@ -356,14 +356,29 @@ describe("what can be locked", () => {
       state: "live",
       game: null,
       openSlots: [],
+      inPlay: {
+        game: { id: game.monday, opponent: "DET", home: true },
+        period: 3,
+        clock: "12:00",
+        score: { own: 58, opponent: 51 },
+        counts: true,
+      },
       live: {
         game: { id: game.monday, opponent: "DET", home: true },
+        minutes: 18,
+        stats: { points: 20 },
         fantasyPoints: 20,
         projected: 35,
       },
     });
-    expect(candidate(lineup, nba.gil)).toMatchObject({ state: "live", live: null });
-    expect(candidate(lineup, nba.devon)).toMatchObject({ state: "live", live: null });
+    // The game is on for those who have not been in it too, with nothing of their own to show.
+    const onNow = { period: 3, clock: "12:00", score: { own: 58, opponent: 51 }, counts: true };
+    expect(candidate(lineup, nba.gil)).toMatchObject({ state: "live", live: null, inPlay: onNow });
+    expect(candidate(lineup, nba.devon)).toMatchObject({
+      state: "live",
+      live: null,
+      inPlay: onNow,
+    });
     expect(lineup.candidates[0]?.player.id).toBe(nba.sam);
 
     // With three minutes left there is a sixteenth of a usual night to add.

@@ -2,6 +2,7 @@
 // ../leagues/lineups.ts; a `LeagueError` thrown there becomes the matching
 // error response in the app's error handler.
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
+import { StatLineSchema } from "@tmmaculate/scoring";
 import { type AppEnv, errorResponse } from "../http.ts";
 import type { LineupService } from "../leagues/lineups.ts";
 import { isWeek } from "../leagues/weeks.ts";
@@ -132,9 +133,36 @@ const TeamLineupSchema = z
           game: GameSchema.extend({ fantasyPoints: z.number() }).nullable().openapi({
             description: "The game that can be locked and what it is worth.",
           }),
+          inPlay: z
+            .object({
+              game: GameSchema,
+              period: z.number().int().nullable().openapi({
+                description:
+                  "The period being played, from 1; 5 and up are overtimes. Null when the data source has not said yet that the game has begun.",
+              }),
+              clock: z.string().nullable().openapi({
+                description:
+                  'The period\'s clock as the data source words it: "7:42", "Q3 7:42", "Half".',
+              }),
+              score: z
+                .object({ own: z.number().int(), opponent: z.number().int() })
+                .nullable()
+                .openapi({ description: "His team's points and the other team's." }),
+              counts: z.boolean().openapi({
+                description:
+                  "Whether the game will be the team's to lock. Not when he joined the team after it tipped off.",
+              }),
+            })
+            .nullable()
+            .openapi({
+              description:
+                'His team\'s game while it is being played, whether or not he has been in it. Only when "live".',
+            }),
           live: z
             .object({
               game: GameSchema,
+              minutes: z.number().nullable().openapi({ description: "The minutes he has played." }),
+              stats: StatLineSchema,
               fantasyPoints: z.number().openapi({ description: "What he has in it so far." }),
               projected: z.number().openapi({
                 description:

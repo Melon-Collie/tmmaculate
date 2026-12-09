@@ -85,7 +85,8 @@ and `CONTRIBUTING.md` for conventions.
   TanStack Query; `src/api.ts` is the only place that calls `fetch`, and
   `src/pages/` has one file per screen. A player's name is shown with
   `PlayerName` (`src/players.tsx`), which links to his page. `src/feed.tsx`
-  is the feed as both the league page and its own page show it. `src/live.tsx` wraps every page
+  is the feed as both the league page and its own page show it. `src/playing.tsx`
+  is the players whose games are on, as the lineup and the league page show them. `src/live.tsx` wraps every page
   of a league and loads again what the server says changed. It also draws
   the league's tabs (`src/tabs.tsx`), which land in the masthead.
   `src/styles.css` is the whole look ("Box Score", in `docs/architecture.md`):
@@ -226,6 +227,11 @@ and `CONTRIBUTING.md` for conventions.
 - `simulation.ts` plays a week by the lineup rules as it knows them (one
   game a slot, the window to lock, the fill at the close). Change those in
   `lineups.ts` or `closing.ts` and it has to follow.
+- A candidate whose state is "live" always has `inPlay` (the game's score
+  and clock) and has `live` (his own line) only once he has been on the
+  floor in a game that counts for the team. The state is also "live" for a
+  game past its tip-off that the data source has not yet called started;
+  then `inPlay` has no period and no score.
 - A closed week's score is the frozen `lineup_locks.points`, never rescored.
   Teams cannot join or leave a league that has a schedule.
 - Integration test files share one database. They run one file at a time and

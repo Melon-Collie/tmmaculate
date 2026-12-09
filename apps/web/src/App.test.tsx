@@ -38,6 +38,7 @@ import { describeTipoff } from "./lineups.ts";
 import { formatChance, headline } from "./matchups.tsx";
 import { clockText } from "./pages/DraftPage.tsx";
 import { ordinal, projectedFrom } from "./players.tsx";
+import { describeClock } from "./playing.tsx";
 import { describeTrigger } from "./scoring.tsx";
 import { safeNext } from "./session.ts";
 
@@ -1866,6 +1867,7 @@ const lineupOf = (changes: Partial<TeamLineup> = {}): TeamLineup => ({
       player: { ...RORY_C, injury: null },
       state: "lockable",
       game: { ...GAME, fantasyPoints: 32 },
+      inPlay: null,
       live: null,
       lockUntil: "2026-12-06T00:00:00.000Z",
       openSlots: ["C"],
@@ -1875,6 +1877,7 @@ const lineupOf = (changes: Partial<TeamLineup> = {}): TeamLineup => ({
       player: { ...KIT_G, injury: "questionable" },
       state: "waiting",
       game: null,
+      inPlay: null,
       live: null,
       lockUntil: null,
       openSlots: [],
@@ -1932,26 +1935,87 @@ describe("a team's lineup", () => {
     );
   });
 
-  it("says what a player on the floor has so far, and what his game is heading for", async () => {
+  it("follows a game being played: its score and clock, the player's line, and what it is heading for", async () => {
     const [rory, kit] = lineupOf().candidates as [LineupCandidate, LineupCandidate];
+    const inPlay = {
+      game: GAME,
+      period: 2,
+      clock: "9:07",
+      score: { own: 38, opponent: 25 },
+      counts: true,
+    };
     const playing: LineupCandidate = {
       ...kit,
       state: "live",
-      live: { game: GAME, fantasyPoints: 18, projected: 29.5 },
+      inPlay,
+      live: {
+        game: GAME,
+        minutes: 12,
+        stats: { points: 14, rebounds: 6, steals: 1 },
+        fantasyPoints: 18,
+        projected: 29.5,
+      },
     };
     // Rory's team is playing too, but he has not come on.
-    const benched: LineupCandidate = { ...rory, state: "live", game: null, lockUntil: null };
+    const benched: LineupCandidate = {
+      ...rory,
+      state: "live",
+      game: null,
+      lockUntil: null,
+      inPlay,
+    };
     open("/leagues/7/teams/1/lineup", answers(ANA, lineupOf({ candidates: [playing, benched] })));
 
-    const row = within((await screen.findByText("Kit Unreal")).closest("li") as HTMLElement);
-    expect(row.getByText("18.0 so far")).toBeDefined();
-    expect(row.getByText(/Mon @ BOS/)).toBeDefined();
-    expect(row.getByText("Playing now · heading for 29.5")).toBeDefined();
-    const other = within(screen.getByText("Rory Mock").closest("li") as HTMLElement);
-    expect(other.getByText("Playing now")).toBeDefined();
-    expect(other.queryByText(/so far/)).toBeNull();
-    // A game still being played cannot be locked.
+    const list = within(await screen.findByRole("list", { name: "Playing now" }));
+    const row = within(list.getByText("Kit Unreal").closest("li") as HTMLElement);
+    expect(row.getByText("Mon @ BOS · DET 38, BOS 25 · Q2 9:07")).toBeDefined();
+    expect(row.getByText("18.0")).toBeDefined();
+    expect(row.getByText("so far")).toBeDefined();
+    expect(row.getByText("Heading for 29.5")).toBeDefined();
+    const line = (row.getByTitle("points").closest(".statline") as HTMLElement).children;
+    expect([...line].map((part) => part.textContent)).toEqual([
+      "12 MIN",
+      "14 PTS",
+      "6 REB",
+      "0 AST",
+      "1 STL",
+      "0 BLK",
+      "0 TO",
+      "Heading for 29.5",
+    ]);
+    const other = within(list.getByText("Rory Mock").closest("li") as HTMLElement);
+    expect(other.getByText("Mon @ BOS · DET 38, BOS 25 · Q2 9:07")).toBeDefined();
+    expect(other.getByText("Has not been in the game")).toBeDefined();
+    expect(other.queryByText("so far")).toBeNull();
+    // A game still being played cannot be locked, and its players are in no other list.
     expect(screen.getByText("No game can be locked right now.")).toBeDefined();
+    expect(screen.queryByRole("heading", { name: "Rest of the roster" })).toBeNull();
+  });
+
+  it("says why a player whose game is on has nothing to show", async () => {
+    const [rory, kit] = lineupOf().candidates as [LineupCandidate, LineupCandidate];
+    const on = { game: GAME, period: 1, clock: "Q1 4:00", score: { own: 20, opponent: 18 } };
+    // Kit was picked up after the tip-off, and of Rory's game nothing has come in.
+    const late: LineupCandidate = { ...kit, state: "live", inPlay: { ...on, counts: false } };
+    const early: LineupCandidate = {
+      ...rory,
+      state: "live",
+      game: null,
+      lockUntil: null,
+      inPlay: { game: GAME, period: null, clock: null, score: null, counts: true },
+    };
+    open("/leagues/7/teams/1/lineup", answers(ANA, lineupOf({ candidates: [late, early] })));
+
+    const list = within(await screen.findByRole("list", { name: "Playing now" }));
+    const kitRow = within(list.getByText("Kit Unreal").closest("li") as HTMLElement);
+    // A clock that names its period is said as it is.
+    expect(kitRow.getByText("Mon @ BOS · DET 20, BOS 18 · Q1 4:00")).toBeDefined();
+    expect(
+      kitRow.getByText("Joined the team after the tip-off, so this game does not count"),
+    ).toBeDefined();
+    const roryRow = within(list.getByText("Rory Mock").closest("li") as HTMLElement);
+    expect(roryRow.getByText(/^Mon @ BOS · tip-off \d{1,2}:\d{2} [AP]M$/)).toBeDefined();
+    expect(roryRow.getByText("No numbers from the game yet")).toBeDefined();
   });
 
   it("locks a game into the slot you pick, after asking", async () => {
@@ -2307,6 +2371,50 @@ describe("a league with a schedule", () => {
     expect(screen.getByRole("link", { name: "Lock a game" }).getAttribute("href")).toBe(
       "/leagues/7/teams/1/lineup",
     );
+  });
+
+  it("follows the games of your players that are on, under your lineup", async () => {
+    open("/leagues/7", {
+      ...answers(ANA),
+      "GET /api/v1/leagues/7/teams/1/lineup": () =>
+        Response.json({
+          team: { id: 1, leagueId: 7, name: "Bricklayers", owner: { id: ANA.id, name: "Ana" } },
+          canEdit: true,
+          week: THIS_WEEK,
+          slots: [{ slot: "C", lock: null }],
+          total: 0,
+          candidates: [
+            {
+              player: { ...RORY_C, injury: null },
+              state: "live",
+              game: null,
+              inPlay: {
+                game: GAME,
+                period: 3,
+                clock: "Q3 5:00",
+                score: { own: 70, opponent: 66 },
+                counts: true,
+              },
+              live: {
+                game: GAME,
+                minutes: 24,
+                stats: { points: 16, rebounds: 9 },
+                fantasyPoints: 26.8,
+                projected: 38,
+              },
+              lockUntil: null,
+              openSlots: [],
+              nextGame: null,
+            },
+          ],
+        } satisfies TeamLineup),
+    });
+
+    const playing = within(await screen.findByRole("list", { name: "Playing now" }));
+    expect(screen.getByRole("heading", { name: "Playing now" })).toBeDefined();
+    expect(playing.getByText("Mon @ BOS · DET 70, BOS 66 · Q3 5:00")).toBeDefined();
+    expect(playing.getByText("26.8")).toBeDefined();
+    expect(playing.getByText("Heading for 38.0")).toBeDefined();
   });
 
   it("no longer offers to invite, remove or leave", async () => {
@@ -5217,6 +5325,19 @@ describe("what is around every page", () => {
       "https://github.com/Melon-Collie/tmmaculate",
     );
     expect(foot.getByRole("link", { name: "API" }).getAttribute("href")).toBe("/api/openapi.json");
+  });
+});
+
+describe("a game's clock", () => {
+  it("names the period of a bare time, and leaves alone a clock that says it", () => {
+    expect(describeClock(2, "9:07")).toBe("Q2 9:07");
+    expect(describeClock(4, "42.1")).toBe("Q4 42.1");
+    expect(describeClock(5, "3:10")).toBe("OT 3:10");
+    expect(describeClock(6, "3:10")).toBe("2OT 3:10");
+    expect(describeClock(2, "Q2 9:07")).toBe("Q2 9:07");
+    expect(describeClock(2, "Half")).toBe("Half");
+    expect(describeClock(3, null)).toBe("Q3");
+    expect(describeClock(null, null)).toBe("");
   });
 });
 

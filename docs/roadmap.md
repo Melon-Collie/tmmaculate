@@ -98,6 +98,8 @@ Left for when they are needed:
   player has done in it so far.
 - Done: the lineup says of a player on the floor what he has so far and what
   his game is heading for.
+- Done: following a game while it is played: the score and the clock, and
+  each player's line, on the lineup and on the league's front page.
 - Left: checking the forecast against how weeks really ended.
 - Not planned: telling a manager which game to lock. When to lock is the
   game, and the app stays out of it. Playoff chances are not planned for

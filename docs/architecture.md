@@ -543,6 +543,16 @@ winning it and the score each is on course for. The rules are in
 - **The lineup says the same of each player on the floor**: what he has so
   far and what his game is heading for, which is the average of those thirty
   endings (`leagues/pace.ts`, which the forecast and the lineup share).
+- **A game can be followed while it is played.** The lineup, and the
+  reader's own lineup on the league's front page, list the players whose
+  games are on under "Playing now": the game's score and clock, the
+  player's line as a box score has it (minutes, points, rebounds, assists,
+  steals, blocks, turnovers), what it is worth so far and what it is
+  heading for. A player who has not been in the game is listed with the
+  game and says so, and so does one picked up after the tip-off, whose
+  game does not count. It is as fresh as the live poll (`LIVE_POLL_SECONDS`,
+  thirty by default), and the page loads it again by itself. The clock is
+  shown in the data source's words, with the period put before a bare time.
 - **He may sit it out.** A player on the injury report goes by what it says
   (out is no chance until the day he is expected back, questionable is even;
   the numbers are our reading of the words, in `forecast.ts`). Anyone else

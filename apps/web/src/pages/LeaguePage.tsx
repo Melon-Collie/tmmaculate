@@ -15,6 +15,7 @@ import {
   useSchedule,
   weekName,
 } from "../matchups.tsx";
+import { PlayingNow } from "../playing.tsx";
 import { ScoringTable } from "../scoring.tsx";
 import { seasonName } from "../seasons.ts";
 import { useMe } from "../session.ts";
@@ -249,8 +250,9 @@ function MyLineup({ leagueId, teamId }: { leagueId: number; teamId: number }) {
     retry: false,
   });
   if (!lineup.data) return null;
-  const { slots, week } = lineup.data;
+  const { slots, week, candidates } = lineup.data;
   const open = slots.filter((slot) => !slot.lock).length;
+  const playing = candidates.filter((candidate) => candidate.state === "live");
   return (
     <section>
       <h2>
@@ -260,6 +262,12 @@ function MyLineup({ leagueId, teamId }: { leagueId: number; teamId: number }) {
         </span>
       </h2>
       <SlotList slots={slots} label="Your lineup" />
+      {playing.length > 0 ? (
+        <>
+          <h3>Playing now</h3>
+          <PlayingNow candidates={playing} />
+        </>
+      ) : null}
       {week.closed ? null : (
         <p className="actions">
           <Link className="button" to={`/leagues/${leagueId}/teams/${teamId}/lineup`}>

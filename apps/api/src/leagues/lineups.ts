@@ -8,6 +8,7 @@ import { type ScoringRules, scoreStatLine } from "@tmmaculate/scoring";
 import { and, asc, between, eq, inArray, notInArray, or } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type {
+  GameInPlay,
   LeagueScores,
   LineupCandidate,
   LineupGame,
@@ -63,6 +64,8 @@ const gameColumns = {
   status: games.status,
   period: games.period,
   clock: games.clock,
+  homeScore: games.homeScore,
+  awayScore: games.awayScore,
   homeTeamId: games.homeTeamId,
   awayTeamId: games.awayTeamId,
   home: homeTeam.abbreviation,
@@ -76,6 +79,8 @@ interface GameRow {
   status: (typeof games.status.enumValues)[number];
   period: number | null;
   clock: string | null;
+  homeScore: number | null;
+  awayScore: number | null;
   homeTeamId: number;
   awayTeamId: number;
   home: string;
@@ -91,6 +96,25 @@ function fromSide(game: GameRow, nbaTeamId: number | null): LineupGame {
     startsAt: game.startsAt.toISOString(),
     opponent: home ? game.away : game.home,
     home,
+  };
+}
+
+/** Where a game being played stands, as the given NBA team's players see it. */
+function inPlay(game: GameRow, nbaTeamId: number | null, counts: boolean): GameInPlay {
+  const home = game.homeTeamId === nbaTeamId;
+  const started = game.status === "live";
+  return {
+    game: fromSide(game, nbaTeamId),
+    period: started ? game.period : null,
+    clock: started ? game.clock : null,
+    score:
+      started && game.homeScore !== null && game.awayScore !== null
+        ? {
+            own: home ? game.homeScore : game.awayScore,
+            opponent: home ? game.awayScore : game.homeScore,
+          }
+        : null,
+    counts,
   };
 }
 
@@ -289,6 +313,7 @@ export function createLineupService(db: Db, now: () => Date = () => new Date()) 
               gameId: playerGameStats.gameId,
               playerId: playerGameStats.playerId,
               didNotPlay: playerGameStats.didNotPlay,
+              minutes: playerGameStats.minutes,
               stats: playerGameStats.stats,
             })
             .from(playerGameStats)
@@ -310,7 +335,7 @@ export function createLineupService(db: Db, now: () => Date = () => new Date()) 
       if (game?.status !== "live" || game.day > lastDayOf(week)) return null;
       if (row.acquiredAt > game.startsAt) return null;
       const line = lineOf.get(`${game.id}:${row.id}`);
-      return line && !line.didNotPlay ? { game, stats: line.stats } : null;
+      return line && !line.didNotPlay ? { game, stats: line.stats, minutes: line.minutes } : null;
     };
     // What each of them usually does, to say what his game is heading for.
     const usual = await recentGames(
@@ -337,6 +362,7 @@ export function createLineupService(db: Db, now: () => Date = () => new Date()) 
         },
         state: "waiting",
         game: null,
+        inPlay: null,
         live: null,
         lockUntil: null,
         openSlots: [],
@@ -346,7 +372,8 @@ export function createLineupService(db: Db, now: () => Date = () => new Date()) 
       if (!mine || mine.day > lastDay) return candidate;
       if (mine.status !== "final") {
         const live = liveGame(row);
-        if (!live) return { ...candidate, state: "live" };
+        const now = inPlay(mine, row.nbaTeamId, row.acquiredAt <= mine.startsAt);
+        if (!live) return { ...candidate, state: "live", inPlay: now };
         const endings = headingFor(
           live.stats,
           (usual.get(row.id) ?? [])
@@ -359,8 +386,11 @@ export function createLineupService(db: Db, now: () => Date = () => new Date()) 
         return {
           ...candidate,
           state: "live",
+          inPlay: now,
           live: {
-            game: fromSide(live.game, row.nbaTeamId),
+            game: now.game,
+            minutes: live.minutes,
+            stats: live.stats,
             fantasyPoints: scoreStatLine(live.stats, rules),
             projected: Math.round((sumOf(endings) / endings.length) * 10) / 10,
           },
