@@ -155,6 +155,10 @@ and `CONTRIBUTING.md` for conventions.
   the rest of the league must not notice (an offer, a claim, a queue) takes
   the lock `quietly`, uses `closeDueWeeksQuietly`, and calls `leagueChanged`
   with its `teams`. Never put what changed into a signal.
+- `live.tsx` cannot count on a timer or on `visibilitychange` to notice a
+  page that slept: a phone stops the one and may not send the other. What
+  must hold after a sleep is checked against the clock (`heardAt`) when
+  the page wakes.
 - A web query for anything of a league has a key starting
   `["league", leagueId]`; that is how `live.tsx` finds what to load again.
   Tests get live updates only by putting `FakeStream` in (`live()`).

@@ -1992,6 +1992,80 @@ describe("a team's lineup", () => {
     expect(screen.queryByRole("heading", { name: "Rest of the roster" })).toBeNull();
   });
 
+  it("asks again by itself while a game is on and nothing is pushed to the page", async () => {
+    const [, kit] = lineupOf().candidates as [LineupCandidate, LineupCandidate];
+    const playing = (fantasyPoints: number): LineupCandidate => ({
+      ...kit,
+      state: "live",
+      inPlay: {
+        game: GAME,
+        period: 2,
+        clock: "9:07",
+        score: { own: 38, opponent: 25 },
+        counts: true,
+      },
+      live: { game: GAME, minutes: 12, stats: { points: 14 }, fantasyPoints, projected: 29.5 },
+    });
+    let points = 18;
+    let asked = 0;
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    // This browser holds no stream (the test put none in).
+    open("/leagues/7/teams/1/lineup", {
+      ...answers(ANA, lineupOf()),
+      "GET /api/v1/leagues/7/teams/1/lineup": () => {
+        asked++;
+        return Response.json(lineupOf({ candidates: [playing(points)] }));
+      },
+    });
+    const list = within(await screen.findByRole("list", { name: "Playing now" }));
+    expect(list.getByText("18.0")).toBeDefined();
+    expect(asked).toBe(1);
+
+    points = 21.5;
+    await act(() => vi.advanceTimersByTimeAsync(31_000));
+    expect(await list.findByText("21.5")).toBeDefined();
+    expect(asked).toBe(2);
+  });
+
+  it("does not ask by itself when no game is on, or when changes are pushed to it", async () => {
+    const [, kit] = lineupOf().candidates as [LineupCandidate, LineupCandidate];
+    const playing: LineupCandidate = {
+      ...kit,
+      state: "live",
+      inPlay: {
+        game: GAME,
+        period: 2,
+        clock: "9:07",
+        score: { own: 38, opponent: 25 },
+        counts: true,
+      },
+    };
+    let on = false;
+    let asked = 0;
+    live();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    open("/leagues/7/teams/1/lineup", {
+      ...answers(ANA, lineupOf()),
+      "GET /api/v1/leagues/7/teams/1/lineup": () => {
+        asked++;
+        return Response.json(on ? lineupOf({ candidates: [playing] }) : lineupOf());
+      },
+    });
+    await screen.findByRole("heading", { name: "Games to lock" });
+    await act(() => vi.advanceTimersByTimeAsync(31_000));
+    expect(asked).toBe(1);
+
+    // A game starts, and the page is told: from here the stream is what it follows by.
+    on = true;
+    FakeStream.only.say("ready");
+    FakeStream.only.change("stats");
+    await screen.findByRole("list", { name: "Playing now" });
+    expect(asked).toBe(2);
+    FakeStream.only.say("ping");
+    await act(() => vi.advanceTimersByTimeAsync(31_000));
+    expect(asked).toBe(2);
+  });
+
   it("says why a player whose game is on has nothing to show", async () => {
     const [rory, kit] = lineupOf().candidates as [LineupCandidate, LineupCandidate];
     const on = { game: GAME, period: 1, clock: "Q1 4:00", score: { own: 20, opponent: 18 } };
@@ -5139,6 +5213,53 @@ describe("live updates", () => {
 
     hide(false);
     expect(FakeStream.only).not.toBe(first);
+  });
+
+  it("loads everything again once it is back from being hidden", async () => {
+    live();
+    const { asked, state, answers } = counting();
+    open("/leagues/7", answers);
+    await screen.findByRole("heading", { name: "Friday Night Hoops" });
+    FakeStream.only.say("ready");
+
+    hide(true);
+    state.name = "Saturday Morning Hoops";
+    hide(false);
+    expect(asked.league).toBe(1);
+    FakeStream.only.say("ready");
+
+    expect(await screen.findByRole("heading", { name: "Saturday Morning Hoops" })).toBeDefined();
+  });
+
+  it("does not trust a stream that slept with the page", async () => {
+    live();
+    const { state, answers } = counting();
+    open("/leagues/7", answers);
+    await screen.findByRole("heading", { name: "Friday Night Hoops" });
+    const first = FakeStream.only;
+    first.say("ready");
+    vi.useFakeTimers();
+
+    // A touch on a page that is awake changes nothing.
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(FakeStream.only).toBe(first);
+
+    // The phone puts the page away without a word: ten minutes go by on the
+    // clock and none for the page's timers, and the connection is long dead.
+    vi.setSystemTime(Date.now() + 10 * 60_000);
+    state.name = "Saturday Morning Hoops";
+    act(() => {
+      window.dispatchEvent(new Event("pageshow"));
+    });
+    expect(first.closed).toBe(true);
+    const second = FakeStream.only;
+    second.say("ready");
+    vi.useRealTimers();
+
+    expect(await screen.findByRole("heading", { name: "Saturday Morning Hoops" })).toBeDefined();
   });
 
   it("loads everything again once a stream that broke is back", async () => {

@@ -414,6 +414,14 @@ browser ──▶ app container ──▶ Postgres
   HTTP/1.1 a browser allows six connections to one server, so a page lets go
   of its stream while it is hidden. A proxy in front must not hold responses
   back to batch or compress them.
+- **A page that was away is behind, and says so to itself.** Nothing that
+  was sent while a page held no stream is kept for it, so once a stream is
+  open again after one was lost, or after the page was hidden, the page
+  loads the whole league again. A phone can put a page to sleep without
+  telling it: timers stop and the connection dies, and the stream still
+  looks open. So the page also asks the clock, whenever it is shown,
+  focused or back online, how long its stream has said nothing, and opens a
+  new one if that is longer than the server ever stays quiet.
 - **A signal is a Postgres NOTIFY sent inside the transaction that makes the
   change** (`live/signal.ts`). It goes out when the transaction commits and
   never when it is rolled back, and equal signals from one transaction are
@@ -551,7 +559,9 @@ winning it and the score each is on course for. The rules are in
   heading for. A player who has not been in the game is listed with the
   game and says so, and so does one picked up after the tip-off, whose
   game does not count. It is as fresh as the live poll (`LIVE_POLL_SECONDS`,
-  thirty by default), and the page loads it again by itself. The clock is
+  thirty by default), and the page loads it again by itself: when the
+  server says stats changed, or, on a page no stream reaches, every thirty
+  seconds for as long as one of the team's games is on. The clock is
   shown in the data source's words, with the period put before a bare time.
 - **He may sit it out.** A player on the injury report goes by what it says
   (out is no chance until the day he is expected back, questionable is even;

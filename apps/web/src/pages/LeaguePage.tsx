@@ -15,7 +15,7 @@ import {
   useSchedule,
   weekName,
 } from "../matchups.tsx";
-import { PlayingNow } from "../playing.tsx";
+import { PlayingNow, useFollowing } from "../playing.tsx";
 import { ScoringTable } from "../scoring.tsx";
 import { seasonName } from "../seasons.ts";
 import { useMe } from "../session.ts";
@@ -244,10 +244,12 @@ function Standings({ leagueId }: { leagueId: number }) {
 
 /** The viewer's own lineup this week, as it stands, with the way to change it. */
 function MyLineup({ leagueId, teamId }: { leagueId: number; teamId: number }) {
+  const following = useFollowing();
   const lineup = useQuery({
     queryKey: ["league", leagueId, "lineup", teamId, "current"],
     queryFn: () => api.lineup(leagueId, teamId),
     retry: false,
+    refetchInterval: following,
   });
   if (!lineup.data) return null;
   const { slots, week, candidates } = lineup.data;

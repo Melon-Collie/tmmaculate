@@ -17,6 +17,12 @@ const QUIET_MS = 50_000;
 /** How long to wait before trying again after the server refused a stream or was not there. */
 const RETRY_MS = [5_000, 15_000, 60_000];
 
+/**
+ * What a window hears when the page may have come back from being put away,
+ * besides `visibilitychange`, which not every phone sends every time.
+ */
+const WAKING = ["pageshow", "focus", "online"] as const;
+
 /** The feed's queries: the third part of their keys. */
 const FEED_KEYS: readonly unknown[] = ["feed", "feed-item"];
 
@@ -41,6 +47,8 @@ function useLeagueLive(leagueId: number): boolean {
     // Set when a stream was lost: whatever was said meanwhile was not heard,
     // so everything is loaded again once the next one is open.
     let behind = false;
+    /** When the stream last said anything, by the clock: a timer sleeps with the page. */
+    let heardAt = 0;
 
     const ofLeague = (key: readonly unknown[]) => key[0] === "league" && key[1] === leagueId;
     const load = (which: (key: readonly unknown[]) => boolean) =>
@@ -59,11 +67,16 @@ function useLeagueLive(leagueId: number): boolean {
       clearTimeout(retry);
       setLive(false);
     };
+    // Whatever was said while no stream was open was not heard.
+    const lose = () => {
+      shut();
+      behind = true;
+    };
     const heard = () => {
+      heardAt = Date.now();
       clearTimeout(quiet);
       quiet = setTimeout(() => {
-        shut();
-        behind = true;
+        lose();
         start();
       }, QUIET_MS);
     };
@@ -92,14 +105,25 @@ function useLeagueLive(leagueId: number): boolean {
       });
       if (close) heard();
     }
-    // Coming back to the page loads everything again anyway (the query
-    // client does that), so nothing is behind after being hidden.
-    const seen = () => (document.visibilityState === "hidden" ? shut() : start());
+    // The page was put away or brought back, or may have been. A phone that
+    // puts a page to sleep stops its timers and drops its connections, and
+    // does not always say so: the stream can look open and be dead, with the
+    // timer that would notice asleep as well. So coming back asks the clock
+    // how long the stream has been quiet. The query client loads what is on
+    // screen again when the page is shown, but it does that before the new
+    // stream is open, so everything is loaded once more when it is.
+    const woke = () => {
+      if (document.visibilityState === "hidden") return lose();
+      if (close && Date.now() - heardAt > QUIET_MS) lose();
+      start();
+    };
 
     start();
-    document.addEventListener("visibilitychange", seen);
+    document.addEventListener("visibilitychange", woke);
+    for (const event of WAKING) window.addEventListener(event, woke);
     return () => {
-      document.removeEventListener("visibilitychange", seen);
+      document.removeEventListener("visibilitychange", woke);
+      for (const event of WAKING) window.removeEventListener(event, woke);
       shut();
     };
   }, [leagueId, queryClient]);

@@ -10,7 +10,7 @@ import {
   SLOT_LABELS,
 } from "../lineups.ts";
 import { INJURY_LABELS, PlayerName, positionLabel } from "../players.tsx";
-import { PlayingNow } from "../playing.tsx";
+import { PlayingNow, useFollowing } from "../playing.tsx";
 import { useMe } from "../session.ts";
 import { SlotList } from "../slots.tsx";
 import { ErrorNote, LoadFailed, Loading } from "../ui.tsx";
@@ -38,10 +38,12 @@ export function LineupPage() {
   const me = useMe().data;
   const league = useLeague(leagueId);
   const key = ["league", leagueId, "lineup", teamId, week ?? "current"];
+  const following = useFollowing();
   const lineup = useQuery({
     queryKey: key,
     queryFn: () => api.lineup(leagueId, teamId, week),
     retry: false,
+    refetchInterval: following,
   });
 
   const lock = useMutation({

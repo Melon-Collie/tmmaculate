@@ -1,9 +1,29 @@
 // The players of a team whose games are being played: the game, the score,
 // and each one's line as it stands.
 import type { StatLine } from "@tmmaculate/scoring";
-import type { GameInPlay, LineupCandidate } from "./api.ts";
+import type { GameInPlay, LineupCandidate, TeamLineup } from "./api.ts";
 import { describeGame, describeTime, formatPoints } from "./lineups.ts";
+import { useIsLive } from "./live.tsx";
 import { INJURY_LABELS, PlayerName, positionLabel } from "./players.tsx";
+
+/** How often a lineup with a game on is asked for again while nothing is pushed to the page. */
+const FOLLOW_MS = 30_000;
+
+/**
+ * A lineup query's `refetchInterval`. Scores reach an open page by being
+ * pushed to it (`live.tsx`); a page that cannot be reached that way asks by
+ * itself for as long as one of the team's games is on, so that the numbers
+ * under "Playing now" move either way.
+ */
+export function useFollowing(): (query: {
+  state: { data: TeamLineup | undefined };
+}) => number | false {
+  const pushed = useIsLive();
+  return (query) =>
+    !pushed && query.state.data?.candidates.some((candidate) => candidate.state === "live")
+      ? FOLLOW_MS
+      : false;
+}
 
 /** What a box score leads with, in its order. */
 const LINE: { key: keyof StatLine; short: string; long: string }[] = [
