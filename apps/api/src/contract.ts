@@ -436,6 +436,25 @@ export interface LineupGame {
   home: boolean;
 }
 
+/** A game while it is being played, from one player's side. */
+export interface GameInPlay {
+  game: LineupGame;
+  /**
+   * The period being played, from 1; 5 and up are overtimes. Null when the
+   * data source has not said yet that the game has begun.
+   */
+  period: number | null;
+  /** The period's clock as the data source words it: "7:42", "Q3 7:42", "Half". */
+  clock: string | null;
+  /** His team's points and the other team's. Null until the data source has a score. */
+  score: { own: number; opponent: number } | null;
+  /**
+   * Whether the game will be the team's to lock. Not when he joined the team
+   * after it tipped off.
+   */
+  counts: boolean;
+}
+
 /** A game that counts toward the team's week. */
 export interface LineupLock {
   player: LineupPlayer;
@@ -459,12 +478,24 @@ export interface LineupCandidate {
   /** The game that can be locked, and what it is worth. Only when "lockable". */
   game: (LineupGame & { fantasyPoints: number }) | null;
   /**
-   * The game he is playing in, once he has been on the floor: what he has in
-   * it so far, and what it is heading for if he plays the rest of it the way
-   * he usually does. Only when "live", and then only for a game that will be
-   * the team's to lock.
+   * His team's game while it is being played, whether or not he has been in
+   * it: the score and the clock. Only when "live".
    */
-  live: { game: LineupGame; fantasyPoints: number; projected: number } | null;
+  inPlay: GameInPlay | null;
+  /**
+   * The game he is playing in, once he has been on the floor: his line and
+   * what it is worth so far, and what it is heading for if he plays the rest
+   * of it the way he usually does. Only when "live", and then only for a game
+   * that will be the team's to lock.
+   */
+  live: {
+    game: LineupGame;
+    fantasyPoints: number;
+    projected: number;
+    /** The minutes he has played. Null when the data source does not say. */
+    minutes: number | null;
+    stats: StatLine;
+  } | null;
   /** When the chance to lock `game` ends: his next tip-off, or the week's close. */
   lockUntil: string | null;
   /** The empty slots he fits. */

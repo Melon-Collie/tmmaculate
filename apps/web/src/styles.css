@@ -886,6 +886,53 @@ td strong {
   margin-top: 0.5rem;
 }
 
+/* A player whose game is on: his line as a box score has it, and what it is worth beside it. */
+.statline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.55rem;
+  margin-top: 0.3rem;
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.statline > span {
+  white-space: nowrap;
+}
+
+/* What it is heading for closes the line, on a line of its own. */
+.statline > .muted {
+  flex-basis: 100%;
+  font-weight: 400;
+}
+
+.statline abbr {
+  color: var(--muted);
+  font-size: 0.65rem;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.so-far {
+  display: grid;
+  flex: none;
+  justify-items: end;
+}
+
+.so-far strong {
+  color: var(--accent);
+  font-size: 1.9rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.playing .row {
+  align-items: flex-start;
+}
+
 /* Every row as tall as a filled one, so two lineups side by side stay level. */
 .slots > li {
   display: grid;
