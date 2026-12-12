@@ -1192,17 +1192,25 @@ export interface FeedComment {
   author: FeedAuthor;
   body: string;
   at: string;
+  /** When its author last changed what it says, if ever. */
+  editedAt: string | null;
   reactions: FeedReaction[];
   /** Whether the person asking may remove it: they wrote it, or they are the commissioner. */
   canRemove: boolean;
+  /** Whether the person asking may change what it says: only whoever wrote it. */
+  canEdit: boolean;
 }
 
 /** Something a member wrote for the whole league. */
 export interface FeedPost {
   author: FeedAuthor;
   body: string;
+  /** When its author last changed what it says, if ever. */
+  editedAt: string | null;
   /** Whether the person asking may remove it: they wrote it, or they are the commissioner. */
   canRemove: boolean;
+  /** Whether the person asking may change what it says: only whoever wrote it. */
+  canEdit: boolean;
 }
 
 /** A team adding, dropping or claiming a player. */

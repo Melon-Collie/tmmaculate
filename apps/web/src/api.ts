@@ -540,6 +540,10 @@ export const api = {
     request<FeedItem>("GET", `/leagues/${leagueId}/feed/items/${itemId}`),
   writePost: (leagueId: number, body: string) =>
     request<FeedItem>("POST", `/leagues/${leagueId}/feed/posts`, { body }),
+  editPost: (leagueId: number, itemId: number, body: string) =>
+    request<FeedItem>("PATCH", `/leagues/${leagueId}/feed/items/${itemId}`, { body }),
+  editComment: (leagueId: number, commentId: number, body: string) =>
+    request<FeedItem>("PATCH", `/leagues/${leagueId}/feed/comments/${commentId}`, { body }),
   removePost: (leagueId: number, itemId: number) =>
     request<void>("DELETE", `/leagues/${leagueId}/feed/items/${itemId}`),
   writeComment: (leagueId: number, itemId: number, body: string) =>

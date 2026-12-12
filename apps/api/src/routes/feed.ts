@@ -84,14 +84,24 @@ const canRemove = z.boolean().openapi({
   description: "Whether you may remove it: you wrote it, or you are the commissioner.",
 });
 
+const canEdit = z.boolean().openapi({
+  description: "Whether you may change what it says: only whoever wrote it may.",
+});
+const editedAt = z.string().nullable().openapi({
+  format: "date-time",
+  description: "When its author last changed what it says, if ever.",
+});
+
 const CommentSchema = z
   .object({
     id: z.number().int(),
     author: AuthorSchema,
     body: z.string(),
     at: z.string().openapi({ format: "date-time" }),
+    editedAt,
     reactions,
     canRemove,
+    canEdit,
   })
   .openapi("FeedComment");
 
@@ -115,7 +125,7 @@ const ItemSchema = z
       ...base,
       kind: z.literal("post"),
       post: z
-        .object({ author: AuthorSchema, body: z.string(), canRemove })
+        .object({ author: AuthorSchema, body: z.string(), editedAt, canRemove, canEdit })
         .openapi({ description: "Something a member wrote for the whole league." }),
     }),
     z.object({
@@ -408,6 +418,38 @@ export function registerFeedRoutes(app: OpenAPIHono<AppEnv>, { getUser, feed }: 
 
   app.openapi(
     createRoute({
+      method: "patch",
+      path: "/api/v1/leagues/{leagueId}/feed/items/{itemId}",
+      tags: ["feed"],
+      summary: "Change a post",
+      description:
+        "Only whoever wrote it can, not the commissioner. It stays where it is in the feed, and `editedAt` says that it was changed.",
+      security: signedIn,
+      middleware: [requireUser] as const,
+      request: {
+        params: z.object({ leagueId, itemId }),
+        body: body(z.object({ body: text(MAX_POST_LENGTH) }).openapi("ChangedPost")),
+      },
+      responses: {
+        200: itemBody,
+        400: invalid,
+        401: unauthenticated,
+        403: errorResponse("You did not write it."),
+        404: noItem,
+        409: errorResponse("The item is not a post, or the season is over."),
+      },
+    }),
+    async (c) => {
+      const { leagueId, itemId } = c.req.valid("param");
+      return c.json(
+        await feed.editPost(c.get("user"), leagueId, itemId, c.req.valid("json").body),
+        200,
+      );
+    },
+  );
+
+  app.openapi(
+    createRoute({
       method: "delete",
       path: "/api/v1/leagues/{leagueId}/feed/items/{itemId}",
       tags: ["feed"],
@@ -457,6 +499,37 @@ export function registerFeedRoutes(app: OpenAPIHono<AppEnv>, { getUser, feed }: 
       return c.json(
         await feed.comment(c.get("user"), leagueId, itemId, c.req.valid("json").body),
         201,
+      );
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "patch",
+      path: "/api/v1/leagues/{leagueId}/feed/comments/{commentId}",
+      tags: ["feed"],
+      summary: "Change a comment",
+      description: "Only whoever wrote it can, not the commissioner.",
+      security: signedIn,
+      middleware: [requireUser] as const,
+      request: {
+        params: z.object({ leagueId, commentId }),
+        body: body(z.object({ body: text(MAX_COMMENT_LENGTH) }).openapi("ChangedComment")),
+      },
+      responses: {
+        200: itemBody,
+        400: invalid,
+        401: unauthenticated,
+        403: errorResponse("You did not write it."),
+        404: errorResponse("No such comment in this league's feed."),
+        409: over,
+      },
+    }),
+    async (c) => {
+      const { leagueId, commentId } = c.req.valid("param");
+      return c.json(
+        await feed.editComment(c.get("user"), leagueId, commentId, c.req.valid("json").body),
+        200,
       );
     },
   );

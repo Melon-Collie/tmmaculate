@@ -16,7 +16,7 @@ import type {
   Trade,
 } from "./contract.ts";
 import { createDb } from "./db/client.ts";
-import { games, playerGameStats, players, teams } from "./db/schema.ts";
+import { feedItems, games, playerGameStats, players, teams } from "./db/schema.ts";
 import { loadEnv } from "./env.ts";
 import { createDraftService } from "./leagues/draft.ts";
 import { createFeedService } from "./leagues/feed.ts";
@@ -416,6 +416,67 @@ describe("comments", () => {
     expect(await messageOf(await comment(ben, 9999, "Hello?"), 404)).toBe(
       "No such item in this league's feed.",
     );
+  });
+
+  it("are their writer's alone to change, as posts are, and say when they were", async () => {
+    const { ana, ben, cat, base, post, comment } = await made();
+    const posted = await itemOf(post(ben, "Who wants my bench?"), 201);
+    expect(posted).toMatchObject({ post: { editedAt: null, canEdit: true } });
+    later(60);
+    const said = await itemOf(comment(cat, posted.id, "Not me"), 201);
+    const commentId = said.comments[0]?.id;
+    expect(said.comments).toMatchObject([{ editedAt: null, canEdit: true }]);
+
+    // Not even the commissioner puts words in someone's mouth.
+    expect(
+      await messageOf(await ana.patch(`${base}/feed/items/${posted.id}`, { body: "Mine" }), 403),
+    ).toBe("Only whoever wrote a post can change it.");
+    expect(
+      await messageOf(await ana.patch(`${base}/feed/comments/${commentId}`, { body: "Me" }), 403),
+    ).toBe("Only whoever wrote a comment can change it.");
+    expect((await ben.patch(`${base}/feed/items/${posted.id}`, { body: "  " })).status).toBe(400);
+    expect(
+      (await cat.patch(`${base}/feed/comments/${commentId}`, { body: "x".repeat(1001) })).status,
+    ).toBe(400);
+    expect((await cat.patch(`${base}/feed/comments/9999`, { body: "Hm" })).status).toBe(404);
+
+    // Saying the same thing again changes nothing.
+    const same = await itemOf(
+      ben.patch(`${base}/feed/items/${posted.id}`, { body: "Who wants my bench?" }),
+    );
+    expect(same).toMatchObject({ post: { editedAt: null } });
+
+    later(60);
+    const changed = await itemOf(
+      ben.patch(`${base}/feed/items/${posted.id}`, { body: " Who wants my starters? " }),
+    );
+    // It stays where it was in the feed.
+    expect(changed).toMatchObject({
+      at: posted.at,
+      post: { body: "Who wants my starters?", editedAt: "2026-11-29T20:02:00.000Z" },
+    });
+    later(60);
+    const answered = await itemOf(
+      cat.patch(`${base}/feed/comments/${commentId}`, { body: "Now me" }),
+    );
+    expect(answered.comments).toMatchObject([
+      { body: "Now me", at: "2026-11-29T20:01:00.000Z", editedAt: "2026-11-29T20:03:00.000Z" },
+    ]);
+
+    const forAna = (await feedOf(ana, base)).items[0];
+    expect(forAna).toMatchObject({
+      post: { body: "Who wants my starters?", canEdit: false, canRemove: true },
+      comments: [{ body: "Now me", canEdit: false, canRemove: true }],
+    });
+
+    // What happened in the league is nobody's to rewrite.
+    const moves = await db
+      .insert(feedItems)
+      .values({ leagueId: Number(base.split("/").at(-1)), kind: "move", at: clock })
+      .returning({ id: feedItems.id });
+    expect(
+      await messageOf(await ben.patch(`${base}/feed/items/${moves[0]?.id}`, { body: "No" }), 409),
+    ).toBe("Only a post can be changed.");
   });
 
   it("cannot be reached through another league", async () => {
@@ -1049,8 +1110,8 @@ describe("a season that is over", () => {
     ]);
     // Nothing in it can be removed any more, not even by whoever wrote it.
     expect(old.items[2]).toMatchObject({
-      post: { canRemove: false },
-      comments: [{ canRemove: false }],
+      post: { canRemove: false, canEdit: false },
+      comments: [{ canRemove: false, canEdit: false }],
       reactions: [{ emoji: "👏", count: 1 }],
     });
 
@@ -1058,6 +1119,9 @@ describe("a season that is over", () => {
       "This season is over and can no longer change. The league continues in its next season.";
     expect(await messageOf(await post(ben, "One more thing"), 409)).toBe(over);
     expect(await messageOf(await comment(ben, posted.id, "And another"), 409)).toBe(over);
+    expect(
+      await messageOf(await ben.patch(`${base}/feed/items/${posted.id}`, { body: "Other" }), 409),
+    ).toBe(over);
     expect(await messageOf(await react(ben, base, `items/${posted.id}`, "🔥"), 409)).toBe(over);
     expect(await messageOf(await unreact(cat, base, `items/${posted.id}`, "👏"), 409)).toBe(over);
     expect(await messageOf(await ben.delete(`${base}/feed/items/${posted.id}`), 409)).toBe(over);

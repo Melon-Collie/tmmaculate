@@ -1126,6 +1126,8 @@ export const feedItems = pgTable(
     /** For a post: who wrote it, and what. */
     authorId: text().references(() => users.id),
     body: text(),
+    /** For a post: when its author last changed what it says. */
+    editedAt: timestamp({ withTimezone: true }),
     /** For a trade, from the moment two teams agree on it. */
     tradeId: integer().references(() => trades.id, { onDelete: "cascade" }),
     /** For a matchup's result, once its week has closed. */
@@ -1159,6 +1161,8 @@ export const feedComments = pgTable(
       .references(() => users.id),
     body: text().notNull(),
     createdAt: createdAt(),
+    /** When its author last changed what it says. */
+    editedAt: timestamp({ withTimezone: true }),
   },
   (t) => [index().on(t.itemId, t.id)],
 );

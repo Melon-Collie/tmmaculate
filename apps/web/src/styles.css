@@ -1824,8 +1824,14 @@ label.check input {
 }
 
 .emoji-tray,
-.comment-form {
+.comment-form,
+.edit-form {
   max-width: none;
+}
+
+.edit-form {
+  display: grid;
+  gap: 0.4rem;
 }
 
 .emoji-input {

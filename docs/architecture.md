@@ -811,7 +811,7 @@ winning it and the score each is on course for. The rules are in
   the trade's item, not listed again as moves. Why a trade fell through is
   for its two teams only; the feed just says that it did. Claims that lost
   stay private, as before.
-- **Comments are flat** and are not edited: up to 1,000 characters, 500 to an
+- **Comments are flat**: up to 1,000 characters, 500 to an
   item. The feed shows the latest three under each item and the item alone
   has them all. Whoever wrote a comment can remove it, and so can the
   commissioner. There is no league setting to turn any of this off.
@@ -823,6 +823,11 @@ winning it and the score each is on course for. The rules are in
 - **A post** is up to 2,000 characters of plain text. Its writer or the
   commissioner can remove it, with its comments. Nothing else in the feed
   can be removed, since the rest is a record of what happened.
+- **Only the writer changes their words.** A post or a comment can be
+  changed by whoever wrote it and by nobody else: the commissioner can take
+  words away but not put others in someone's mouth. A changed one keeps its
+  place and its time and carries `editedAt`, which the page shows as
+  "(edited)". The earlier wording is not kept.
 - **Order and paging.** Items sort by `at`, then by id. The column keeps
   milliseconds and no more, so the cursor a page hands out
   (`"<milliseconds>-<id>"`) says exactly where the next one starts.

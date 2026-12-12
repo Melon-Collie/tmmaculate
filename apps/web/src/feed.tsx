@@ -182,6 +182,77 @@ function Reactions({
   );
 }
 
+/**
+ * The box someone changes their own words in, in place of the words. It
+ * starts with what they wrote, and saving it unchanged just closes it.
+ */
+function EditForm({
+  leagueId,
+  label,
+  body,
+  maxLength,
+  rows,
+  save,
+  onDone,
+}: {
+  leagueId: number;
+  label: string;
+  body: string;
+  maxLength: number;
+  rows: number;
+  save: (body: string) => Promise<FeedItem>;
+  onDone: () => void;
+}) {
+  const { changed } = useFeedChange(leagueId);
+  const [draft, setDraft] = useState(body);
+  const edit = useMutation({
+    mutationFn: () => save(draft),
+    onSuccess: (updated) => {
+      changed(updated);
+      onDone();
+    },
+  });
+
+  function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    if (draft === body) onDone();
+    else if (draft.trim()) edit.mutate();
+  }
+
+  return (
+    <form className="edit-form" onSubmit={onSubmit}>
+      <textarea
+        aria-label={label}
+        rows={rows}
+        // biome-ignore lint/a11y/noAutofocus: the box opens because the person asked to write in it.
+        autoFocus
+        value={draft}
+        maxLength={maxLength}
+        onChange={(event) => setDraft(event.target.value)}
+      />
+      <ErrorNote error={edit.error} />
+      <div className="actions">
+        <button className="button primary" type="submit" disabled={!draft.trim() || edit.isPending}>
+          Save
+        </button>
+        <button className="button" type="button" onClick={onDone}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/** A small word after something that was changed since it was written. */
+function Edited({ at }: { at: string | null }) {
+  return at ? (
+    <span className="muted" title={`Changed ${moment.format(new Date(at))}`}>
+      {" "}
+      (edited)
+    </span>
+  ) : null;
+}
+
 function Comment({
   leagueId,
   comment,
@@ -195,6 +266,7 @@ function Comment({
   // What someone else wrote is the commissioner's to remove only in commissioner mode.
   const me = useMe().data;
   const acting = useActing(leagueId);
+  const [editing, setEditing] = useState(false);
   const remove = useMutation({
     mutationFn: () => api.removeComment(leagueId, comment.id),
     onSuccess: changed,
@@ -208,13 +280,38 @@ function Comment({
           <time dateTime={comment.at}>{moment.format(new Date(comment.at))}</time>
         </span>
       </p>
-      <p className="said">{comment.body}</p>
+      {editing ? (
+        <EditForm
+          leagueId={leagueId}
+          label="Change your comment"
+          body={comment.body}
+          maxLength={MAX_COMMENT_LENGTH}
+          rows={2}
+          save={(body) => api.editComment(leagueId, comment.id, body)}
+          onDone={() => setEditing(false)}
+        />
+      ) : (
+        <p className="said">
+          {comment.body}
+          <Edited at={comment.editedAt} />
+        </p>
+      )}
       <Reactions
         leagueId={leagueId}
         target={{ commentId: comment.id }}
         reactions={comment.reactions}
         canWrite={canWrite}
       >
+        {comment.canEdit && !editing ? (
+          <button
+            type="button"
+            className="reaction"
+            aria-label="Edit your comment"
+            onClick={() => setEditing(true)}
+          >
+            Edit
+          </button>
+        ) : null}
         {comment.canRemove && (comment.author.id === me?.id || acting) ? (
           <button
             type="button"
@@ -342,7 +439,17 @@ function WrapUpLines({ leagueId, wrapUp }: { leagueId: number; wrapUp: WrapUp })
 }
 
 /** What the item is about: the post itself, or what happened in words. */
-function Subject({ leagueId, item }: { leagueId: number; item: FeedItem }) {
+function Subject({
+  leagueId,
+  item,
+  editing,
+  onEdited,
+}: {
+  leagueId: number;
+  item: FeedItem;
+  editing: boolean;
+  onEdited: () => void;
+}) {
   const league = `/leagues/${leagueId}`;
   switch (item.kind) {
     case "post":
@@ -352,7 +459,22 @@ function Subject({ leagueId, item }: { leagueId: number; item: FeedItem }) {
             <strong>{item.post.author.name}</strong>{" "}
             <span className="muted">{item.post.author.team?.name}</span>
           </p>
-          <p className="said">{item.post.body}</p>
+          {editing ? (
+            <EditForm
+              leagueId={leagueId}
+              label="Change your post"
+              body={item.post.body}
+              maxLength={MAX_POST_LENGTH}
+              rows={3}
+              save={(body) => api.editPost(leagueId, item.id, body)}
+              onDone={onEdited}
+            />
+          ) : (
+            <p className="said">
+              {item.post.body}
+              <Edited at={item.post.editedAt} />
+            </p>
+          )}
         </>
       );
     case "move": {
@@ -499,6 +621,7 @@ function FeedEntry({
   const me = useMe().data;
   const acting = useActing(leagueId);
   const [expanded, setExpanded] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   // The box to comment in is there once someone has commented, or asks for it.
   const [writing, setWriting] = useState(false);
@@ -533,7 +656,12 @@ function FeedEntry({
 
   return (
     <li aria-label={nameOf(item)}>
-      <Subject leagueId={leagueId} item={shown} />
+      <Subject
+        leagueId={leagueId}
+        item={shown}
+        editing={editing}
+        onEdited={() => setEditing(false)}
+      />
       <Reactions
         leagueId={leagueId}
         target={{ itemId: item.id }}
@@ -548,6 +676,16 @@ function FeedEntry({
         <time className="muted" dateTime={shown.at}>
           {moment.format(new Date(shown.at))}
         </time>
+        {shown.kind === "post" && shown.post.canEdit && !editing ? (
+          <button
+            type="button"
+            className="reaction"
+            aria-label="Edit your post"
+            onClick={() => setEditing(true)}
+          >
+            Edit
+          </button>
+        ) : null}
         {shown.kind === "post" &&
         shown.post.canRemove &&
         (shown.post.author.id === me?.id || acting) ? (

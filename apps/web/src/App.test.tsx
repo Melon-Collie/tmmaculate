@@ -207,16 +207,25 @@ const POSTED: FeedItem = {
   post: {
     author: { id: BEN.id, name: "Ben", team: { id: 2, name: "Airballs" } },
     body: "Who wants my bench?",
+    editedAt: null,
     canRemove: false,
+    canEdit: false,
   },
 };
-const commentBy = (id: number, me: Me, body: string, more: Partial<FeedComment> = {}) => ({
+const commentBy = (
+  id: number,
+  me: Me,
+  body: string,
+  more: Partial<FeedComment> = {},
+): FeedComment => ({
   id,
   author: { id: me.id, name: me.name, team: null },
   body,
   at: "2026-12-05T20:00:00.000Z",
+  editedAt: null,
   reactions: [],
   canRemove: false,
+  canEdit: false,
   ...more,
 });
 
@@ -5385,7 +5394,13 @@ describe("the league feed", () => {
     const mine: FeedItem = {
       ...POSTED,
       id: 9,
-      post: { author: { id: ANA.id, name: "Ana", team: null }, body: "Trade me", canRemove: true },
+      post: {
+        author: { id: ANA.id, name: "Ana", team: null },
+        body: "Trade me",
+        editedAt: null,
+        canRemove: true,
+        canEdit: true,
+      },
     };
     const { sent, user } = open("/leagues/7", {
       ...base,
@@ -5484,6 +5499,63 @@ describe("the league feed", () => {
     expect(box).toHaveProperty("value", "");
     // Only her own comment is hers to remove.
     expect(screen.getAllByRole("button", { name: /^Remove the comment/ })).toHaveLength(1);
+  });
+
+  it("lets whoever wrote a post or a comment change it, and says it was changed", async () => {
+    const hers = commentBy(1, ANA, "Regret this", { canRemove: true, canEdit: true });
+    const mine: FeedItem = {
+      ...POSTED,
+      post: {
+        author: { id: ANA.id, name: "Ana", team: null },
+        body: "Trade me",
+        editedAt: null,
+        canRemove: true,
+        canEdit: true,
+      },
+      commentCount: 2,
+      comments: [hers, commentBy(2, BEN, "No")],
+    };
+    const edited = "2026-12-05T21:00:00.000Z";
+    const { sent, user } = open("/leagues/7", {
+      ...base,
+      "GET /api/v1/leagues/7/feed": () => Response.json(feedOf([mine])),
+      "PATCH /api/v1/leagues/7/feed/items/3": () =>
+        Response.json({
+          ...mine,
+          post: { ...mine.post, body: "Trade with me", editedAt: edited },
+        }),
+      "PATCH /api/v1/leagues/7/feed/comments/1": () =>
+        Response.json({
+          ...mine,
+          comments: [{ ...hers, body: "Stand by this", editedAt: edited }, mine.comments[1]],
+        }),
+    });
+
+    // Only her own words have the button.
+    await user.click(await screen.findByRole("button", { name: "Edit your post" }));
+    expect(screen.getAllByRole("button", { name: /^Edit your/ })).toHaveLength(1);
+    const box = screen.getByRole("textbox", { name: "Change your post" });
+    expect(box).toHaveProperty("value", "Trade me");
+    await user.clear(box);
+    await user.type(box, "Trade with me");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Trade with me")).toBeDefined();
+    expect(screen.getByText("(edited)")).toBeDefined();
+    expect(sent[0]?.body).toEqual({ body: "Trade with me" });
+
+    // Saving a comment as it was asks the server nothing.
+    await user.click(screen.getByRole("button", { name: "Edit your comment" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(screen.queryByRole("textbox", { name: "Change your comment" })).toBeNull();
+    expect(sent).toHaveLength(1);
+
+    await user.click(screen.getByRole("button", { name: "Edit your comment" }));
+    const comment = screen.getByRole("textbox", { name: "Change your comment" });
+    await user.clear(comment);
+    await user.type(comment, "Stand by this");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Stand by this")).toBeDefined();
+    expect(sent[1]?.body).toEqual({ body: "Stand by this" });
   });
 
   it("removes a comment for whoever may", async () => {

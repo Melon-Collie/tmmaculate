@@ -193,6 +193,8 @@ export function createFeedService(db: Db, now: () => Date = () => new Date()) {
     };
     const canRemove = (authorId: string | null) =>
       live && (isCommissioner || authorId === viewer.id);
+    /** What someone wrote is theirs alone to change, the commissioner's neither. */
+    const canEdit = (authorId: string | null) => live && authorId === viewer.id;
 
     /** The emoji on an item (`commentId` null) or on one of its comments, first used first. */
     const reactionsOn = (itemId: number, commentId: number | null): FeedReaction[] => {
@@ -220,8 +222,10 @@ export function createFeedService(db: Db, now: () => Date = () => new Date()) {
           author: author(comment.authorId),
           body: comment.body,
           at: comment.createdAt.toISOString(),
+          editedAt: comment.editedAt?.toISOString() ?? null,
           reactions: reactionsOn(itemId, comment.id),
           canRemove: canRemove(comment.authorId),
+          canEdit: canEdit(comment.authorId),
         }));
 
     // Moves: the rows that point at an item. A claim's drop shares its item.
@@ -500,7 +504,9 @@ export function createFeedService(db: Db, now: () => Date = () => new Date()) {
           const post = {
             author: author(row.authorId),
             body: row.body,
+            editedAt: row.editedAt?.toISOString() ?? null,
             canRemove: canRemove(row.authorId),
+            canEdit: canEdit(row.authorId),
           };
           return { ...base, kind: "post", post };
         }
@@ -620,6 +626,32 @@ export function createFeedService(db: Db, now: () => Date = () => new Date()) {
       await changed(leagueId);
     },
 
+    /**
+     * Changes what a post says. Only whoever wrote it can: the commissioner
+     * may take someone's words away but not put others in their mouth. It
+     * stays where it is in the feed, and says that it was changed.
+     */
+    async editPost(
+      viewer: Viewer,
+      leagueId: number,
+      itemId: number,
+      body: string,
+    ): Promise<FeedItem> {
+      const { league } = await forWriting(leagueId, viewer);
+      const row = await itemRow(leagueId, itemId);
+      if (row.kind !== "post") {
+        throw new LeagueError("conflict", "Only a post can be changed.");
+      }
+      if (row.authorId !== viewer.id) {
+        throw new LeagueError("forbidden", "Only whoever wrote a post can change it.");
+      }
+      if (row.body !== body) {
+        await db.update(feedItems).set({ body, editedAt: now() }).where(eq(feedItems.id, itemId));
+        await changed(leagueId);
+      }
+      return whole(league, viewer, itemId);
+    },
+
     /** Writes a comment under an item. */
     async comment(
       viewer: Viewer,
@@ -647,6 +679,28 @@ export function createFeedService(db: Db, now: () => Date = () => new Date()) {
       }
       await changed(leagueId);
       return whole(league, viewer, itemId);
+    },
+
+    /** Changes what a comment says: only whoever wrote it can. */
+    async editComment(
+      viewer: Viewer,
+      leagueId: number,
+      commentId: number,
+      body: string,
+    ): Promise<FeedItem> {
+      const { league } = await forWriting(leagueId, viewer);
+      const { comment } = await commentRow(leagueId, commentId);
+      if (comment.authorId !== viewer.id) {
+        throw new LeagueError("forbidden", "Only whoever wrote a comment can change it.");
+      }
+      if (comment.body !== body) {
+        await db
+          .update(feedComments)
+          .set({ body, editedAt: now() })
+          .where(eq(feedComments.id, commentId));
+        await changed(leagueId);
+      }
+      return whole(league, viewer, comment.itemId);
     },
 
     /** Takes a comment away: whoever wrote it can, and the commissioner. */

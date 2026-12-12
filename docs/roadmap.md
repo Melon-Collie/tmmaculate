@@ -160,7 +160,9 @@ Left for when they are needed:
   and the best and worst managed team, by the points each left on the table.
 - Done: the wrap-up also has the game of the week and the closest matchup,
   and the standings add up the points each team has left on the table.
-- Left: replies to a comment, editing, mentions and pictures.
+- Done: whoever wrote a post or a comment can change it, and it says that it
+  was changed.
+- Left: replies to a comment, mentions and pictures.
 - Done: an email when someone comments on your post.
 - Left: word of a comment on your move, or of an answer to your comment.
 
