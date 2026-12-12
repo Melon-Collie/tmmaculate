@@ -307,6 +307,11 @@ export const apiTokens = pgTable(
     ending: text().notNull(),
     /** "read" makes no changes; "write" does whatever its owner can. */
     access: tokenAccess().notNull(),
+    /**
+     * The one league it is good for, in every season of it, or null for a
+     * token that is its owner everywhere. Any season's row may stand here.
+     */
+    leagueId: integer().references((): AnyPgColumn => leagues.id, { onDelete: "cascade" }),
     createdAt: createdAt(),
     /** Written every few minutes at most, not with every request. */
     lastUsedAt: timestamp({ withTimezone: true }),

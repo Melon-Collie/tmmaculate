@@ -275,6 +275,11 @@ and `CONTRIBUTING.md` for conventions.
   tokens; the routes that look after tokens do so on purpose.
 - A read-only API token is refused by the request's method. A route that
   changes something on a GET would let one write.
+- A token made for one league is refused by the request's path
+  (`reaches` in `tokens.ts`): only `/api/v1/leagues/{id}` and below, and
+  `GET /api/v1/me`. A new route about a league that lives anywhere else is
+  closed to such a token, and one outside that says something about a
+  league must not be let through.
 - Better Auth skips its origin and CSRF checks when `NODE_ENV` is `test`
   unless `disableOriginCheck: false` is set, which `auth.ts` does. Keep it.
 - A request that changes something and carries an `Origin` header not in

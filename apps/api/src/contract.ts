@@ -41,6 +41,11 @@ export interface ApiToken {
   /** What its owner calls it. */
   name: string;
   access: TokenAccess;
+  /**
+   * The one league it is good for, through all its seasons, or null for a
+   * token that is its owner in every league.
+   */
+  league: { id: number; name: string } | null;
   /** The token's last four characters, to tell one from another. */
   ending: string;
   createdAt: string;

@@ -184,7 +184,8 @@ Left for when they are needed:
 - Done: a reference to read in the app (`/reference`), drawn from the
   server's own OpenAPI document, with how a script signs in and two
   examples.
-- Left: tokens for one league only, and a longer guide.
+- Done: a token can be made for one league only.
+- Left: a longer guide.
 - Versioning and deprecation policy; webhooks.
 
 ## 7. Launch (started)

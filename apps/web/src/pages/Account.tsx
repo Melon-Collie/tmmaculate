@@ -274,6 +274,7 @@ const day = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", y
 const describeToken = (token: ApiToken) =>
   [
     token.access === "read" ? "Read only" : "Read and write",
+    token.league ? `${token.league.name} only` : "every league",
     `ends in ${token.ending}`,
     `made ${day.format(new Date(token.createdAt))}`,
     token.lastUsedAt ? `last used ${day.format(new Date(token.lastUsedAt))}` : "never used",
@@ -288,10 +289,23 @@ function Tokens() {
   const tokens = useQuery({ queryKey: ["tokens"], queryFn: api.tokens });
   const [name, setName] = useState("");
   const [access, setAccess] = useState<TokenAccess>("read");
+  // Which league a new token is for: "all", or a league's id.
+  const [reach, setReach] = useState("all");
+  const leagues = useQuery({ queryKey: ["leagues"], queryFn: api.leagues });
+  const reaches: Record<string, Option> = {
+    all: ["Every league you are in", "It is you everywhere, as you are when signed in."],
+  };
+  for (const league of leagues.data ?? []) {
+    if (league.ended) continue;
+    reaches[String(league.id)] = [
+      `${league.name} only`,
+      "It reaches that league and nothing else, through all its seasons.",
+    ];
+  }
   const [made, setMade] = useState<NewApiToken | null>(null);
   const changed = () => queryClient.invalidateQueries({ queryKey: ["tokens"] });
   const create = useMutation({
-    mutationFn: () => api.createToken(name.trim(), access),
+    mutationFn: () => api.createToken(name.trim(), access, reach === "all" ? null : Number(reach)),
     onSuccess: (token) => {
       setMade(token);
       setName("");
@@ -315,9 +329,9 @@ function Tokens() {
     <section>
       <h2>API tokens</h2>
       <p className="muted">
-        For a script or a bot of your own. Whatever sends a token is you, in every league you are
-        in, so keep it like a password. <Link to="/reference">What the API offers</Link>, with
-        examples.
+        For a script or a bot of your own. Whatever sends a token is you, in every league you are in
+        or in the one you choose, so keep it like a password.{" "}
+        <Link to="/reference">What the API offers</Link>, with examples.
       </p>
       {made ? (
         <div className="banner" role="status">
@@ -376,6 +390,9 @@ function Tokens() {
           options={ACCESS_LABELS}
           onChange={setAccess}
         />
+        {Object.keys(reaches).length > 1 ? (
+          <Choice label="Where it works" value={reach} options={reaches} onChange={setReach} />
+        ) : null}
         <ErrorNote error={create.error} />
         <button className="button primary" type="submit" disabled={create.isPending}>
           Make a token

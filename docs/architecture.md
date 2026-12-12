@@ -80,8 +80,11 @@ browser ──▶ app container ──▶ Postgres
 - **A script signs in with an API token** (`apps/api/src/tokens.ts`). A
   person makes one on their account page, names it, and chooses whether it
   can only read or can also write. Sent as `Authorization: Bearer tmm_...`,
-  it makes the request its owner's, in every league they are in; there are
-  no tokens for one league or one kind of thing yet. A read-only token is
+  it makes the request its owner's, in every league they are in. One can
+  instead be made for a single league: it is then refused every path but
+  that league's (`/leagues/{id}` and below, in any of the league's seasons)
+  and `GET /me`, by the path alone, before any route runs. There are no
+  tokens for one kind of thing yet. A read-only token is
   refused every request but a GET. The token is 32 random bytes, shown once;
   the database keeps its SHA-256 and its last four characters. An account
   keeps ten, and revoking one signs out whatever uses it at once.

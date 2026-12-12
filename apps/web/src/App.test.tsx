@@ -257,6 +257,7 @@ function open(path: string, given: Record<string, Answer>) {
   const answers: Record<string, Answer> = {
     "GET /api/v1/instance": () => Response.json({ emailEnabled: true }),
     "GET /api/v1/me/tokens": () => Response.json([]),
+    "GET /api/v1/leagues": () => Response.json({ leagues: [] }),
     "GET /api/v1/me/emails": () =>
       Response.json({ onTheClock: true, tradeOffer: true, claimsSettled: true }),
     "GET /api/v1/leagues/7/scores": () => Response.json(SCORES),
@@ -1271,6 +1272,7 @@ describe("your account", () => {
       id: 1,
       name: "Standings script",
       access: "read",
+      league: null,
       ending: "x7Qa",
       createdAt: "2026-12-01T12:00:00.000Z",
       lastUsedAt: "2026-12-06T12:00:00.000Z",
@@ -1279,6 +1281,7 @@ describe("your account", () => {
       id: 2,
       name: "Discord bot",
       access: "write",
+      league: { id: 7, name: "Sunday League" },
       ending: "9fZk",
       createdAt: "2026-12-07T12:00:00.000Z",
       lastUsedAt: null,
@@ -1288,6 +1291,7 @@ describe("your account", () => {
     const { sent, user } = open("/account", {
       "GET /api/v1/me": () => Response.json(ANA),
       "GET /api/v1/me/tokens": () => Response.json(tokens),
+      "GET /api/v1/leagues": () => Response.json({ leagues: [SUMMARY] }),
       "POST /api/v1/me/tokens": () => {
         tokens = [kept, fresh];
         return Response.json({ ...fresh, token: "tmm_made-up-token-9fZk" }, { status: 201 });
@@ -1300,22 +1304,26 @@ describe("your account", () => {
 
     const list = await screen.findByRole("list", { name: "Your API tokens" });
     expect(within(list).getAllByRole("listitem")[0]?.textContent).toContain(
-      "Standings scriptRead only · ends in x7Qa · made Dec 1, 2026 · last used Dec 6, 2026",
+      "Standings scriptRead only · every league · ends in x7Qa · made Dec 1, 2026 · last used Dec 6, 2026",
     );
     expect(screen.queryByText(/^tmm_/)).toBeNull();
 
     await user.type(screen.getByLabelText(/Name for a new token/), "Discord bot");
     await user.selectOptions(screen.getByLabelText("What it can do"), "write");
+    await user.selectOptions(await screen.findByLabelText("Where it works"), "7");
     await user.click(screen.getByRole("button", { name: "Make a token" }));
 
     expect(await screen.findByText("tmm_made-up-token-9fZk")).toBeDefined();
     expect(screen.getByRole("status").textContent).toContain("it is not shown again");
     expect(sent).toEqual([
-      { request: "POST /api/v1/me/tokens", body: { name: "Discord bot", access: "write" } },
+      {
+        request: "POST /api/v1/me/tokens",
+        body: { name: "Discord bot", access: "write", leagueId: 7 },
+      },
     ]);
     await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(2));
     expect(within(list).getAllByRole("listitem")[1]?.textContent).toContain(
-      "Discord botRead and write · ends in 9fZk · made Dec 7, 2026 · never used",
+      "Discord botRead and write · Sunday League only · ends in 9fZk · made Dec 7, 2026 · never used",
     );
 
     await user.click(screen.getByRole("button", { name: "Revoke Standings script" }));

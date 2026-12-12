@@ -169,6 +169,13 @@
       "when": 1797119262174,
       "tag": "0023_edited",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797119492860,
+      "tag": "0024_league_token",
+      "breakpoints": true
     }
   ]
 }

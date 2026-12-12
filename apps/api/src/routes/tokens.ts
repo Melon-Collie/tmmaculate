@@ -20,6 +20,10 @@ const TokenSchema = z
     id: z.number().int(),
     name: z.string().openapi({ description: "What its owner calls it." }),
     access: AccessSchema,
+    league: z.object({ id: z.number().int(), name: z.string() }).nullable().openapi({
+      description:
+        "The one league it is good for, through all its seasons. Null for a token that is its owner in every league.",
+    }),
     ending: z.string().openapi({
       description: "The token's last four characters, to tell one from another.",
     }),
@@ -52,7 +56,7 @@ export function registerTokenRoutes(app: OpenAPIHono<AppEnv>, { getUser, tokens 
   app.openAPIRegistry.registerComponent("securitySchemes", "token", {
     type: "http",
     scheme: "bearer",
-    description: `An API token, made on the account page and sent as \`Authorization: Bearer tmm_...\`. The request is then its owner's. A token made to read only is refused anything but GET. One token may make ${REQUESTS_A_MINUTE} requests a minute.`,
+    description: `An API token, made on the account page and sent as \`Authorization: Bearer tmm_...\`. The request is then its owner's. A token made to read only is refused anything but GET, and one made for a single league anything outside it. One token may make ${REQUESTS_A_MINUTE} requests a minute.`,
   });
 
   /**
@@ -104,6 +108,10 @@ export function registerTokenRoutes(app: OpenAPIHono<AppEnv>, { getUser, tokens 
           z.object({
             name: z.string().trim().min(1).max(MAX_TOKEN_NAME).openapi({ example: "Discord bot" }),
             access: AccessSchema,
+            leagueId: z.number().int().positive().nullable().optional().openapi({
+              description:
+                "A league you are in, to make a token good for that league only: it reaches nothing but `/leagues/{leagueId}` and below, in any of the league's seasons, and `GET /me`. Left out, the token is you everywhere.",
+            }),
           }),
         ),
       },
@@ -112,6 +120,7 @@ export function registerTokenRoutes(app: OpenAPIHono<AppEnv>, { getUser, tokens 
         400: invalid,
         401: unauthenticated,
         403: byToken,
+        404: errorResponse("You are in no such league."),
         409: errorResponse(`You already have ${MAX_TOKENS}.`),
       },
     }),

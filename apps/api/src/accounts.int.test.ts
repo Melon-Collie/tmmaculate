@@ -1226,6 +1226,63 @@ describe("API tokens", () => {
     expect((await ana.post("/api/v1/me/tokens", { name: "Bot", access: "all" })).status).toBe(400);
   });
 
+  it("can be made for one league, and then reach nothing outside it", async () => {
+    const ana = await signedUp("Ana");
+    const ben = await signedUp("Ben");
+    const league = await leagueOf(ana);
+    const other = await leagueOf(ana, { name: "Another" });
+    const later = await leagueOf(ana, { name: "Next year" });
+    const bens = await leagueOf(ben);
+    const path = (id: number) => `/api/v1/leagues/${id}`;
+
+    // Only for a league its owner is in.
+    const refused = await ana.post("/api/v1/me/tokens", {
+      name: "Bot",
+      access: "write",
+      leagueId: bens.id,
+    });
+    expect(refused.status).toBe(404);
+
+    const res = await ana.post("/api/v1/me/tokens", {
+      name: "Bot",
+      access: "write",
+      leagueId: league.id,
+    });
+    expect(res.status).toBe(201);
+    const token = (await res.json()) as NewApiToken;
+    expect(token.league).toEqual({ id: league.id, name: "Friday Night Hoops" });
+    expect(await listed(ana)).toMatchObject([{ league: { id: league.id } }]);
+    expect((await made(ana, "Everywhere", "read")).league).toBeNull();
+
+    const bot = script(token.token);
+    expect((await bot.get(path(league.id))).status).toBe(200);
+    expect((await bot.get(`${path(league.id)}/feed`)).status).toBe(200);
+    expect((await bot.post(`${path(league.id)}/feed/posts`, { body: "Hello" })).status).toBe(201);
+    expect((await bot.get("/api/v1/me")).status).toBe(200);
+    for (const outside of [
+      await bot.get(path(other.id)),
+      await bot.get(`${path(other.id)}/feed`),
+      await bot.get("/api/v1/leagues"),
+      await bot.post("/api/v1/leagues", { name: "Mine", teamName: "Bots" }),
+      await bot.get("/api/v1/me/emails"),
+    ]) {
+      expect(outside.status).toBe(403);
+      expect(await errorCode(outside)).toBe("forbidden");
+    }
+
+    // The league's other seasons are the same league.
+    expect((await bot.get(path(later.id))).status).toBe(403);
+    await db.execute(
+      sql`update leagues set previous_league_id = ${league.id} where id = ${later.id}`,
+    );
+    expect((await bot.get(path(later.id))).status).toBe(200);
+
+    // It goes with the league.
+    expect((await ana.delete(path(later.id))).status).toBe(204);
+    expect((await ana.delete(path(league.id))).status).toBe(204);
+    expect((await bot.get("/api/v1/me")).status).toBe(401);
+  });
+
   it("go when the account does, and are slowed down after 120 requests in a minute", async () => {
     let clock = new Date("2026-12-07T12:00:00Z");
     const timed = createApp({

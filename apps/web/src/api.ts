@@ -354,8 +354,9 @@ export const api = {
 
   me: () => request<Me>("GET", "/me"),
   tokens: () => request<ApiToken[]>("GET", "/me/tokens"),
-  createToken: (name: string, access: TokenAccess) =>
-    request<NewApiToken>("POST", "/me/tokens", { name, access }),
+  /** `leagueId` makes a token good for that league only; null for every league. */
+  createToken: (name: string, access: TokenAccess, leagueId: number | null) =>
+    request<NewApiToken>("POST", "/me/tokens", { name, access, leagueId }),
   revokeToken: (tokenId: number) => request<void>("DELETE", `/me/tokens/${tokenId}`),
   emailChoices: () => request<EmailChoices>("GET", "/me/emails"),
   setEmailChoices: (changes: Partial<EmailChoices>) =>

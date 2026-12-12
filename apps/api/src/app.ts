@@ -243,6 +243,18 @@ export function createApp({
         403,
       );
     }
+    if (
+      token.leagueId !== null &&
+      !(await tokens.reaches(token.leagueId, c.req.method, c.req.path))
+    ) {
+      return c.json(
+        errorBody(
+          "forbidden",
+          "This API token is good for one league only, and this is outside it.",
+        ),
+        403,
+      );
+    }
     c.set("tokenUser", token.user);
     return next();
   });
