@@ -389,6 +389,9 @@ export const api = {
   /** The first round's order. Without one, a new order is drawn. */
   setDraftOrder: (leagueId: number, teamIds?: number[]) =>
     request<LeagueDraft>("PUT", `/leagues/${leagueId}/draft/order`, { teamIds }),
+  /** The reverse of how last season ended: whoever finished last picks first. */
+  orderDraftByLastSeason: (leagueId: number) =>
+    request<LeagueDraft>("PUT", `/leagues/${leagueId}/draft/order`, { by: "last_season" }),
   runDraft: (leagueId: number, action: "start" | "pause" | "resume") =>
     request<LeagueDraft>("POST", `/leagues/${leagueId}/draft/${action}`),
   /** Drafts a player with the pick that is up, which the caller names so a late click cannot spend a later one. */

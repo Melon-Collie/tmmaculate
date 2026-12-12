@@ -145,7 +145,8 @@ Left for when they are needed:
   settings, teams and owners; the old one stays as read-only history.
 - Done: picks of next season's draft can be traded ahead of time and follow
   the league into it.
-- Left: records across seasons, and a draft order from last season's finish.
+- Done: a draft order from last season's finish, worst first.
+- Left: records across seasons.
 
 ## 5b. League feed (started)
 

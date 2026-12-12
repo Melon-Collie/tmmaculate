@@ -3427,6 +3427,8 @@ describe("the draft", () => {
         /1\. Bricklayers.*2\. Airballs/,
       ),
     );
+    // A league in its first season has no finish to order by.
+    expect(screen.queryByRole("button", { name: "Order by last season's finish" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Draw the order again" }));
     expect(screen.queryByRole("button", { name: "Auto-pick for Airballs" })).toBeNull();
     await actAsCommissioner(user, "Pick and set auto-pick for other teams");

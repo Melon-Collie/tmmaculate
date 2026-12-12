@@ -279,6 +279,10 @@ function Order({
 }) {
   const { draft, canEdit, myTeamId, keepers: limit } = state;
   const acting = useActing(leagueId);
+  const league = useLeague(leagueId).data;
+  // Only the seasons the commissioner had a team in are known here; the
+  // server says so when there is nothing to go by.
+  const hasLastSeason = league?.seasons.some((one) => one.season < league.season) ?? false;
   const arranging = canEdit && draft.status === "setup";
   /** "Keeps Ace Guard, Di Guard", or what happens when a team has not chosen. */
   const keeping = (entry: Draft["teams"][number]) => {
@@ -380,6 +384,16 @@ function Order({
           >
             Draw the order again
           </button>
+          {hasLastSeason ? (
+            <button
+              className="button"
+              type="button"
+              disabled={change.isPending}
+              onClick={() => change.mutate(() => api.orderDraftByLastSeason(leagueId))}
+            >
+              Order by last season's finish
+            </button>
+          ) : null}
         </p>
       ) : null}
     </section>

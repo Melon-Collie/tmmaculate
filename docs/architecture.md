@@ -339,8 +339,13 @@ browser ──▶ app container ──▶ Postgres
   the one before it again, which is how starting a season is undone.
 - **A league's `seasons`** are the ones the person asking has a team in, so
   someone who joined this year is not shown last year's.
-- **Not built yet:** standings and records across seasons, and ordering a
-  draft by last season's finish.
+- **How a season ended** is worked out by `leagues/finish.ts`: the playoffs
+  place the teams that were in them (the final's winner and loser, the game
+  for third place, then whoever went out later before whoever went out
+  sooner) and the regular season's table places the rest. A draft's order
+  can be set from it (`by: "last_season"`): the reverse of last season's
+  places, with a team that is new after the others.
+- **Not built yet:** standings and records across seasons.
 
 ## Trades
 
@@ -739,8 +744,9 @@ winning it and the score each is on course for. The rules are in
   fewer than four teams there is no such game.
 - **The standings stay the regular season's.** Playoff games do not count in
   them.
-- **Not built yet:** two-week rounds, a consolation bracket, and placing
-  every team.
+- **Not built yet:** two-week rounds and a consolation bracket. Teams that
+  went out in the same round are placed by the regular season's table
+  (`leagues/finish.ts`), not by a game.
 
 ## Feed
 

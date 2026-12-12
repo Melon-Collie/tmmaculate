@@ -267,12 +267,17 @@ export function registerDraftRoutes(app: OpenAPIHono<AppEnv>, { getUser, draft }
       tags: ["draft"],
       summary: "Set or redraw the order",
       description:
-        "Commissioner only, until the draft starts. Give every team once, in the order they pick in the first round, or leave `teamIds` out to draw a new random order.",
+        'Commissioner only, until the draft starts. Give every team once, in the order they pick in the first round, or leave `teamIds` out to draw a new random order. With `by` set to "last_season" the order is the reverse of how last season ended, the playoffs first and the standings after them: the team that finished last picks first. A team that is new picks after the others.',
       security: signedIn,
       middleware: [requireUser] as const,
       request: {
         params: z.object({ leagueId }),
-        body: body(z.object({ teamIds: z.array(z.number().int().positive()).max(100).optional() })),
+        body: body(
+          z.object({
+            teamIds: z.array(z.number().int().positive()).max(100).optional(),
+            by: z.enum(["last_season"]).optional(),
+          }),
+        ),
       },
       responses: {
         ...draftBody,
@@ -280,7 +285,9 @@ export function registerDraftRoutes(app: OpenAPIHono<AppEnv>, { getUser, draft }
         401: unauthenticated,
         403: notCommissioner,
         404: errorResponse("No such league, or it has no draft."),
-        409: errorResponse("The draft has started, or the order does not name every team once."),
+        409: errorResponse(
+          "The draft has started, the order does not name every team once, or there is no last season to go by.",
+        ),
       },
     }),
     async (c) =>
@@ -289,6 +296,7 @@ export function registerDraftRoutes(app: OpenAPIHono<AppEnv>, { getUser, draft }
           c.get("user"),
           c.req.valid("param").leagueId,
           c.req.valid("json").teamIds,
+          c.req.valid("json").by,
         ),
         200,
       ),

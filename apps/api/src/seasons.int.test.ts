@@ -682,3 +682,42 @@ describe("a draft with keepers", () => {
     expect(namesOf(await rosterOf(ana, league.id, teamIds[2]))).toEqual(["Cy Center"]);
   });
 });
+
+describe("the draft order from last season", () => {
+  it("is the reverse of how it ended, with a new team after the rest", async () => {
+    const { ana, ben, league, base } = await made();
+    await draftOf(ana.put(`${base}/draft`, {}));
+    const none = await ana.put(`${base}/draft/order`, { by: "last_season" });
+    expect(none.status).toBe(409);
+    expect((await errorOf(none)).message).toBe(
+      "There is no last season to go by: this league has none, or no week of it was played.",
+    );
+    expect((await ana.delete(`${base}/draft`)).status).toBe(200);
+
+    // Nobody scores, so every game is level: the table goes by name, and
+    // the final between Ana and Ben goes to Ana as the better seed.
+    const scheduled = await ana.post(`${base}/schedule`, {
+      firstWeek: "2026-11-30",
+      weeks: 2,
+      playoffTeams: 2,
+    });
+    expect(scheduled.status).toBe(201);
+    at("2026-12-21T17:00:00Z");
+    const next = await nextSeason(ana, league.id);
+    const dee = await signedUp("Dee");
+    const joined = await dee.post(`/api/v1/invites/${next.league.inviteCode}/join`, {
+      teamName: "Team Dee",
+    });
+    expect(joined.status).toBe(201);
+
+    await draftOf(ana.put(`${next.base}/draft`, {}));
+    expect((await ben.put(`${next.base}/draft/order`, { by: "last_season" })).status).toBe(403);
+    const ordered = await draftOf(ana.put(`${next.base}/draft/order`, { by: "last_season" }));
+    expect(ordered.teams.map((entry) => entry.team.name)).toEqual([
+      "Team Cat",
+      "Team Ben",
+      "Team Ana",
+      "Team Dee",
+    ]);
+  });
+});
