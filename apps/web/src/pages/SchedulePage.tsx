@@ -20,6 +20,29 @@ const usualPlayoffTeams = (teams: number) =>
 
 const STATE_WORDS = { upcoming: "", open: " · this week", final: " · final" };
 
+const times = (count: number) => `${count} ${count === 1 ? "week" : "weeks"}`;
+
+/**
+ * What a season of this length does to the byes of an odd number of teams:
+ * one team sits out each week, so they come out equal only when the weeks
+ * are a multiple of the teams. Empty when nobody sits out.
+ */
+export function byeNote(teams: number, weeks: number, maxWeeks: number): string {
+  if (teams < 2 || teams % 2 === 0 || !Number.isInteger(weeks) || weeks < 1) return "";
+  const each = Math.floor(weeks / teams);
+  const more = weeks % teams;
+  if (more === 0) return ` Every team sits out ${times(each)}.`;
+  const equal = [each * teams, (each + 1) * teams]
+    .filter((length) => length >= 1 && length <= maxWeeks)
+    .join(" or ");
+  const rest = teams - more;
+  const uneven =
+    each === 0
+      ? `${more} ${more === 1 ? "team sits" : "teams sit"} out a week and the other ${rest} never ${rest === 1 ? "does" : "do"}`
+      : `${more} ${more === 1 ? "team sits" : "teams sit"} out ${times(each + 1)} and the other ${rest} only ${each}`;
+  return ` Over ${times(weeks)}, ${uneven}${equal ? `; ${equal} weeks would make it the same for everyone` : ""}.`;
+}
+
 /** The commissioner's form for making the schedule. */
 function NewSchedule({ league, currentWeek }: { league: League; currentWeek: string }) {
   const queryClient = useQueryClient();
@@ -99,7 +122,7 @@ function NewSchedule({ league, currentWeek }: { league: League; currentWeek: str
         required
         value={weeks}
         onChange={(event) => setWeeks(event.target.value)}
-        hint={`With ${teams} teams, everyone plays everyone else once every ${round} ${round === 1 ? "week" : "weeks"}.`}
+        hint={`With ${teams} teams, everyone plays everyone else once every ${times(round)}.${byeNote(teams, Number(weeks), MAX_WEEKS)}`}
       />
       <Choice
         label="Playoffs"
