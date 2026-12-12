@@ -156,11 +156,15 @@ describe("sending notices", () => {
       onTheClock: true,
       tradeOffer: true,
       claimsSettled: true,
+      tradeNews: true,
+      comments: true,
     });
     expect(await settings.set({ id: BEN }, { tradeOffer: false })).toEqual({
       onTheClock: true,
       tradeOffer: false,
       claimsSettled: true,
+      tradeNews: true,
+      comments: true,
     });
     later(60);
     await offer();
@@ -169,6 +173,8 @@ describe("sending notices", () => {
       onTheClock: false,
       tradeOffer: true,
       claimsSettled: true,
+      tradeNews: true,
+      comments: true,
     });
     later(60);
     await offer();

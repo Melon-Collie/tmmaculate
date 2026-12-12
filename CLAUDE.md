@@ -148,6 +148,9 @@ and `CONTRIBUTING.md` for conventions.
   pick does not: starting a draft calls `clearWaivers`). A claim made on
   the stroke of a run waits for the next one (`runAfter`). The hour of a
   run is the league's (`leagues.waiver_hour`), so the run functions take it.
+- A trade ends through `close` in `trading.ts` (or `voidOpenTrades`), which
+  also decides who is emailed about it. Ending one with an update of your
+  own tells nobody, and leaves the feed behind.
 - The feed is rows, not a query over what happened. Whatever records an add,
   a drop or a claim gives the move a `moveItem` (a claim and its drop share
   one; a trade's moves have none), accepting a trade calls `tradeAgreed`,

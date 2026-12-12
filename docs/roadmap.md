@@ -116,7 +116,8 @@ Left for when they are needed:
 - Done: an email when a waiver run settles your claims, saying whom you got.
 - Done: the hour of the daily run is the league's to choose.
 - Done: the commissioner setting the waiver order or a team's budget by hand.
-- Done: an email when your team gets a trade offer.
+- Done: an email when your team gets a trade offer, and when a trade of
+  yours is answered, goes through or is stopped.
 - Done: a trade deadline, a day the league sets.
 - Done: counter-offers, which decline the offer they answer.
 
@@ -160,9 +161,8 @@ Left for when they are needed:
 - Done: the wrap-up also has the game of the week and the closest matchup,
   and the standings add up the points each team has left on the table.
 - Left: replies to a comment, editing, mentions and pictures.
-- Left: an email or a notification when someone comments on your move or
-  answers you. (The way to send one is there now: see "Notices" in the
-  architecture.)
+- Done: an email when someone comments on your post.
+- Left: word of a comment on your move, or of an answer to your comment.
 
 ## 5c. Live updates (started)
 

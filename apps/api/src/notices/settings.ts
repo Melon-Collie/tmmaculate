@@ -5,7 +5,13 @@ import type { EmailChoices } from "../contract.ts";
 import type { Db } from "../db/client.ts";
 import { emailSettings } from "../db/schema.ts";
 
-const ALL_ON: EmailChoices = { onTheClock: true, tradeOffer: true, claimsSettled: true };
+const ALL_ON: EmailChoices = {
+  onTheClock: true,
+  tradeOffer: true,
+  claimsSettled: true,
+  tradeNews: true,
+  comments: true,
+};
 
 export type EmailSettingsService = ReturnType<typeof createEmailSettingsService>;
 
@@ -13,8 +19,8 @@ export function createEmailSettingsService(db: Db, now: () => Date = () => new D
   async function get(user: Pick<SessionUser, "id">): Promise<EmailChoices> {
     const [row] = await db.select().from(emailSettings).where(eq(emailSettings.userId, user.id));
     if (!row) return ALL_ON;
-    const { onTheClock, tradeOffer, claimsSettled } = row;
-    return { onTheClock, tradeOffer, claimsSettled };
+    const { onTheClock, tradeOffer, claimsSettled, tradeNews, comments } = row;
+    return { onTheClock, tradeOffer, claimsSettled, tradeNews, comments };
   }
 
   return {
@@ -30,6 +36,8 @@ export function createEmailSettingsService(db: Db, now: () => Date = () => new D
         onTheClock: changes.onTheClock ?? before.onTheClock,
         tradeOffer: changes.tradeOffer ?? before.tradeOffer,
         claimsSettled: changes.claimsSettled ?? before.claimsSettled,
+        tradeNews: changes.tradeNews ?? before.tradeNews,
+        comments: changes.comments ?? before.comments,
       };
       const row = { ...choices, updatedAt: now() };
       await db

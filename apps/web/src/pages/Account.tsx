@@ -219,6 +219,8 @@ const EMAILS: [keyof EmailChoices, string][] = [
   ["onTheClock", "When it is my pick in a draft that gives ten minutes or more for one"],
   ["tradeOffer", "When another team offers mine a trade"],
   ["claimsSettled", "When my waiver claims are settled"],
+  ["tradeNews", "When a trade of mine is answered, goes through or is stopped"],
+  ["comments", "When someone comments on a post of mine"],
 ];
 
 /**

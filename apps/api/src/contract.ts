@@ -64,6 +64,10 @@ export interface EmailChoices {
   tradeOffer: boolean;
   /** When a waiver run settles claims of theirs. */
   claimsSettled: boolean;
+  /** When a trade of theirs is answered, goes through or is stopped. */
+  tradeNews: boolean;
+  /** When someone comments on a post of theirs. */
+  comments: boolean;
 }
 
 /** The signed-in person. */

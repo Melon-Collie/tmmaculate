@@ -18,6 +18,7 @@ import {
   tradeItems,
   trades,
 } from "../db/schema.ts";
+import { tradeNews } from "../notices/notices.ts";
 import { draftOf, keepersOpen } from "./drafting.ts";
 import { tradesEnded } from "./feeditems.ts";
 import { putOnWaivers } from "./waiverwire.ts";
@@ -191,15 +192,62 @@ export function tooMany(
 export const itemsOf = (tx: Pick<Tx, "select">, tradeId: number) =>
   tx.select().from(tradeItems).where(eq(tradeItems.tradeId, tradeId)).orderBy(asc(tradeItems.id));
 
+/**
+ * Ends a trade and sends word of it. An offer that is declined is news for
+ * the team that made it; one that is withdrawn, or void before anyone agreed
+ * to it, is news for nobody. A trade both teams agreed on is news for both
+ * when it ends, unless it went through the moment it was accepted: then
+ * whoever accepted it knows. `quietly` is for an offer declined by a
+ * counter-offer, which is news enough.
+ */
 async function close(
   tx: Tx,
   tradeId: number,
-  status: TradeStatus,
+  status: Exclude<TradeStatus, "proposed" | "accepted">,
   at: Date,
   reason: string | null = null,
+  quietly = false,
 ) {
+  const [before] = await tx.select().from(trades).where(eq(trades.id, tradeId));
   await tx.update(trades).set({ status, closedAt: at, reason }).where(eq(trades.id, tradeId));
   await tradesEnded(tx, [tradeId], at);
+  if (!before || quietly || status === "withdrawn") return;
+  await tellOfTrades(tx, [before], status, at);
+}
+
+/** Tells the owners of these trades' teams what became of them, as `close` describes. */
+async function tellOfTrades(
+  tx: Tx,
+  ended: readonly TradeRow[],
+  what: Exclude<TradeStatus, "proposed" | "accepted" | "withdrawn">,
+  at: Date,
+): Promise<void> {
+  if (ended.length === 0) return;
+  const owners = await tx
+    .select({ id: fantasyTeams.id, ownerId: fantasyTeams.ownerId })
+    .from(fantasyTeams)
+    .where(
+      inArray(
+        fantasyTeams.id,
+        ended.flatMap((trade) => [trade.fromTeamId, trade.toTeamId]),
+      ),
+    );
+  const ownerOf = new Map(owners.map((team) => [team.id, team.ownerId]));
+  for (const trade of ended) {
+    const agreed = trade.status === "accepted";
+    const atOnce = what === "completed" && trade.review === "none";
+    const teams =
+      what === "declined" || atOnce
+        ? [trade.fromTeamId]
+        : agreed
+          ? [trade.fromTeamId, trade.toTeamId]
+          : [];
+    for (const teamId of teams) {
+      const userId = ownerOf.get(teamId);
+      if (userId === undefined) continue;
+      await tradeNews(tx, { leagueId: trade.leagueId, userId, tradeId: trade.id, what, at });
+    }
+  }
 }
 
 /** Ends a trade that can no longer be carried out, saying why. */
@@ -211,7 +259,8 @@ export const endTrade = (
   tradeId: number,
   status: "declined" | "withdrawn" | "rejected" | "vetoed",
   at: Date,
-) => close(tx, tradeId, status, at);
+  quietly = false,
+) => close(tx, tradeId, status, at, null, quietly);
 
 /** Ends every trade of the league that has not gone through. */
 export async function voidOpenTrades(
@@ -220,6 +269,10 @@ export async function voidOpenTrades(
   reason: string,
   at: Date,
 ): Promise<void> {
+  const open = await tx
+    .select()
+    .from(trades)
+    .where(and(eq(trades.leagueId, leagueId), inArray(trades.status, OPEN_STATES)));
   const ended = await tx
     .update(trades)
     .set({ status: "void", closedAt: at, reason })
@@ -230,6 +283,7 @@ export async function voidOpenTrades(
     ended.map((trade) => trade.id),
     at,
   );
+  await tellOfTrades(tx, open, "void", at);
 }
 
 /**

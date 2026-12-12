@@ -26,6 +26,13 @@ const choices = {
   claimsSettled: z.boolean().openapi({
     description: "When a waiver run settles claims of yours: whom you got and whom you did not.",
   }),
+  tradeNews: z.boolean().openapi({
+    description:
+      "When the other team answers an offer of yours, and when a trade your team agreed on goes through or is stopped. Not sent for what you did yourself.",
+  }),
+  comments: z.boolean().openapi({
+    description: "When someone else comments on a post you wrote in a league's feed.",
+  }),
 };
 
 const EmailChoicesSchema = z.object(choices).openapi("EmailChoices", {

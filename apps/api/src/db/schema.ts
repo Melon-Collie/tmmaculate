@@ -1194,7 +1194,13 @@ export const feedReactions = pgTable(
 
 // Telling people what happened while they were away (see ../notices/).
 
-export const noticeKind = pgEnum("notice_kind", ["on_the_clock", "trade_offer", "claims_settled"]);
+export const noticeKind = pgEnum("notice_kind", [
+  "on_the_clock",
+  "trade_offer",
+  "claims_settled",
+  "trade_news",
+  "comment",
+]);
 
 /** What a notice says beyond its kind. Nothing in it is something a user typed. */
 export type NoticeData =
@@ -1202,7 +1208,12 @@ export type NoticeData =
   | { seconds: number }
   /** The players a team's claims got, and the ones they did not, by name. */
   | { won: string[]; lost: string[] }
+  /** What became of a trade: the state it is in now. */
+  | { what: TradeNews }
   | Record<string, never>;
+
+/** The turns of a trade its teams are told of. */
+export type TradeNews = "accepted" | "completed" | "declined" | "rejected" | "vetoed" | "void";
 
 /**
  * Something to tell one person about one league, by email. It is written in
@@ -1252,5 +1263,7 @@ export const emailSettings = pgTable("email_settings", {
   onTheClock: boolean().notNull().default(true),
   tradeOffer: boolean().notNull().default(true),
   claimsSettled: boolean().notNull().default(true),
+  tradeNews: boolean().notNull().default(true),
+  comments: boolean().notNull().default(true),
   updatedAt: updatedAt(),
 });

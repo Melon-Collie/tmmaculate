@@ -38,6 +38,7 @@ import {
   users,
 } from "../db/schema.ts";
 import { leagueChanged } from "../live/signal.ts";
+import { commented } from "../notices/notices.ts";
 import { LeagueError, requireMember, seasonOver, type Viewer } from "./access.ts";
 import { roundsFor } from "./bracket.ts";
 import { settle } from "./closing.ts";
@@ -627,7 +628,7 @@ export function createFeedService(db: Db, now: () => Date = () => new Date()) {
       body: string,
     ): Promise<FeedItem> {
       const { league } = await forWriting(leagueId, viewer);
-      await itemRow(leagueId, itemId);
+      const item = await itemRow(leagueId, itemId);
       const written = await db.$count(feedComments, eq(feedComments.itemId, itemId));
       if (written >= MAX_COMMENTS) {
         throw new LeagueError(
@@ -635,7 +636,15 @@ export function createFeedService(db: Db, now: () => Date = () => new Date()) {
           `This already has ${MAX_COMMENTS} comments, the most one item takes.`,
         );
       }
-      await db.insert(feedComments).values({ itemId, authorId: viewer.id, body, createdAt: now() });
+      const at = now();
+      const [comment] = await db
+        .insert(feedComments)
+        .values({ itemId, authorId: viewer.id, body, createdAt: at })
+        .returning({ id: feedComments.id });
+      // Whoever wrote the post hears of what others say under it.
+      if (comment && item.authorId !== null && item.authorId !== viewer.id) {
+        await commented(db, { leagueId, userId: item.authorId, commentId: comment.id, at });
+      }
       await changed(leagueId);
       return whole(league, viewer, itemId);
     },

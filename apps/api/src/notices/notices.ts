@@ -1,13 +1,14 @@
 // Writing down what to tell someone who may not be looking: that it is
-// their pick, that their team got an offer, that their claims were settled.
+// their pick, that their team got an offer or what became of one, that
+// their claims were settled, that someone answered what they wrote.
 // Whatever makes the thing happen calls one of these in the same
 // transaction, so a notice exists exactly when the thing did. Sending them
 // is in delivery.ts.
 //
 // This imports nothing but the schema, so anything can call it.
 import { sql } from "drizzle-orm";
-import type { Tx } from "../db/client.ts";
-import { type NoticeData, notices } from "../db/schema.ts";
+import type { Db, Tx } from "../db/client.ts";
+import { type NoticeData, notices, type TradeNews } from "../db/schema.ts";
 
 /** The NOTIFY channel that says a notice is waiting. It carries nothing else. */
 export const NOTICE_CHANNEL = "tmmaculate_notices";
@@ -25,7 +26,7 @@ type Kind = (typeof notices.$inferInsert)["kind"];
 
 /** Writes a notice, unless the same thing has been told before. */
 async function tell(
-  tx: Tx,
+  tx: Db | Tx,
   notice: {
     kind: Kind;
     leagueId: number;
@@ -104,5 +105,40 @@ export async function claimsSettled(
     data: { won: to.won, lost: to.lost },
     at: to.run,
     expiresAt: new Date(to.run.getTime() + 24 * HOUR),
+  });
+}
+
+/**
+ * What became of a trade, for one of the people in it: the other team
+ * agreed or said no, or the trade went through or was stopped. Each turn is
+ * told once to each of them.
+ */
+export async function tradeNews(
+  tx: Tx,
+  to: { leagueId: number; userId: string; tradeId: number; what: TradeNews; at: Date },
+): Promise<void> {
+  await tell(tx, {
+    kind: "trade_news",
+    leagueId: to.leagueId,
+    userId: to.userId,
+    key: `trade:${to.tradeId}:${to.what}:${to.userId}`,
+    data: { what: to.what },
+    at: to.at,
+    expiresAt: new Date(to.at.getTime() + 72 * HOUR),
+  });
+}
+
+/** Someone wrote a comment under a post of this person's. */
+export async function commented(
+  tx: Db | Tx,
+  to: { leagueId: number; userId: string; commentId: number; at: Date },
+): Promise<void> {
+  await tell(tx, {
+    kind: "comment",
+    leagueId: to.leagueId,
+    userId: to.userId,
+    key: `comment:${to.commentId}`,
+    at: to.at,
+    expiresAt: new Date(to.at.getTime() + 24 * HOUR),
   });
 }

@@ -4,9 +4,11 @@ import { loadEnv } from "../env.ts";
 import { chooseMailer, createOutbox, createSmtpMailer, type EmailMessage } from "./index.ts";
 import {
   claimsSettledEmail,
+  commentEmail,
   onTheClockEmail,
   passwordResetEmail,
   roughly,
+  tradeNewsEmail,
   tradeOfferEmail,
   verificationEmail,
 } from "./messages.ts";
@@ -263,6 +265,21 @@ describe("the emails about a league", () => {
       "in a league at fantasy.example.com. It did not get Bo <b>Forward</b>.",
     );
     expect(none.html).toContain("Bo &lt;b&gt;Forward&lt;/b&gt;");
+  });
+
+  it("say what became of a trade, and that a post was answered", () => {
+    const trades = "https://fantasy.example.com/leagues/7/trades";
+    const gone = tradeNewsEmail(trades, "completed", settings);
+    expect(gone.subject).toBe("A trade went through");
+    expect(gone.text).toContain(
+      "There is news of a trade your team is in, in a league at fantasy.example.com. The trade has gone through, and the players and picks have moved:",
+    );
+    expect(tradeNewsEmail(trades, "declined", settings).subject).toBe("A trade offer was declined");
+    expect(tradeNewsEmail(trades, "vetoed", settings).text).toContain("voted the trade down");
+    const comment = commentEmail("https://fantasy.example.com/leagues/7/feed", settings);
+    expect(comment.subject).toBe("Someone commented on your post");
+    expect(comment.html).toContain('<a href="https://fantasy.example.com/leagues/7/feed">');
+    expect(comment.text).toContain(`To stop these emails, open ${settings}`);
   });
 });
 

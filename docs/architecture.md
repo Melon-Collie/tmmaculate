@@ -575,9 +575,15 @@ settled.
 - **Without a mail server** notices are still written and are dropped
   unsent, and the account page does not offer the choices. In development
   they are printed to the API's log like every other email.
-- **Not built yet:** notifications on a phone, word of a comment or of a
-  trade's outcome, and a link in the email that turns it off without
-  signing in.
+- **Two more kinds** tell of what others did: `trade_news`, to the team
+  that made an offer when it is declined or accepted, and to both teams
+  when a trade they agreed on goes through or is stopped (`close` in
+  `leagues/trading.ts` decides who is told; an offer withdrawn, or ended by
+  a counter-offer, is told to nobody), and `comment`, to whoever wrote a
+  post when someone else comments under it.
+- **Not built yet:** notifications on a phone, word of a comment under a
+  move or of an answer to a comment, and a link in the email that turns it
+  off without signing in.
 
 ## Lineups and weeks
 

@@ -155,6 +155,13 @@
       "when": 1797117824875,
       "tag": "0021_tiebreaker",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1797118616718,
+      "tag": "0022_news",
+      "breakpoints": true
     }
   ]
 }

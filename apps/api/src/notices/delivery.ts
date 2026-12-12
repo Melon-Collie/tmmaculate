@@ -7,7 +7,13 @@ import { and, asc, eq, gt, isNull, lt, lte } from "drizzle-orm";
 import type { Db } from "../db/client.ts";
 import { emailSettings, type NoticeData, notices, users } from "../db/schema.ts";
 import type { EmailMessage, Mailer } from "../email/mailer.ts";
-import { claimsSettledEmail, onTheClockEmail, tradeOfferEmail } from "../email/messages.ts";
+import {
+  claimsSettledEmail,
+  commentEmail,
+  onTheClockEmail,
+  tradeNewsEmail,
+  tradeOfferEmail,
+} from "../email/messages.ts";
 
 type NoticeRow = typeof notices.$inferSelect;
 type Settings = typeof emailSettings.$inferSelect;
@@ -44,6 +50,8 @@ const wanted = (kind: NoticeRow["kind"], settings: Settings | null): boolean => 
     on_the_clock: settings.onTheClock,
     trade_offer: settings.tradeOffer,
     claims_settled: settings.claimsSettled,
+    trade_news: settings.tradeNews,
+    comment: settings.comments,
   }[kind];
 };
 
@@ -67,6 +75,10 @@ export function emailOf(
         "lost" in data ? data.lost : [],
         settings,
       );
+    case "trade_news":
+      return tradeNewsEmail(`${league}/trades`, "what" in data ? data.what : "completed", settings);
+    case "comment":
+      return commentEmail(`${league}/feed`, settings);
   }
 }
 

@@ -29,7 +29,7 @@ import { createWaiverService } from "./leagues/waivers.ts";
 import { createLiveService } from "./live/index.ts";
 import { createEmailSettingsService } from "./notices/settings.ts";
 import { MIGRATIONS_DIR } from "./paths.ts";
-import { TEST_ORIGIN, testBrowser } from "./testing.ts";
+import { noticesOf, TEST_ORIGIN, testBrowser } from "./testing.ts";
 import { createTokenService } from "./tokens.ts";
 
 const database = createDb(loadEnv().DATABASE_URL);
@@ -366,6 +366,10 @@ describe("comments", () => {
       // The answer is the whole item, with every comment so far.
       expect(after.comments).toHaveLength(index + 1);
     }
+    // Ben hears of what the others wrote under his post, and not of his own.
+    expect((await noticesOf(db)).map((line) => line.split(" ").slice(0, 2).join(" "))).toEqual(
+      Array(4).fill("Ben: comment"),
+    );
 
     const [inFeed] = (await feedOf(cat, base)).items;
     expect(inFeed?.commentCount).toBe(5);

@@ -23,7 +23,7 @@ import {
   tradeVetoes,
 } from "../db/schema.ts";
 import { leagueChanged } from "../live/signal.ts";
-import { tradeOffered } from "../notices/notices.ts";
+import { tradeNews, tradeOffered } from "../notices/notices.ts";
 import {
   LeagueError,
   lockAsCommissioner,
@@ -384,7 +384,8 @@ export function createTradeService(db: Db, now: () => Date = () => new Date()) {
               "A counter-offer goes to the team that made your team the offer.",
             );
           }
-          await endTrade(tx, theirs.id, "declined", at);
+          // The counter-offer is their news; a second email would say less.
+          await endTrade(tx, theirs.id, "declined", at, true);
         }
 
         const give = offered(myTeamId, input.give);
@@ -497,6 +498,12 @@ export function createTradeService(db: Db, now: () => Date = () => new Date()) {
         await tx.update(trades).set(accepted).where(eq(trades.id, tradeId));
         await tradeAgreed(tx, leagueId, tradeId, at);
         if (review === "none") await carryOut(tx, league, { ...trade, ...accepted }, items, at);
+        else {
+          const from = teams.find((team) => team.id === trade.fromTeamId);
+          if (from) {
+            await tradeNews(tx, { leagueId, userId: from.ownerId, tradeId, what: "accepted", at });
+          }
+        }
         return tradeId;
       });
     },

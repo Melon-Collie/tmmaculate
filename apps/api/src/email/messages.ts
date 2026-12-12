@@ -85,6 +85,50 @@ export function tradeOfferEmail(link: string, settingsLink: string): Content {
   );
 }
 
+const TRADE_NEWS = {
+  accepted: [
+    "A trade was agreed on",
+    "The other team accepted. The trade now waits to be reviewed",
+  ],
+  completed: [
+    "A trade went through",
+    "The trade has gone through, and the players and picks have moved",
+  ],
+  declined: ["A trade offer was declined", "The other team declined your team's offer"],
+  rejected: ["A trade was rejected", "The commissioner rejected the trade"],
+  vetoed: ["A trade was voted down", "The league voted the trade down"],
+  void: ["A trade was called off", "The trade could no longer be carried out and was called off"],
+} as const;
+
+/** `link` opens the league's trades. `what` is the turn the trade took. */
+export function tradeNewsEmail(
+  link: string,
+  what: keyof typeof TRADE_NEWS,
+  settingsLink: string,
+): Content {
+  const site = new URL(link).host;
+  const [subject, news] = TRADE_NEWS[what];
+  return linkEmail(
+    subject,
+    `There is news of a trade your team is in, in a league at ${site}. ${news}:`,
+    "See the trade",
+    link,
+    turnOff(settingsLink),
+  );
+}
+
+/** `link` opens the league's feed. */
+export function commentEmail(link: string, settingsLink: string): Content {
+  const site = new URL(link).host;
+  return linkEmail(
+    "Someone commented on your post",
+    `Someone wrote a comment under a post of yours in a league at ${site}:`,
+    "Read it",
+    link,
+    turnOff(settingsLink),
+  );
+}
+
 /** `link` opens the league's waivers. `won` and `lost` are NBA players' names. */
 export function claimsSettledEmail(
   link: string,

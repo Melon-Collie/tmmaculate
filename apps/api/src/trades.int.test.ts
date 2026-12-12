@@ -1166,13 +1166,67 @@ describe("trading draft picks", () => {
 });
 
 describe("word of a trade", () => {
+  /** "Ana: completed" for news of a trade, "Ben: trade_offer" for an offer. */
+  const short = (line: string) => {
+    const [to = "", kind = ""] = line.split(" ");
+    if (kind !== "trade_news") return `${to} ${kind}`;
+    return `${to} ${(JSON.parse(line.slice(line.indexOf("{"))) as { what: string }).what}`;
+  };
+
   it("goes to the owner of the team an offer is made to", async () => {
-    const { ben, base, offer } = await made({}, [["Ace Guard"], ["Bo Forward"], []]);
+    const { ana, ben, base, offer } = await made({}, [["Ace Guard"], ["Bo Forward"], []]);
     const trade = await tradeOf(offer(["Ace Guard"], ["Bo Forward"]), 201);
     expect(await noticesOf(db)).toEqual([`Ben: trade_offer trade:${trade.id}`]);
-    // Answering it tells nobody anything by email.
+    // Saying no is news for the team that asked, and taking an offer back for nobody.
     await tradeOf(ben.post(`${base}/trades/${trade.id}/decline`));
-    expect(await noticesOf(db)).toEqual([`Ben: trade_offer trade:${trade.id}`]);
+    expect((await noticesOf(db)).map(short)).toEqual(["Ben: trade_offer", "Ana: declined"]);
+    const second = await tradeOf(offer(["Ace Guard"], ["Bo Forward"]), 201);
+    await tradeOf(ana.delete(`${base}/trades/${second.id}`));
+    expect(await noticesOf(db)).toHaveLength(3);
+  });
+
+  it("tells the team that asked when a trade goes through at once", async () => {
+    const { ben, base, offer } = await made({}, [["Ace Guard"], ["Bo Forward"], []]);
+    const trade = await tradeOf(offer(["Ace Guard"], ["Bo Forward"]), 201);
+    await tradeOf(ben.post(`${base}/trades/${trade.id}/accept`, {}));
+    expect((await noticesOf(db)).map(short)).toEqual(["Ben: trade_offer", "Ana: completed"]);
+  });
+
+  it("tells both teams how a review ended, and the one that asked that it began", async () => {
+    const { ana, ben, base, offer } = await made({ tradeReview: "commissioner" }, [
+      ["Ace Guard", "Di Guard"],
+      ["Bo Forward", "Ed Forward"],
+      [],
+    ]);
+    const first = await tradeOf(offer(["Ace Guard"], ["Bo Forward"]), 201);
+    await tradeOf(ben.post(`${base}/trades/${first.id}/accept`, {}));
+    await tradeOf(ana.post(`${base}/trades/${first.id}/reject`));
+    const second = await tradeOf(offer(["Di Guard"], ["Ed Forward"]), 201);
+    await tradeOf(ben.post(`${base}/trades/${second.id}/accept`, {}));
+    await tradeOf(ana.post(`${base}/trades/${second.id}/approve`));
+    expect((await noticesOf(db)).map(short)).toEqual([
+      "Ben: trade_offer",
+      "Ana: accepted",
+      "Ana: rejected",
+      "Ben: rejected",
+      "Ben: trade_offer",
+      "Ana: accepted",
+      "Ana: completed",
+      "Ben: completed",
+    ]);
+  });
+
+  it("says nothing more of an offer that is answered with another", async () => {
+    const { ben, base, anaTeam, offer } = await made({}, [["Ace Guard"], ["Bo Forward"], []]);
+    const trade = await tradeOf(offer(["Ace Guard"], ["Bo Forward"]), 201);
+    const counter = await ben.post(`${base}/trades`, {
+      toTeamId: anaTeam,
+      give: { playerIds: [idOf["Bo Forward"]] },
+      get: { playerIds: [idOf["Ace Guard"]] },
+      counterTo: trade.id,
+    });
+    expect(counter.status).toBe(201);
+    expect((await noticesOf(db)).map(short)).toEqual(["Ben: trade_offer", "Ana: trade_offer"]);
   });
 
   it("a trade the league let through is carried out with nobody there", async () => {
