@@ -381,6 +381,7 @@ export const sport = pgEnum("sport", ["nba"]);
  * rest of the league, which can vote it down.
  */
 export const tradeReview = pgEnum("trade_review", ["none", "commissioner", "league"]);
+export const tiebreaker = pgEnum("tiebreaker", ["points", "head_to_head"]);
 
 /**
  * How players nobody has are shared out when more than one team wants them:
@@ -427,6 +428,8 @@ export const leagues = pgTable("leagues", {
   endedAt: timestamp({ withTimezone: true }),
   /** How many players a team may keep going into a draft. 0 for a fresh draft every time. */
   keepers: integer().notNull().default(0),
+  /** What separates teams with the same record in the standings, before points. */
+  tiebreaker: tiebreaker().notNull().default("points"),
   tradeReview: tradeReview().notNull().default("none"),
   /** How long the league has to vote an accepted trade down, when it reviews them. */
   tradeReviewHours: integer().notNull().default(24),

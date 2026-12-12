@@ -6,6 +6,7 @@ import {
   type FreeAgentRule,
   type League,
   type LineupSlot,
+  type Tiebreaker,
   type TradeReview,
   type WaiverType,
 } from "../api.ts";
@@ -14,7 +15,7 @@ import { draftOf, problemIn, rulesOf, ScoringEditor } from "../scoring.tsx";
 import { seasonName } from "../seasons.ts";
 import { useMe } from "../session.ts";
 import { REVIEW_OPTIONS } from "../trades.tsx";
-import { Choice, ErrorNote, Field, LoadFailed, Loading } from "../ui.tsx";
+import { Choice, ErrorNote, Field, LoadFailed, Loading, type Option } from "../ui.tsx";
 import { FREE_AGENT_OPTIONS, hourName, WAIVER_OPTIONS } from "../waivers.tsx";
 import { useLeague } from "./LeaguePage.tsx";
 
@@ -139,6 +140,14 @@ function Handovers({ league }: { league: League }) {
   );
 }
 
+const TIEBREAKER_OPTIONS: Record<Tiebreaker, Option> = {
+  points: ["Points scored", "Of teams with the same record, the one that scored more is ahead."],
+  head_to_head: [
+    "Head to head",
+    "Of teams with the same record, the one that did better in their own games is ahead; then points scored.",
+  ],
+};
+
 function SettingsForm({ league }: { league: League }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -146,6 +155,7 @@ function SettingsForm({ league }: { league: League }) {
   const [maxTeams, setMaxTeams] = useState(String(league.maxTeams));
   const [rosterSize, setRosterSize] = useState(String(league.rosterSize));
   const [keepers, setKeepers] = useState(String(league.keepers));
+  const [tiebreaker, setTiebreaker] = useState<Tiebreaker>(league.tiebreaker);
   const [tradeReview, setTradeReview] = useState<TradeReview>(league.tradeReview);
   const [reviewHours, setReviewHours] = useState(String(league.tradeReviewHours));
   const [waivers, setWaivers] = useState<WaiverType>(league.waivers);
@@ -170,6 +180,7 @@ function SettingsForm({ league }: { league: League }) {
         maxTeams: Number(maxTeams),
         rosterSize: Number(rosterSize),
         keepers: Number(keepers),
+        tiebreaker,
         tradeReview,
         ...(tradeReview === "league" ? { tradeReviewHours: Number(reviewHours) } : {}),
         tradeDeadline: tradeDeadline === "" ? null : tradeDeadline,
@@ -259,6 +270,12 @@ function SettingsForm({ league }: { league: League }) {
           value={keepers}
           onChange={(event) => setKeepers(event.target.value)}
           required
+        />
+        <Choice
+          label="Standings tiebreaker"
+          value={tiebreaker}
+          options={TIEBREAKER_OPTIONS}
+          onChange={setTiebreaker}
         />
         <Choice
           label="Who reviews trades"

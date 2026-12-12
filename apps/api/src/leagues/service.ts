@@ -127,6 +127,7 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
       endedAt: league.endedAt?.toISOString() ?? null,
       seasons: await seasonsOf(tx, leagueId, viewer.id),
       keepers: league.keepers,
+      tiebreaker: league.tiebreaker,
       tradeReview: league.tradeReview,
       tradeReviewHours: league.tradeReviewHours,
       tradeDeadline: league.tradeDeadline,
@@ -177,6 +178,7 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
             maxTeams: input.maxTeams ?? DEFAULT_MAX_TEAMS,
             rosterSize,
             keepers: input.keepers ?? 0,
+            tiebreaker: input.tiebreaker ?? "points",
             tradeReview: input.tradeReview ?? "none",
             tradeReviewHours: input.tradeReviewHours ?? DEFAULT_REVIEW_HOURS,
             tradeDeadline: input.tradeDeadline ?? null,
@@ -337,6 +339,7 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
           ...(changes.maxTeams !== undefined ? { maxTeams: changes.maxTeams } : {}),
           ...(changes.rosterSize !== undefined ? { rosterSize: changes.rosterSize } : {}),
           ...(changes.keepers !== undefined ? { keepers: changes.keepers } : {}),
+          ...(changes.tiebreaker !== undefined ? { tiebreaker: changes.tiebreaker } : {}),
           // A trade already agreed on keeps the review it was accepted under.
           ...(changes.tradeReview !== undefined ? { tradeReview: changes.tradeReview } : {}),
           ...(changes.tradeReviewHours !== undefined
@@ -563,6 +566,7 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
             maxTeams: league.maxTeams,
             rosterSize: league.rosterSize,
             keepers: league.keepers,
+            tiebreaker: league.tiebreaker,
             tradeReview: league.tradeReview,
             tradeReviewHours: league.tradeReviewHours,
             waivers: league.waivers,

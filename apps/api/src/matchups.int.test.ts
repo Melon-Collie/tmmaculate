@@ -536,6 +536,43 @@ describe("standings", () => {
     expect(standings.teams[0]?.rank).toBe(1);
   });
 
+  it("put head to head before points when the league says so", async () => {
+    const { ana, base } = await leagueOf(4);
+    const schedule = (await (await start(ana, base, WEEK_1, 3)).json()) as LeagueSchedule;
+    // Ana beats Ben and Dee, Ben beats Cat and Dee by a lot, Cat beats Ana, Dee beats Cat.
+    const names = ["Team Ana", "Team Ben", "Team Cat", "Team Dee"];
+    const beats: Record<string, string[]> = {
+      "Team Ana": ["Team Ben", "Team Dee"],
+      "Team Ben": ["Team Cat", "Team Dee"],
+      "Team Cat": ["Team Ana"],
+      "Team Dee": ["Team Cat"],
+    };
+    for (const [index, week] of [WEEK_1, WEEK_2, WEEK_3].entries()) {
+      const scores = names.map((name) => {
+        const pair = schedule.weeks[index]?.matchups.find(
+          (m) => m.home.team.name === name || m.away.team.name === name,
+        );
+        const other = pair?.home.team.name === name ? pair.away.team.name : pair?.home.team.name;
+        if (!other) throw new Error("no opponent");
+        return beats[name]?.includes(other) ? (name === "Team Ben" ? 60 : 20) : 10;
+      });
+      await play(week, scores);
+    }
+    at("2026-12-21T17:00:00Z");
+    // Ana and Ben are both 2-1, and Ben scored more.
+    expect(table(await standingsOf(ana, base)).slice(0, 2)).toEqual([
+      "Team Ben 2-1-0",
+      "Team Ana 2-1-0",
+    ]);
+    const changed = await ana.patch(base, { tiebreaker: "head_to_head" });
+    expect(await changed.json()).toMatchObject({ tiebreaker: "head_to_head" });
+    expect(table(await standingsOf(ana, base)).slice(0, 2)).toEqual([
+      "Team Ana 2-1-0",
+      "Team Ben 2-1-0",
+    ]);
+    expect((await ana.patch(base, { tiebreaker: "coin" })).status).toBe(400);
+  });
+
   it("leave a bye week out of a team's record", async () => {
     const { ana, base } = await leagueOf(3);
     const schedule = (await (await start(ana, base, WEEK_1, 1)).json()) as LeagueSchedule;

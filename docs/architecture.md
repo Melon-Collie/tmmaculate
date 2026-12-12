@@ -626,7 +626,11 @@ settled.
 - **Equal scores are a tie** in the regular season. Standings count wins,
   losses and ties from closed regular season weeks and sort by the share of
   games won with a tie as half a win, then by points scored, then by name so
-  the order never wavers (`leagues/standings.ts`). A team that has not played
+  the order never wavers (`leagues/standings.ts`). A league can put head to
+  head before points (`leagues.tiebreaker`): each of the teams that are
+  level is given its record in the games among just those teams, and they
+  are compared on that first. The playoff seeds are made by the same table,
+  with the tiebreaker the league has when the regular season ends. A team that has not played
   yet sits between a win and a loss. A bye week counts for nothing.
 - **The table also has the points each team left on the table** (see the
   feed's wrap-up for what that is), added up over the same weeks as its

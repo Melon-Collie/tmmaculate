@@ -66,7 +66,8 @@ Left for when they are needed:
 - Bonus tests for shooting percentages and for minutes played.
 - Flagrant and technical fouls. They need play-by-play, which takes a higher
   balldontlie plan and one more request for every game.
-- Standings tiebreakers beyond points scored (head-to-head, divisions).
+- Done: head to head as the standings tiebreaker, where a league wants it.
+- Divisions.
 - Two-week playoff rounds and a consolation bracket.
 - Changing a schedule once the season has started.
 - Category and rotisserie formats.

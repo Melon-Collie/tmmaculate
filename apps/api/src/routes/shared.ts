@@ -44,6 +44,10 @@ export const TradeReviewSchema = z.enum(["none", "commissioner", "league"]).open
   description:
     'Who has to let a trade through once two teams have agreed on it. "none": nobody, it happens at once. "commissioner": the commissioner approves or rejects it. "league": it waits, and goes through unless enough of the other teams vote against it.',
 });
+export const TiebreakerSchema = z.enum(["points", "head_to_head"]).openapi("Tiebreaker", {
+  description:
+    'What separates teams with the same share of games won in the standings. "points": the points they scored. "head_to_head": first their games against each other, then points.',
+});
 export const WaiverTypeSchema = z.enum(["none", "rolling", "faab"]).openapi("WaiverType", {
   description:
     'How players nobody has are shared out. "none": they are not; the first team to add a player gets him. "rolling": by a priority order, and a team that wins a claim goes to the back of it. "faab": by blind bids out of a budget for the season, the highest winning and the priority order deciding between equal bids.',

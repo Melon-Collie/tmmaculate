@@ -138,6 +138,8 @@ export interface League {
   seasons: LeagueSeason[];
   /** How many players a team may keep going into a draft. 0 for a fresh draft. */
   keepers: number;
+  /** What separates teams with the same record in the standings. */
+  tiebreaker: Tiebreaker;
   /** Who has to let a trade two teams agreed on through. */
   tradeReview: TradeReview;
   /** How long the league has to vote a trade down, when `tradeReview` is "league". */
@@ -208,6 +210,8 @@ export interface NewLeague {
   rosterSize?: number | undefined;
   /** At most the roster size. Defaults to 0. */
   keepers?: number | undefined;
+  /** Defaults to "points". */
+  tiebreaker?: Tiebreaker | undefined;
   /** Defaults to "none". */
   tradeReview?: TradeReview | undefined;
   /** 1 to 168. Defaults to 24. */
@@ -237,6 +241,8 @@ export interface LeagueChanges {
   scoringRules?: ScoringRules | undefined;
   tradeReview?: TradeReview | undefined;
   tradeReviewHours?: number | undefined;
+  /** The standings follow at once; playoff seeds already made stay. */
+  tiebreaker?: Tiebreaker | undefined;
   /** Null takes the deadline away. */
   tradeDeadline?: string | null | undefined;
   /** Turning waivers off ends the claims that are waiting. */
@@ -873,6 +879,13 @@ export interface DraftQueue {
  * the other teams vote against it.
  */
 export type TradeReview = "none" | "commissioner" | "league";
+
+/**
+ * What separates teams with the same share of games won. "points": the
+ * points they scored. "head_to_head": first their games against each other,
+ * then points.
+ */
+export type Tiebreaker = "points" | "head_to_head";
 
 /**
  * "proposed": waiting for the other team. "accepted": agreed, and waiting

@@ -54,6 +54,7 @@ const LEAGUE: League = {
   endedAt: null,
   seasons: [{ leagueId: 7, season: 2027 }],
   keepers: 0,
+  tiebreaker: "points",
   tradeReview: "none",
   tradeReviewHours: 24,
   tradeDeadline: null,
@@ -783,6 +784,7 @@ describe("league settings", () => {
           maxTeams: 10,
           rosterSize: 2,
           keepers: 0,
+          tiebreaker: "points",
           tradeReview: "none",
           tradeDeadline: null,
           waivers: "none",
@@ -4512,6 +4514,20 @@ describe("trades", () => {
       ),
     );
     expect(await screen.findByText("A counter-offer to you")).toBeDefined();
+  });
+
+  it("lets the commissioner choose what breaks a tie in the standings", async () => {
+    const { sent, user } = open("/leagues/7/settings", {
+      ...answers(ANA, () => listOf([])),
+      "PATCH /api/v1/leagues/7": () => Response.json({ ...LEAGUE, tiebreaker: "head_to_head" }),
+    });
+    const choice = await screen.findByRole("combobox", { name: "Standings tiebreaker" });
+    expect((choice as HTMLSelectElement).value).toBe("points");
+    await user.selectOptions(choice, "head_to_head");
+    expect(screen.getByText(/did better in their own games is ahead/)).toBeDefined();
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(address()).toBe("/leagues/7"));
+    expect(sent[0]?.body).toMatchObject({ tiebreaker: "head_to_head" });
   });
 
   it("have their review set by the commissioner", async () => {

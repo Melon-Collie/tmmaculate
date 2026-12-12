@@ -432,6 +432,7 @@ export function createMatchupService(db: Db, now: () => Date = () => new Date())
           homeScore: scoreOf(pairing.homeTeamId, pairing.week).total,
           awayScore: scoreOf(pairing.awayTeamId, pairing.week).total,
         })),
+        league.tiebreaker,
       );
       const regular = schedule ? weeksOf(schedule).filter((week) => week.playoff === null) : [];
       return {

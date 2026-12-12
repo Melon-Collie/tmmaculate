@@ -16,6 +16,7 @@ import {
   leagueId,
   noLeague,
   signedIn,
+  TiebreakerSchema,
   TradeDeadline,
   TradeReviewHours,
   TradeReviewSchema,
@@ -86,6 +87,7 @@ const LeagueSchema = z
       description:
         "How many players a team may keep going into a draft. 0 for a fresh draft every time.",
     }),
+    tiebreaker: TiebreakerSchema,
     tradeReview: TradeReviewSchema,
     tradeReviewHours: z.number().int().openapi({
       description: 'How long the league has to vote a trade down, when `tradeReview` is "league".',
@@ -264,6 +266,9 @@ export function registerLeagueRoutes(
                 description:
                   "How many players a team may keep going into a draft, at most the roster size. Defaults to 0.",
               }),
+              tiebreaker: TiebreakerSchema.optional().openapi({
+                description: 'Defaults to "points".',
+              }),
               tradeReview: TradeReviewSchema.optional().openapi({
                 description: 'Defaults to "none".',
               }),
@@ -340,6 +345,10 @@ export function registerLeagueRoutes(
               maxTeams: MaxTeams.optional(),
               rosterSize: RosterSize.optional(),
               keepers: Keepers.optional(),
+              tiebreaker: TiebreakerSchema.optional().openapi({
+                description:
+                  "The standings follow at once. Playoff seeds that were already made stay as they are.",
+              }),
               tradeReview: TradeReviewSchema.optional().openapi({
                 description: "A trade already agreed on keeps the review it was accepted under.",
               }),
