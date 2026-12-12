@@ -114,7 +114,7 @@ Left for when they are needed:
   claimed. Claims are settled once a day.
 - Done: an email when a waiver run settles your claims, saying whom you got.
 - Done: the hour of the daily run is the league's to choose.
-- Left: the commissioner setting the order or a budget by hand.
+- Done: the commissioner setting the waiver order or a team's budget by hand.
 - Done: an email when your team gets a trade offer.
 - Done: a trade deadline, a day the league sets.
 - Done: counter-offers, which decline the offer they answer.

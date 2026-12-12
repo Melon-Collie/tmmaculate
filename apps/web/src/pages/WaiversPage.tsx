@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { api, type League, type LeagueWaivers, type WaiverClaim } from "../api.ts";
+import { ActAsCommissioner, useActing } from "../commissioner.tsx";
 import { PlayerName, positionLabel } from "../players.tsx";
 import { ErrorNote, LoadFailed, Loading } from "../ui.tsx";
 import { DropChoice, runTime, waiverRules } from "../waivers.tsx";
@@ -162,9 +163,90 @@ function PendingClaim({
   );
 }
 
+/**
+ * The commissioner's hand on one team's row: moving it in the order, and
+ * saying what it has left to bid with.
+ */
+function OrderControls({
+  leagueId,
+  waivers,
+  place,
+}: {
+  leagueId: number;
+  waivers: LeagueWaivers;
+  /** Where the team stands in the order, from 0. */
+  place: number;
+}) {
+  const queryClient = useQueryClient();
+  const row = waivers.teams[place];
+  const [left, setLeft] = useState(String(row?.faabLeft ?? 0));
+  const act = useMutation({
+    mutationFn: (work: () => Promise<LeagueWaivers>) => work(),
+    onSuccess: (after) => queryClient.setQueryData(["league", leagueId, "waivers"], after),
+    onError: () => queryClient.invalidateQueries({ queryKey: ["league", leagueId, "waivers"] }),
+  });
+  if (!row) return null;
+  const moved = (by: -1 | 1) => {
+    const order = waivers.teams.map((one) => one.team.id);
+    const other = order[place + by];
+    if (other === undefined) return order;
+    order[place + by] = row.team.id;
+    order[place] = other;
+    return order;
+  };
+  return (
+    <div className="order-controls">
+      <button
+        className="button"
+        type="button"
+        aria-label={`Move ${row.team.name} up`}
+        disabled={act.isPending || place === 0}
+        onClick={() => act.mutate(() => api.setWaiverOrder(leagueId, moved(-1)))}
+      >
+        Up
+      </button>
+      <button
+        className="button"
+        type="button"
+        aria-label={`Move ${row.team.name} down`}
+        disabled={act.isPending || place === waivers.teams.length - 1}
+        onClick={() => act.mutate(() => api.setWaiverOrder(leagueId, moved(1)))}
+      >
+        Down
+      </button>
+      {row.faabLeft === null ? null : (
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            act.mutate(() => api.setWaiverBudget(leagueId, row.team.id, Number(left)));
+          }}
+        >
+          <label>
+            <span>Dollars {row.team.name} has left</span>
+            <input
+              type="number"
+              inputMode="numeric"
+              min={0}
+              max={waivers.faabBudget}
+              value={left}
+              onChange={(event) => setLeft(event.target.value)}
+              required
+            />
+          </label>
+          <button className="button" type="submit" disabled={act.isPending}>
+            Set
+          </button>
+        </form>
+      )}
+      <ErrorNote error={act.error} />
+    </div>
+  );
+}
+
 /** The league's waiver order and budgets, and the viewer's own claims. */
 export function WaiversPage() {
   const leagueId = Number(useParams().leagueId);
+  const acting = useActing(leagueId);
   const league = useLeague(leagueId);
   const waivers = useQuery({
     queryKey: ["league", leagueId, "waivers"],
@@ -226,16 +308,20 @@ export function WaiversPage() {
           <section aria-labelledby="order-heading">
             <h2 id="order-heading">Waiver order</h2>
             <ol className="waiver-order">
-              {teams.map((row) => (
+              {teams.map((row, place) => (
                 <li key={row.team.id}>
                   <Link to={`/leagues/${leagueId}/teams/${row.team.id}`}>{row.team.name}</Link>
                   {row.team.id === myTeamId ? " (you)" : ""}
                   {row.faabLeft === null ? null : (
                     <span className="muted"> · ${row.faabLeft} left</span>
                   )}
+                  {acting ? (
+                    <OrderControls leagueId={leagueId} waivers={waivers.data} place={place} />
+                  ) : null}
                 </li>
               ))}
             </ol>
+            <ActAsCommissioner leagueId={leagueId} label="Change the order or a budget" />
           </section>
         </>
       )}

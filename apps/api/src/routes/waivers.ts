@@ -14,6 +14,7 @@ import {
   leagueId,
   noLeague,
   signedIn,
+  teamId,
   unauthenticated,
   WaiverTypeSchema,
 } from "./shared.ts";
@@ -178,6 +179,80 @@ export function registerWaiverRoutes(
         await waivers.claim(c.get("user"), c.req.valid("param").leagueId, c.req.valid("json")),
         201,
       ),
+  );
+
+  app.openapi(
+    createRoute({
+      method: "put",
+      path: "/api/v1/leagues/{leagueId}/waivers/order",
+      tags: ["waivers"],
+      summary: "Set the waiver order",
+      description:
+        "Commissioner only. Puts the league's teams in this order, the first served first. Claims whose run has come are settled in the old order first.",
+      security: signedIn,
+      middleware: [requireUser] as const,
+      request: {
+        params: z.object({ leagueId }),
+        body: body(
+          z
+            .object({
+              teamIds: z.array(z.number().int().positive()).max(30).openapi({
+                description: "Every team of the league, once.",
+              }),
+            })
+            .openapi("WaiverOrder"),
+        ),
+      },
+      responses: {
+        ...waiversBody,
+        400: invalid,
+        401: unauthenticated,
+        403: errorResponse("Only the commissioner can do that."),
+        404: noLeague,
+        409: errorResponse("The list is not the league's teams, or the league has no waivers."),
+      },
+    }),
+    async (c) =>
+      c.json(
+        await waivers.setOrder(
+          c.get("user"),
+          c.req.valid("param").leagueId,
+          c.req.valid("json").teamIds,
+        ),
+        200,
+      ),
+  );
+
+  app.openapi(
+    createRoute({
+      method: "put",
+      path: "/api/v1/leagues/{leagueId}/waivers/teams/{teamId}/budget",
+      tags: ["waivers"],
+      summary: "Set what a team has left to bid with",
+      description:
+        "Commissioner only, in a league that settles claims by bids. At most the league's `faabBudget`.",
+      security: signedIn,
+      middleware: [requireUser] as const,
+      request: {
+        params: z.object({ leagueId, teamId }),
+        body: body(z.object({ faabLeft: Bid }).openapi("WaiverBudget")),
+      },
+      responses: {
+        ...waiversBody,
+        400: invalid,
+        401: unauthenticated,
+        403: errorResponse("Only the commissioner can do that."),
+        404: errorResponse("No such league or team."),
+        409: errorResponse("The league does not go by bids, or its budget is smaller."),
+      },
+    }),
+    async (c) => {
+      const { leagueId: id, teamId } = c.req.valid("param");
+      return c.json(
+        await waivers.setBudget(c.get("user"), id, teamId, c.req.valid("json").faabLeft),
+        200,
+      );
+    },
   );
 
   app.openapi(

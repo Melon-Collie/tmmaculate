@@ -446,8 +446,12 @@ browser ──▶ app container ──▶ Postgres
 - **Waivers stop for a draft.** Setting one up ends the claims that were
   waiting, and none can be made until it is over. Turning waivers off ends
   them too and takes everyone off waivers.
-- **Not built yet:** a run time the league chooses, the commissioner setting
-  the order or a team's budget by hand, and bids in trades. A team whose
+- **The commissioner can set the order and a budget by hand**
+  (`waivers.setOrder`, `setBudget`), after the claims that were due have
+  been settled as things stood. A budget is at most the league's. The web
+  app keeps both behind commissioner mode.
+- **Not built yet:** bids in trades, and a line in the feed when the
+  commissioner changes the order or a budget. A team whose
   claims a run settled is emailed whom it got and whom it did not (see
   "Notices").
 

@@ -21,13 +21,20 @@ import {
   waiverClaims,
 } from "../db/schema.ts";
 import { leagueChanged } from "../live/signal.ts";
-import { LeagueError, lockAsMember, requireMember, type Viewer } from "./access.ts";
-import { closeDueWeeksQuietly, settle } from "./closing.ts";
+import {
+  LeagueError,
+  lockAsCommissioner,
+  lockAsMember,
+  noSuchTeam,
+  requireMember,
+  type Viewer,
+} from "./access.ts";
+import { closeDueWeeks, closeDueWeeksQuietly, settle } from "./closing.ts";
 import { draftOf, isDrafting } from "./drafting.ts";
 import { ownPositions, positionLabel } from "./eligibility.ts";
 import { toPositions } from "./positions.ts";
 import { isPromised } from "./trading.ts";
-import { runAfter, waiverClock } from "./waiverwire.ts";
+import { runAfter, setWaiverOrder, waiverClock } from "./waiverwire.ts";
 import type { ClaimRow } from "./waiving.ts";
 
 export {
@@ -153,6 +160,31 @@ export function createWaiverService(db: Db, now: () => Date = () => new Date()) 
       claims: pending.map(claim),
       results: settled.map(claim),
     };
+  }
+
+  /**
+   * Runs the commissioner's change to the order or a budget under the
+   * league's lock, with everything that was due before it already done.
+   */
+  function byCommissioner(
+    viewer: Viewer,
+    leagueId: number,
+    work: (tx: Tx, league: LeagueRow, teams: readonly TeamRow[]) => Promise<void>,
+  ): Promise<LeagueWaivers> {
+    return db.transaction(async (tx) => {
+      const { league, teams } = await lockAsCommissioner(tx, leagueId, viewer);
+      const mine = teams.find((candidate) => candidate.ownerId === viewer.id);
+      if (!mine) throw new Error(`Member of league ${leagueId} has no team`);
+      if (league.waivers === "none") {
+        throw new LeagueError(
+          "conflict",
+          "This league has no waivers: the first team to add a free agent gets him.",
+        );
+      }
+      await closeDueWeeks(tx, league, now());
+      await work(tx, league, teams);
+      return view(tx, league, mine.id);
+    });
   }
 
   /**
@@ -378,6 +410,57 @@ export function createWaiverService(db: Db, now: () => Date = () => new Date()) 
             .set({ rank: index + 1 })
             .where(and(eq(waiverClaims.id, id), ne(waiverClaims.rank, index + 1)));
         }
+      });
+    },
+
+    /**
+     * Commissioner only: puts the league's teams in this waiver order, the
+     * first of them served first. Claims that were due are settled in the
+     * old order before it changes.
+     */
+    async setOrder(
+      viewer: Viewer,
+      leagueId: number,
+      teamIds: readonly number[],
+    ): Promise<LeagueWaivers> {
+      return byCommissioner(viewer, leagueId, async (tx, _league, teams) => {
+        const wanted = [...new Set(teamIds)];
+        if (
+          wanted.length !== teams.length ||
+          wanted.some((id) => !teams.some((team) => team.id === id))
+        ) {
+          throw new LeagueError("conflict", "Name each of the league's teams once.");
+        }
+        await setWaiverOrder(tx, wanted);
+      });
+    },
+
+    /**
+     * Commissioner only, in a league that goes by bids: says what a team has
+     * left to bid with, at most the league's budget.
+     */
+    async setBudget(
+      viewer: Viewer,
+      leagueId: number,
+      teamId: number,
+      faabLeft: number,
+    ): Promise<LeagueWaivers> {
+      return byCommissioner(viewer, leagueId, async (tx, league, teams) => {
+        if (!teams.some((team) => team.id === teamId)) throw noSuchTeam();
+        if (league.waivers !== "faab") {
+          throw new LeagueError("conflict", "This league does not settle claims by bids.");
+        }
+        if (faabLeft > league.faabBudget) {
+          throw new LeagueError(
+            "conflict",
+            `The league's budget is $${league.faabBudget}. Raise it in the settings to give a team more.`,
+          );
+        }
+        // A claim that bids more than the team now has loses at its run, as ever.
+        await tx
+          .update(fantasyTeams)
+          .set({ faabSpent: league.faabBudget - faabLeft })
+          .where(eq(fantasyTeams.id, teamId));
       });
     },
   };

@@ -432,6 +432,14 @@ export const api = {
   /** Puts the viewer's pending claims in this order, the one wanted most first. */
   orderClaims: (leagueId: number, claimIds: number[]) =>
     request<LeagueWaivers>("PUT", `/leagues/${leagueId}/waivers/claims/order`, { claimIds }),
+  /** The commissioner's: the league's teams in the order they are served. */
+  setWaiverOrder: (leagueId: number, teamIds: number[]) =>
+    request<LeagueWaivers>("PUT", `/leagues/${leagueId}/waivers/order`, { teamIds }),
+  /** The commissioner's: what a team has left to bid with. */
+  setWaiverBudget: (leagueId: number, teamId: number, faabLeft: number) =>
+    request<LeagueWaivers>("PUT", `/leagues/${leagueId}/waivers/teams/${teamId}/budget`, {
+      faabLeft,
+    }),
 
   /**
    * Holds a stream open on which the server says when the league changed.

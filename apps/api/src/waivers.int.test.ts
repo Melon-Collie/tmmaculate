@@ -676,6 +676,66 @@ describe("waivers and the draft", () => {
   });
 });
 
+describe("the commissioner's hand", () => {
+  it("puts the teams in an order, after the claims that were due", async () => {
+    const { ana, ben, cat, base, anaTeam, benTeam, catTeam, claim } = await made({
+      freeAgents: "claims",
+    });
+    const order = (user: Browser, teamIds: number[]) =>
+      user.put(`${base}/waivers/order`, { teamIds });
+    expect((await order(ben, [benTeam, anaTeam, catTeam])).status).toBe(403);
+    expect(await messageOf(await order(ana, [benTeam, anaTeam]), 409)).toBe(
+      "Name each of the league's teams once.",
+    );
+    expect(await messageOf(await order(ana, [benTeam, anaTeam, anaTeam]), 409)).toBe(
+      "Name each of the league's teams once.",
+    );
+    const set = await done(order(ana, [catTeam, benTeam, anaTeam]));
+    expect(set.teams.map((row) => [row.team.name, row.priority])).toEqual([
+      ["Team Cat", 1],
+      ["Team Ben", 2],
+      ["Team Ana", 3],
+    ]);
+
+    // Both want Ace; the run goes by the order as it stood then.
+    await done(claim(ben, "Ace Guard"), 201);
+    await done(claim(cat, "Ace Guard"), 201);
+    at("2026-11-30T14:00:00Z");
+    await done(order(ana, [benTeam, anaTeam, catTeam]));
+    expect(await rosterOf(ana, base, catTeam)).toEqual(["Ace Guard"]);
+    expect(await orderOf(ben, base)).toEqual(["Team Ben", "Team Ana", "Team Cat"]);
+  });
+
+  it("says what a team has left to bid with", async () => {
+    const { ana, ben, base, benTeam, claim } = await made({
+      waivers: "faab",
+      faabBudget: 100,
+      freeAgents: "claims",
+    });
+    const budget = (user: Browser, teamId: number, faabLeft: number) =>
+      user.put(`${base}/waivers/teams/${teamId}/budget`, { faabLeft });
+    expect((await budget(ben, benTeam, 100)).status).toBe(403);
+    expect((await budget(ana, 999, 10)).status).toBe(404);
+    expect((await budget(ana, benTeam, -1)).status).toBe(400);
+    expect(await messageOf(await budget(ana, benTeam, 101), 409)).toBe(
+      "The league's budget is $100. Raise it in the settings to give a team more.",
+    );
+    await done(budget(ana, benTeam, 40));
+    expect(await budgetsOf(ben, base)).toEqual(["Team Ana $100", "Team Ben $40", "Team Cat $100"]);
+    expect(await messageOf(await claim(ben, "Ace Guard", { bid: 41 }), 409)).toMatch(/\$40/);
+    await done(claim(ben, "Ace Guard", { bid: 40 }), 201);
+    at("2026-11-30T14:00:00Z");
+    expect(await budgetsOf(ben, base)).toEqual(["Team Ana $100", "Team Cat $100", "Team Ben $0"]);
+
+    expect((await ana.patch(base, { waivers: "rolling" })).status).toBe(200);
+    expect(await messageOf(await budget(ana, benTeam, 10), 409)).toBe(
+      "This league does not settle claims by bids.",
+    );
+    expect((await ana.patch(base, { waivers: "none" })).status).toBe(200);
+    expect((await ana.put(`${base}/waivers/order`, { teamIds: [1, 2, 3] })).status).toBe(409);
+  });
+});
+
 describe("the hour of the daily run", () => {
   it("is the league's to choose, and the sweep keeps to it", async () => {
     const { ana, ben, cat, base, benTeam, claim } = await made({

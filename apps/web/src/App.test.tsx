@@ -4859,6 +4859,55 @@ describe("waivers", () => {
     ]);
   });
 
+  it("let the commissioner move a team in the order and set its budget, in commissioner mode", async () => {
+    let waivers = waiversOf({ myTeamId: 1 });
+    const swapped = () =>
+      waiversOf({
+        myTeamId: 1,
+        teams: [
+          { team: { id: 2, name: "Airballs" }, priority: 1, faabLeft: 30 },
+          { team: { id: 1, name: "Bricklayers" }, priority: 2, faabLeft: 50 },
+        ],
+      });
+    const { sent, user } = open("/leagues/7/waivers", {
+      ...answers(ANA, BIDS, () => waivers),
+      "PUT /api/v1/leagues/7/waivers/order": () => {
+        waivers = swapped();
+        return Response.json(waivers);
+      },
+      "PUT /api/v1/leagues/7/waivers/teams/2/budget": () => Response.json(waivers),
+    });
+    const order = within(await screen.findByRole("region", { name: "Waiver order" }));
+    expect(order.queryByRole("button", { name: "Move Airballs up" })).toBeNull();
+    await actAsCommissioner(user, "Change the order or a budget");
+    expect(order.getByRole("button", { name: "Move Bricklayers up" })).toHaveProperty(
+      "disabled",
+      true,
+    );
+    await user.click(order.getByRole("button", { name: "Move Airballs up" }));
+    await waitFor(() =>
+      expect(order.getAllByRole("listitem")[0]?.textContent).toContain("Airballs"),
+    );
+    const left = order.getByRole("spinbutton", { name: "Dollars Airballs has left" });
+    await user.clear(left);
+    await user.type(left, "45");
+    await user.click(order.getAllByRole("button", { name: "Set" })[0] as HTMLElement);
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent).toEqual([
+      { request: "PUT /api/v1/leagues/7/waivers/order", body: { teamIds: [2, 1] } },
+      { request: "PUT /api/v1/leagues/7/waivers/teams/2/budget", body: { faabLeft: 45 } },
+    ]);
+    cleanup();
+
+    // Someone who is not the commissioner is offered nothing.
+    open(
+      "/leagues/7/waivers",
+      answers(BEN, BIDS, () => waiversOf()),
+    );
+    await screen.findByRole("region", { name: "Waiver order" });
+    expect(screen.queryByRole("button", { name: "Change the order or a budget" })).toBeNull();
+  });
+
   it("say so when the league has none, or when claims are closed", async () => {
     open(
       "/leagues/7/waivers",
