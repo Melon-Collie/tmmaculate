@@ -18,6 +18,7 @@ import type {
   FeedReaction,
   FreeAgentRule,
   GameInPlay,
+  Handover,
   Instance,
   Invite,
   League,
@@ -88,6 +89,7 @@ export type {
   FeedReaction,
   FreeAgentRule,
   GameInPlay,
+  Handover,
   Instance,
   Invite,
   League,
@@ -482,6 +484,14 @@ export const api = {
       }/reactions/${encodeURIComponent(emoji)}`,
     ),
 
+  setCommissioner: (leagueId: number, userId: string) =>
+    request<League>("PUT", `/leagues/${leagueId}/commissioner`, { userId }),
+  /** Puts out the link that hands a team over, or with `on` false takes it back. */
+  offerTeam: (leagueId: number, teamId: number, on: boolean) =>
+    request<League>(on ? "POST" : "DELETE", `/leagues/${leagueId}/teams/${teamId}/handover`),
+  handover: (code: string) => request<Handover>("GET", `/handovers/${encodeURIComponent(code)}`),
+  acceptHandover: (code: string) =>
+    request<League>("POST", `/handovers/${encodeURIComponent(code)}/accept`),
   invite: (code: string) => request<Invite>("GET", `/invites/${encodeURIComponent(code)}`),
   join: (code: string, teamName: string) =>
     request<League>("POST", `/invites/${encodeURIComponent(code)}/join`, { teamName }),

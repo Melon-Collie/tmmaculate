@@ -101,6 +101,17 @@ browser ──▶ app container ──▶ Postgres
   without a list of allowed people to keep: anyone a league invites can come,
   and nobody else. `/api/v1/instance` says which it is, so the front page
   does not offer a form that would be refused.
+- **A league can change hands.** The commissioner makes any other member
+  the commissioner and becomes a member like the rest; the settings page
+  does it. Past seasons keep the commissioner they had.
+- **A team can change owners at any time**, schedule or draft or not, which
+  is what a league needs when someone stops playing. The commissioner puts
+  out a link for the team (`fantasy_teams.handover_code`); whoever opens it
+  signed in, with no team in the league, has the team as it stands, and its
+  old owner is out. The link works once, a new one replaces it, and only the
+  commissioner sees it. The commissioner's own team does not go by a link:
+  the league is handed over first. Where sign-up is by invitation, the link
+  invites its new owner like a league's invite link does.
 - **Emails hold nothing a user typed**, so an account cannot be used to send
   someone else its own words under our name: no names of people, teams or
   leagues, only NBA players' names, which come from the data source. One

@@ -95,6 +95,22 @@ export interface LeagueTeam {
   owner: { id: string; name: string };
   /** How many players are on its roster. */
   playerCount: number;
+  /**
+   * The code of the link that hands the team to whoever opens it, while the
+   * commissioner has one out. Null otherwise, and always for anyone else.
+   */
+  handoverCode: string | null;
+}
+
+/** What a link that hands a team over leads to. */
+export interface Handover {
+  leagueId: number;
+  leagueName: string;
+  team: { id: number; name: string };
+  /** Who has the team now. */
+  ownerName: string;
+  /** Whether the person asking already has a team in the league. */
+  isMember: boolean;
 }
 
 /** One season of a league. Every season is a league of its own, linked to the one before. */

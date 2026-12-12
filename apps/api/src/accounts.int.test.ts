@@ -7,7 +7,7 @@ import { createApp } from "./app.ts";
 import { createAuth, resolveAuthSecret } from "./auth.ts";
 import type { ApiToken, League, LeagueFeed, Me, NewApiToken, TokenAccess } from "./contract.ts";
 import { createDb } from "./db/client.ts";
-import { instanceSecrets, leagues, users } from "./db/schema.ts";
+import { fantasyTeams, instanceSecrets, leagues, users } from "./db/schema.ts";
 import type { EmailMessage } from "./email/mailer.ts";
 import { loadEnv } from "./env.ts";
 import type { ApiError } from "./http.ts";
@@ -619,6 +619,25 @@ describe("an installation where sign-up is by invitation", () => {
     expect(await accounts()).toBe(2);
   });
 
+  it("lets in someone who signs up from a link that hands them a team", async () => {
+    const ana = browser(appByInvite);
+    await ana.post("/api/auth/sign-up/email", {
+      name: "Ana",
+      email: "ana@example.com",
+      password: PASSWORD,
+    });
+    const league = await leagueOf({ ...ana, id: "" });
+    expect((await signUp("Ben", league.inviteCode)).status).toBe(200);
+    const [team] = await db
+      .update(fantasyTeams)
+      .set({ handoverCode: "take-this-team" })
+      .where(eq(fantasyTeams.leagueId, league.id))
+      .returning({ id: fantasyTeams.id });
+    expect(team).toBeDefined();
+
+    expect((await signUp("Cy", "take-this-team")).status).toBe(200);
+  });
+
   it("still holds a name to the rule before it looks at the invite", async () => {
     await signUp("Ana");
     const res = await signUp("x".repeat(61));
@@ -927,6 +946,83 @@ describe("running a league", () => {
     expect((await ana.delete(team(cy.teamId))).status).toBe(204);
     const after = (await (await ana.get(`/api/v1/leagues/${league.id}`)).json()) as League;
     expect(after.teams.map((t) => t.owner.name)).toEqual(["Ana"]);
+  });
+
+  it("hands the league to another member, who then runs it", async () => {
+    const ana = await signedUp("Ana");
+    const league = await leagueOf(ana);
+    const ben = await joined("Ben", league);
+    const cy = await signedUp("Cy");
+    const path = `/api/v1/leagues/${league.id}`;
+
+    expect((await ben.put(`${path}/commissioner`, { userId: ben.id })).status).toBe(403);
+    // Someone with no team in the league cannot run it.
+    expect(await errorCode(await ana.put(`${path}/commissioner`, { userId: cy.id }))).toBe(
+      "conflict",
+    );
+
+    const handed = await ana.put(`${path}/commissioner`, { userId: ben.id });
+    expect(handed.status).toBe(200);
+    expect(((await handed.json()) as League).commissionerId).toBe(ben.id);
+    // Ana is a member like any other now, and Ben has the settings.
+    expect((await ana.patch(path, { name: "Mine again" })).status).toBe(403);
+    expect((await ben.patch(path, { name: "Ben's league" })).status).toBe(200);
+    // So she can leave, which a commissioner cannot.
+    expect((await ana.delete(`${path}/teams/${league.teams[0]?.id}`)).status).toBe(204);
+  });
+
+  it("hands a team to a new owner by a link that works once", async () => {
+    const ana = await signedUp("Ana");
+    const league = await leagueOf(ana);
+    const ben = await joined("Ben", league, "Airballs");
+    const cy = await signedUp("Cy");
+    const dee = await signedUp("Dee");
+    const path = `/api/v1/leagues/${league.id}`;
+    const handover = `${path}/teams/${ben.teamId}/handover`;
+    const codeOf = (body: League) =>
+      body.teams.find((team) => team.id === ben.teamId)?.handoverCode ?? null;
+
+    expect((await ben.post(handover)).status).toBe(403);
+    // Her own team goes with the league, not by a link.
+    expect(await errorCode(await ana.post(`${path}/teams/${league.teams[0]?.id}/handover`))).toBe(
+      "conflict",
+    );
+
+    const first = codeOf((await (await ana.post(handover)).json()) as League);
+    const code = codeOf((await (await ana.post(handover)).json()) as League);
+    expect(code).not.toBeNull();
+    expect(code).not.toBe(first);
+    // Only the commissioner sees it.
+    expect(codeOf((await (await ben.get(path)).json()) as League)).toBeNull();
+    // A new link replaced the first.
+    expect((await cy.get(`/api/v1/handovers/${first}`)).status).toBe(404);
+
+    expect(await (await app.request(`/api/v1/handovers/${code}`)).json()).toEqual({
+      leagueId: league.id,
+      leagueName: "Friday Night Hoops",
+      team: { id: ben.teamId, name: "Airballs" },
+      ownerName: "Ben",
+      isMember: false,
+    });
+    // Someone who has a team in the league cannot take a second.
+    expect(await errorCode(await ana.post(`/api/v1/handovers/${code}/accept`))).toBe("conflict");
+
+    const taken = await cy.post(`/api/v1/handovers/${code}/accept`);
+    expect(taken.status).toBe(200);
+    const after = (await taken.json()) as League;
+    expect(after.teams.map((team) => [team.name, team.owner.name])).toEqual([
+      ["Bricklayers", "Ana"],
+      ["Airballs", "Cy"],
+    ]);
+    // The team is the same team; Ben is out, and the link is spent.
+    expect(after.teams[1]?.id).toBe(ben.teamId);
+    expect((await ben.get(path)).status).toBe(404);
+    expect((await dee.post(`/api/v1/handovers/${code}/accept`)).status).toBe(404);
+
+    // A link that was taken back leads nowhere.
+    const again = codeOf((await (await ana.post(handover)).json()) as League);
+    expect(codeOf((await (await ana.delete(handover)).json()) as League)).toBeNull();
+    expect((await dee.post(`/api/v1/handovers/${again}/accept`)).status).toBe(404);
   });
 
   it("lets only the commissioner delete the league", async () => {

@@ -20,6 +20,7 @@ import { Players } from "./pages/Players.tsx";
 import { ResetPassword } from "./pages/ResetPassword.tsx";
 import { SchedulePage } from "./pages/SchedulePage.tsx";
 import { SignIn } from "./pages/SignIn.tsx";
+import { TakeOver } from "./pages/TakeOver.tsx";
 import { TeamPage } from "./pages/TeamPage.tsx";
 import { TradesPage } from "./pages/TradesPage.tsx";
 import { VerifyEmail } from "./pages/VerifyEmail.tsx";
@@ -169,6 +170,7 @@ export function App() {
         <Route path="reset-password" element={<ResetPassword />} />
         <Route path="verify-email" element={<VerifyEmail />} />
         <Route path="join/:inviteCode" element={<Join />} />
+        <Route path="take-over/:handoverCode" element={<TakeOver />} />
         <Route element={<SignedIn />}>
           <Route path="account" element={<Account />} />
           <Route path="leagues/new" element={<NewLeague />} />

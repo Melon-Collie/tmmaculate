@@ -120,6 +120,10 @@ const LeagueSchema = z
         name: z.string(),
         owner: z.object({ id: z.string(), name: z.string() }),
         playerCount: z.number().int(),
+        handoverCode: z.string().nullable().openapi({
+          description:
+            "The code of the link that hands the team to whoever opens it, while the commissioner has one out. Null otherwise, and always for anyone but the commissioner.",
+        }),
       }),
     ),
   })
@@ -158,6 +162,25 @@ const InviteSchema = z
     }),
   })
   .openapi("Invite");
+
+const HandoverSchema = z
+  .object({
+    leagueId: z.number().int(),
+    leagueName: z.string(),
+    team: z.object({ id: z.number().int(), name: z.string() }),
+    ownerName: z.string().openapi({ description: "Who has the team now." }),
+    isMember: z.boolean().openapi({
+      description: "Whether you already have a team in the league. Always false when signed out.",
+    }),
+  })
+  .openapi("Handover");
+
+const handoverCode = z
+  .string()
+  .min(1)
+  .max(64)
+  .openapi({ param: { name: "handoverCode", in: "path" }, example: "pZ3kq0Vt8sXw" });
+const noHandover = errorResponse("The link has been used, taken back or replaced.");
 
 const notCommissioner = errorResponse("Only the commissioner can do this.");
 
@@ -466,6 +489,117 @@ export function registerLeagueRoutes(
       await leagues.removeTeam(c.get("user"), league, team);
       return c.body(null, 204);
     },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "put",
+      path: "/api/v1/leagues/{leagueId}/commissioner",
+      tags: ["leagues"],
+      summary: "Hand the league to another commissioner",
+      description:
+        "Commissioner only. The new one has to have a team in the league. You keep your team and become a member like any other.",
+      security: signedIn,
+      middleware: [requireUser] as const,
+      request: {
+        params: z.object({ leagueId }),
+        body: body(
+          z
+            .object({ userId: z.string().min(1).openapi({ description: "The new commissioner." }) })
+            .openapi("NewCommissioner"),
+        ),
+      },
+      responses: {
+        200: {
+          description: "The league, under its new commissioner.",
+          content: json(LeagueSchema),
+        },
+        400: invalid,
+        401: unauthenticated,
+        403: notCommissioner,
+        404: noLeague,
+        409: errorResponse("That person has no team in the league, or the season is over."),
+      },
+    }),
+    async (c) =>
+      c.json(
+        await leagues.setCommissioner(
+          c.get("user"),
+          c.req.valid("param").leagueId,
+          c.req.valid("json").userId,
+        ),
+        200,
+      ),
+  );
+
+  for (const on of [true, false]) {
+    app.openapi(
+      createRoute({
+        method: on ? "post" : "delete",
+        path: "/api/v1/leagues/{leagueId}/teams/{teamId}/handover",
+        tags: ["leagues"],
+        summary: on ? "Put out a link that hands a team over" : "Take a handover link back",
+        description: on
+          ? "Commissioner only. Whoever opens the link, signed in and with no team in the league, takes the team as it is: players, record and picks. Whoever had it is out of the league. The link works once, and a new one replaces the old. Not for the commissioner's own team."
+          : "Commissioner only. The link stops working.",
+        security: signedIn,
+        middleware: [requireUser] as const,
+        request: { params: z.object({ leagueId, teamId }) },
+        responses: {
+          200: {
+            description: "The league. The team's `handoverCode` is the link's code, or null.",
+            content: json(LeagueSchema),
+          },
+          401: unauthenticated,
+          403: notCommissioner,
+          404: errorResponse("No such league or team."),
+          409: errorResponse("The team is the commissioner's own, or the season is over."),
+        },
+      }),
+      async (c) => {
+        const { leagueId: league, teamId: team } = c.req.valid("param");
+        return c.json(await leagues.offerTeam(c.get("user"), league, team, on), 200);
+      },
+    );
+  }
+
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/api/v1/handovers/{handoverCode}",
+      tags: ["leagues"],
+      summary: "What a handover link leads to",
+      description: "Works without signing in, so the link can show the team first.",
+      request: { params: z.object({ handoverCode }) },
+      responses: {
+        200: { description: "The team on offer.", content: json(HandoverSchema) },
+        404: noHandover,
+      },
+    }),
+    async (c) => {
+      const user = c.get("tokenUser") ?? (await getUser(c.req.raw.headers));
+      return c.json(await leagues.previewHandover(user, c.req.valid("param").handoverCode), 200);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "post",
+      path: "/api/v1/handovers/{handoverCode}/accept",
+      tags: ["leagues"],
+      summary: "Take over a team",
+      security: signedIn,
+      middleware: [requireUser] as const,
+      request: { params: z.object({ handoverCode }) },
+      responses: {
+        200: { description: "The league, with the team now yours.", content: json(LeagueSchema) },
+        401: unauthenticated,
+        404: noHandover,
+        409: errorResponse("You already have a team in the league."),
+      },
+    }),
+    async (c) =>
+      c.json(await leagues.acceptHandover(c.get("user"), c.req.valid("param").handoverCode), 200),
   );
 
   app.openapi(

@@ -105,12 +105,15 @@ describe("routing", () => {
     expect(res.status).toBe(200);
     const doc = (await res.json()) as { paths: Record<string, unknown> };
     expect(Object.keys(doc.paths).sort()).toEqual([
+      "/api/v1/handovers/{handoverCode}",
+      "/api/v1/handovers/{handoverCode}/accept",
       "/api/v1/health",
       "/api/v1/instance",
       "/api/v1/invites/{inviteCode}",
       "/api/v1/invites/{inviteCode}/join",
       "/api/v1/leagues",
       "/api/v1/leagues/{leagueId}",
+      "/api/v1/leagues/{leagueId}/commissioner",
       "/api/v1/leagues/{leagueId}/draft",
       "/api/v1/leagues/{leagueId}/draft/order",
       "/api/v1/leagues/{leagueId}/draft/pause",
@@ -141,6 +144,7 @@ describe("routing", () => {
       "/api/v1/leagues/{leagueId}/teams/{teamId}",
       "/api/v1/leagues/{leagueId}/teams/{teamId}/draft/autopick",
       "/api/v1/leagues/{leagueId}/teams/{teamId}/draft/queue",
+      "/api/v1/leagues/{leagueId}/teams/{teamId}/handover",
       "/api/v1/leagues/{leagueId}/teams/{teamId}/keepers",
       "/api/v1/leagues/{leagueId}/teams/{teamId}/lineup",
       "/api/v1/leagues/{leagueId}/teams/{teamId}/lineup/locks",

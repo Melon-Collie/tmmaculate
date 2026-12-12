@@ -23,10 +23,12 @@ database migrations, generated OpenAPI document.
 - Done: commissioner mode. The commissioner's powers over other teams are
   put away until asked for, so the app is the same for them as for anyone.
 
+- Done: handing a league to another commissioner, and a team to a new
+  owner by a link, at any point in the season.
+
 Left for when they are needed:
 
 - Changing the email address of an account.
-- Handing a league to another commissioner.
 
 ## 2. NBA data (done, on ESPN and balldontlie)
 
@@ -68,8 +70,7 @@ Left for when they are needed:
   balldontlie plan and one more request for every game.
 - Standings tiebreakers beyond points scored (head-to-head, divisions).
 - Two-week playoff rounds and a consolation bracket.
-- Handing a team to a new owner mid-season, and changing a schedule once
-  the season has started.
+- Changing a schedule once the season has started.
 - Category and rotisserie formats.
 
 ## 4. Rosters (started)

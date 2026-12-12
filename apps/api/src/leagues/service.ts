@@ -2,8 +2,9 @@
 // routes in ../routes/leagues.ts only translate requests into these calls.
 import { randomBytes } from "node:crypto";
 import { DEFAULT_NBA_RULES } from "@tmmaculate/scoring";
-import { and, asc, count, eq, max, ne, sql } from "drizzle-orm";
+import { and, asc, count, eq, isNull, max, ne, sql } from "drizzle-orm";
 import type {
+  Handover,
   Invite,
   League,
   LeagueChanges,
@@ -79,14 +80,22 @@ function requireKeepersFit(keepers: number, rosterSize: number) {
   }
 }
 
+const noSuchHandover = () =>
+  new LeagueError("not_found", "This link is no longer valid. Ask the commissioner for a new one.");
+
 export function createLeagueService(db: Db, now: () => Date = () => new Date()) {
-  async function teamsOf(tx: Db | Tx, leagueId: number): Promise<LeagueTeam[]> {
+  async function teamsOf(
+    tx: Db | Tx,
+    leagueId: number,
+    forCommissioner: boolean,
+  ): Promise<LeagueTeam[]> {
     const rows = await tx
       .select({
         id: fantasyTeams.id,
         name: fantasyTeams.name,
         ownerId: users.id,
         ownerName: users.name,
+        handoverCode: fantasyTeams.handoverCode,
         playerCount: sql<number>`(select count(*)::int from ${rosterPlayers} where ${rosterPlayers.teamId} = ${fantasyTeams.id})`,
       })
       .from(fantasyTeams)
@@ -98,6 +107,7 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
       name: row.name,
       owner: { id: row.ownerId, name: row.ownerName },
       playerCount: row.playerCount,
+      handoverCode: forCommissioner ? row.handoverCode : null,
     }));
   }
 
@@ -127,7 +137,7 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
       createdAt: league.createdAt.toISOString(),
       hasSchedule: await hasSchedule(tx, leagueId),
       draftStatus: (await draftOf(tx, leagueId))?.status ?? null,
-      teams: await teamsOf(tx, leagueId),
+      teams: await teamsOf(tx, leagueId, league.commissionerId === viewer.id),
     };
   }
 
@@ -349,6 +359,131 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
           .set({ inviteCode: newInviteCode(), updatedAt: new Date() })
           .where(eq(leagues.id, leagueId));
         return detail(tx, leagueId, viewer);
+      });
+    },
+
+    /**
+     * Commissioner only. Makes someone else who has a team in the league its
+     * commissioner. The one who was keeps their team and is a member like any.
+     */
+    async setCommissioner(viewer: Viewer, leagueId: number, userId: string): Promise<League> {
+      return db.transaction(async (tx) => {
+        const { teams } = await lockAsCommissioner(tx, leagueId, viewer);
+        if (!teams.some((team) => team.ownerId === userId)) {
+          throw new LeagueError(
+            "conflict",
+            "The new commissioner has to have a team in the league.",
+          );
+        }
+        await tx
+          .update(leagues)
+          .set({ commissionerId: userId, updatedAt: new Date() })
+          .where(eq(leagues.id, leagueId));
+        return detail(tx, leagueId, viewer);
+      });
+    },
+
+    /**
+     * Commissioner only. Puts out a link that hands a team to whoever opens
+     * it, or with `on` false takes it back. A new link replaces the old one.
+     */
+    async offerTeam(
+      viewer: Viewer,
+      leagueId: number,
+      teamId: number,
+      on: boolean,
+    ): Promise<League> {
+      return db.transaction(async (tx) => {
+        const { league, teams } = await lockAsCommissioner(tx, leagueId, viewer);
+        const team = teams.find((candidate) => candidate.id === teamId);
+        if (!team) throw new LeagueError("not_found", "No such team in this league.");
+        if (on && team.ownerId === league.commissionerId) {
+          throw new LeagueError(
+            "conflict",
+            "The commissioner's team stays with the commissioner. Make someone else commissioner first.",
+          );
+        }
+        await tx
+          .update(fantasyTeams)
+          .set({ handoverCode: on ? newInviteCode() : null, updatedAt: new Date() })
+          .where(eq(fantasyTeams.id, teamId));
+        return detail(tx, leagueId, viewer);
+      });
+    },
+
+    /** What a handover link leads to. Works signed out, so its page can show the team first. */
+    async previewHandover(viewer: Viewer | null, code: string): Promise<Handover> {
+      const [found] = await db
+        .select({
+          leagueId: leagues.id,
+          leagueName: leagues.name,
+          teamId: fantasyTeams.id,
+          teamName: fantasyTeams.name,
+          ownerName: users.name,
+        })
+        .from(fantasyTeams)
+        .innerJoin(leagues, eq(leagues.id, fantasyTeams.leagueId))
+        .innerJoin(users, eq(users.id, fantasyTeams.ownerId))
+        .where(and(eq(fantasyTeams.handoverCode, code), isNull(leagues.endedAt)));
+      if (!found) throw noSuchHandover();
+      const [mine] = viewer
+        ? await db
+            .select({ id: fantasyTeams.id })
+            .from(fantasyTeams)
+            .where(
+              and(eq(fantasyTeams.leagueId, found.leagueId), eq(fantasyTeams.ownerId, viewer.id)),
+            )
+        : [];
+      return {
+        leagueId: found.leagueId,
+        leagueName: found.leagueName,
+        team: { id: found.teamId, name: found.teamName },
+        ownerName: found.ownerName,
+        isMember: mine !== undefined,
+      };
+    },
+
+    /**
+     * The viewer takes the team a handover link is for: its players, its
+     * record, its picks and its place in everything. Whoever had it is out
+     * of the league. The link works once.
+     */
+    async acceptHandover(viewer: Viewer, code: string): Promise<League> {
+      return db.transaction(async (tx) => {
+        const [offered] = await tx
+          .select({ leagueId: fantasyTeams.leagueId })
+          .from(fantasyTeams)
+          .where(eq(fantasyTeams.handoverCode, code));
+        if (!offered) throw noSuchHandover();
+        // Not locked through access.ts (the viewer has no team yet), so the
+        // pages open on the league are told here.
+        const [league] = await tx
+          .select()
+          .from(leagues)
+          .where(eq(leagues.id, offered.leagueId))
+          .for("update");
+        if (!league || league.endedAt) throw noSuchHandover();
+        await leagueChanged(tx, league.id);
+        const teams = await tx
+          .select()
+          .from(fantasyTeams)
+          .where(eq(fantasyTeams.leagueId, league.id));
+        // Looked up again under the lock: the link may have been taken back.
+        const team = teams.find((candidate) => candidate.handoverCode === code);
+        if (!team) throw noSuchHandover();
+        if (teams.some((other) => other.ownerId === viewer.id)) {
+          throw new LeagueError("conflict", "You already have a team in this league.");
+        }
+        if (team.ownerId === league.commissionerId) {
+          throw new LeagueError("conflict", "This team is the commissioner's and stays with them.");
+        }
+        // What was due is settled as the team's old owner left it.
+        await closeDueWeeks(tx, league, now());
+        await tx
+          .update(fantasyTeams)
+          .set({ ownerId: viewer.id, handoverCode: null, updatedAt: new Date() })
+          .where(eq(fantasyTeams.id, team.id));
+        return detail(tx, league.id, viewer);
       });
     },
 

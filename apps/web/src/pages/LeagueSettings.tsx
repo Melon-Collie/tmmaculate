@@ -25,6 +25,120 @@ const SLOT_FIELDS: Record<LineupSlot, string> = {
   UTIL: "Utility (any position)",
 };
 
+/**
+ * Passing things on: the league to another commissioner, and a team to a
+ * new owner. Neither is undone from here, so both ask first.
+ */
+function Handovers({ league }: { league: League }) {
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const others = league.teams.filter((team) => team.owner.id !== league.commissionerId);
+  const [next, setNext] = useState("");
+  const updated = (data: League) => queryClient.setQueryData(["league", league.id], data);
+  const hand = useMutation({
+    mutationFn: (userId: string) => api.setCommissioner(league.id, userId),
+    onSuccess: (data) => {
+      updated(data);
+      // The settings are the new commissioner's now.
+      navigate(`/leagues/${league.id}`);
+    },
+  });
+  const offer = useMutation({
+    mutationFn: ({ teamId, on }: { teamId: number; on: boolean }) =>
+      api.offerTeam(league.id, teamId, on),
+    onSuccess: updated,
+  });
+  if (others.length === 0) return null;
+  const chosen = others.find((team) => team.owner.id === next);
+
+  return (
+    <>
+      <section>
+        <h2>Hand the league over</h2>
+        <p>
+          Makes someone else the commissioner. You keep your team and become a member like any
+          other; only they can hand it back.
+        </p>
+        <Choice
+          label="New commissioner"
+          value={next}
+          options={{
+            "": "Choose a member",
+            ...Object.fromEntries(
+              others.map((team) => [team.owner.id, `${team.owner.name} (${team.name})`]),
+            ),
+          }}
+          onChange={setNext}
+        />
+        <ErrorNote error={hand.error} />
+        <button
+          className="button"
+          type="button"
+          disabled={!chosen || hand.isPending}
+          onClick={() => {
+            if (
+              chosen &&
+              window.confirm(
+                `Make ${chosen.owner.name} the commissioner of ${league.name}? You will no longer be able to change its settings.`,
+              )
+            ) {
+              hand.mutate(chosen.owner.id);
+            }
+          }}
+        >
+          Hand the league over
+        </button>
+      </section>
+
+      <section>
+        <h2>Give a team a new owner</h2>
+        <p>
+          For someone who has left, or wants out. Make a link for their team and send it to whoever
+          takes over: when they open it the team is theirs as it stands, and its old owner is out of
+          the league. A link works once.
+        </p>
+        <ErrorNote error={offer.error} />
+        <ul className="cards" aria-label="Teams to hand over">
+          {others.map((team) => {
+            const link = team.handoverCode
+              ? `${window.location.origin}/take-over/${team.handoverCode}`
+              : null;
+            return (
+              <li key={team.id}>
+                <div className="row">
+                  <div>
+                    <strong>{team.name}</strong>
+                    <span className="muted">{team.owner.name}</span>
+                  </div>
+                  <button
+                    className="button"
+                    type="button"
+                    aria-label={
+                      link ? `Take back the link for ${team.name}` : `Make a link for ${team.name}`
+                    }
+                    disabled={offer.isPending}
+                    onClick={() => offer.mutate({ teamId: team.id, on: link === null })}
+                  >
+                    {link ? "Take the link back" : "Make a link"}
+                  </button>
+                </div>
+                {link ? (
+                  <Field
+                    label={`Link for ${team.name}`}
+                    readOnly
+                    value={link}
+                    onFocus={(event) => event.target.select()}
+                  />
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+    </>
+  );
+}
+
 function SettingsForm({ league }: { league: League }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -231,6 +345,8 @@ function SettingsForm({ league }: { league: League }) {
           </Link>
         </p>
       </form>
+
+      <Handovers league={league} />
 
       <section>
         <h2>Next season</h2>

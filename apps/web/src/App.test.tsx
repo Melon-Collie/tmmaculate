@@ -80,8 +80,20 @@ const LEAGUE: League = {
   hasSchedule: false,
   draftStatus: null,
   teams: [
-    { id: 1, name: "Bricklayers", owner: { id: ANA.id, name: "Ana" }, playerCount: 1 },
-    { id: 2, name: "Airballs", owner: { id: BEN.id, name: "Ben" }, playerCount: 0 },
+    {
+      id: 1,
+      name: "Bricklayers",
+      owner: { id: ANA.id, name: "Ana" },
+      playerCount: 1,
+      handoverCode: null,
+    },
+    {
+      id: 2,
+      name: "Airballs",
+      owner: { id: BEN.id, name: "Ben" },
+      playerCount: 0,
+      handoverCode: null,
+    },
   ],
 };
 
@@ -524,12 +536,60 @@ describe("an invite link", () => {
     expect(signUp.getAttribute("href")).toBe("/sign-up?next=%2Fjoin%2FpZ3kq0Vt8sXw");
   });
 
+  it("hands a team to whoever opens its link, once they are signed in", async () => {
+    const offer = {
+      leagueId: 7,
+      leagueName: "Friday Night Hoops",
+      team: { id: 2, name: "Airballs" },
+      ownerName: "Ben",
+      isMember: false,
+    };
+    open("/take-over/h4nd0v3r", {
+      "GET /api/v1/me": unauthenticated,
+      "GET /api/v1/handovers/h4nd0v3r": () => Response.json(offer),
+    });
+    expect(await screen.findByRole("heading", { name: "Take over Airballs" })).toBeDefined();
+    expect(screen.getByText(/which is Ben's now/)).toBeDefined();
+    // Signing up from here carries the code, where accounts are by invitation.
+    expect(screen.getByRole("link", { name: "Create an account" }).getAttribute("href")).toBe(
+      "/sign-up?next=%2Ftake-over%2Fh4nd0v3r",
+    );
+    cleanup();
+
+    const cy: Me = { id: "u-cy", name: "Cy", email: "cy@example.com", emailVerified: true };
+    const taken: League = {
+      ...LEAGUE,
+      teams: LEAGUE.teams.map((team) =>
+        team.id === 2 ? { ...team, owner: { id: cy.id, name: "Cy" } } : team,
+      ),
+    };
+    let accepted = 0;
+    const { user } = open("/take-over/h4nd0v3r", {
+      "GET /api/v1/me": () => Response.json(cy),
+      "GET /api/v1/handovers/h4nd0v3r": () => Response.json(offer),
+      "POST /api/v1/handovers/h4nd0v3r/accept": () => {
+        accepted += 1;
+        return Response.json(taken);
+      },
+      "GET /api/v1/leagues/7": () => Response.json(taken),
+    });
+    await user.click(await screen.findByRole("button", { name: "Take the team" }));
+    await waitFor(() => expect(address()).toBe("/leagues/7"));
+    expect(accepted).toBe(1);
+  });
+
   it("lets a signed-in visitor name a team and join", async () => {
     const joined: League = {
       ...LEAGUE,
       teams: [
         ...LEAGUE.teams,
-        { id: 3, name: "Latecomers", owner: { id: "u-cy", name: "Cy" }, playerCount: 0 },
+        {
+          id: 3,
+          name: "Latecomers",
+          owner: { id: "u-cy", name: "Cy" },
+          playerCount: 0,
+          handoverCode: null,
+        },
       ],
     };
     const { sent, user } = open("/join/pZ3kq0Vt8sXw", {
@@ -653,6 +713,52 @@ describe("a league's page", () => {
 });
 
 describe("league settings", () => {
+  it("hands the league to another member, and a team to a new owner by a link", async () => {
+    let league: League = LEAGUE;
+    vi.stubGlobal("confirm", () => true);
+    const { sent, user } = open("/leagues/7/settings", {
+      "GET /api/v1/me": () => Response.json(ANA),
+      "GET /api/v1/leagues/7": () => Response.json(league),
+      "POST /api/v1/leagues/7/teams/2/handover": () => {
+        league = {
+          ...LEAGUE,
+          teams: LEAGUE.teams.map((team) =>
+            team.id === 2 ? { ...team, handoverCode: "h4nd0v3r" } : team,
+          ),
+        };
+        return Response.json(league);
+      },
+      "DELETE /api/v1/leagues/7/teams/2/handover": () => {
+        league = LEAGUE;
+        return Response.json(league);
+      },
+      "PUT /api/v1/leagues/7/commissioner": () => {
+        league = { ...LEAGUE, commissionerId: BEN.id };
+        return Response.json(league);
+      },
+    });
+
+    // Her own team is not one to hand on.
+    const teams = await screen.findByRole("list", { name: "Teams to hand over" });
+    expect(within(teams).getAllByRole("listitem")).toHaveLength(1);
+    await user.click(screen.getByRole("button", { name: "Make a link for Airballs" }));
+    const link = (await screen.findByLabelText("Link for Airballs")) as HTMLInputElement;
+    expect(link.value).toBe(`${window.location.origin}/take-over/h4nd0v3r`);
+    await user.click(screen.getByRole("button", { name: "Take back the link for Airballs" }));
+    await waitFor(() => expect(screen.queryByLabelText("Link for Airballs")).toBeNull());
+
+    const hand = screen.getByRole("button", { name: "Hand the league over" });
+    expect((hand as HTMLButtonElement).disabled).toBe(true);
+    await user.selectOptions(screen.getByLabelText("New commissioner"), "Ben (Airballs)");
+    await user.click(hand);
+    // The settings are Ben's now, so she is back on the league's page.
+    await waitFor(() => expect(address()).toBe("/leagues/7"));
+    expect(sent.at(-1)).toEqual({
+      request: "PUT /api/v1/leagues/7/commissioner",
+      body: { userId: BEN.id },
+    });
+  });
+
   it("saves the name, size and scoring, leaving out categories made blank", async () => {
     const { sent, user } = open("/leagues/7/settings", {
       "GET /api/v1/me": () => Response.json(ANA),
@@ -1310,7 +1416,7 @@ describe("the players page", () => {
     const league = (): League => ({
       ...LEAGUE,
       teams: LEAGUE.teams.map((team) =>
-        team.id === 2 && added ? { ...team, playerCount: 1 } : team,
+        team.id === 2 && added ? { ...team, playerCount: 1, handoverCode: null } : team,
       ),
     });
     const { sent, user } = open("/leagues/7/players", {
@@ -1337,7 +1443,7 @@ describe("the players page", () => {
     const everyone = "GET /api/v1/leagues/7/players?availability=all&sort=points&limit=50&offset=0";
     const full: League = {
       ...LEAGUE,
-      teams: LEAGUE.teams.map((team) => ({ ...team, playerCount: 2 })),
+      teams: LEAGUE.teams.map((team) => ({ ...team, playerCount: 2, handoverCode: null })),
     };
     const { user } = open("/leagues/7/players", {
       "GET /api/v1/me": () => Response.json(BEN),
@@ -1619,7 +1725,7 @@ describe("a player's page", () => {
       "GET /api/v1/leagues/7": () =>
         Response.json({
           ...LEAGUE,
-          teams: LEAGUE.teams.map((team) => ({ ...team, playerCount: 2 })),
+          teams: LEAGUE.teams.map((team) => ({ ...team, playerCount: 2, handoverCode: null })),
         }),
     });
     const add = await screen.findByRole("button", { name: "Add him to Airballs" });
@@ -2464,7 +2570,13 @@ describe("a league with a schedule", () => {
           hasSchedule: true,
           teams: [
             ...LEAGUE.teams,
-            { id: 3, name: "Cherry Pickers", owner: { id: cy.id, name: "Cy" }, playerCount: 0 },
+            {
+              id: 3,
+              name: "Cherry Pickers",
+              owner: { id: cy.id, name: "Cy" },
+              playerCount: 0,
+              handoverCode: null,
+            },
           ],
         }),
       "GET /api/v1/leagues/7/matchups/52": () => Response.json(MATCHUP),
@@ -2958,6 +3070,7 @@ describe("playoffs", () => {
         name: `Team ${index + 1}`,
         owner: { id: index === 0 ? ANA.id : `u-${index}`, name: `Owner ${index + 1}` },
         playerCount: 0,
+        handoverCode: null,
       })),
     };
     let made = false;
@@ -4022,7 +4135,7 @@ describe("trades", () => {
     // Rosters hold two and Ana has two; the offer is two players for one.
     const league: League = {
       ...LEAGUE,
-      teams: LEAGUE.teams.map((team) => ({ ...team, playerCount: 2 })),
+      teams: LEAGUE.teams.map((team) => ({ ...team, playerCount: 2, handoverCode: null })),
     };
     const offer = tradeOf({
       from: { team: { id: 2, name: "Airballs" }, players: [KIT_T, RORY_T], picks: [], drops: [] },
@@ -4446,7 +4559,7 @@ describe("waivers", () => {
     let claims: WaiverClaim[] = [];
     const full: League = {
       ...BIDS,
-      teams: BIDS.teams.map((team) => ({ ...team, playerCount: 2 })),
+      teams: BIDS.teams.map((team) => ({ ...team, playerCount: 2, handoverCode: null })),
     };
     const { sent, user } = open("/leagues/7/players", {
       ...answers(BEN, full, () => waiversOf({ claims })),

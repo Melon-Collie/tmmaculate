@@ -8,7 +8,15 @@ import { APIError } from "better-auth/api";
 import { openAPI } from "better-auth/plugins";
 import { and, eq, isNull } from "drizzle-orm";
 import type { Db } from "./db/client.ts";
-import { accounts, instanceSecrets, leagues, sessions, users, verifications } from "./db/schema.ts";
+import {
+  accounts,
+  fantasyTeams,
+  instanceSecrets,
+  leagues,
+  sessions,
+  users,
+  verifications,
+} from "./db/schema.ts";
 import type { EmailMessage } from "./email/mailer.ts";
 import { passwordResetEmail, verificationEmail } from "./email/messages.ts";
 
@@ -104,6 +112,15 @@ export function createAuth({
           .where(and(eq(leagues.inviteCode, code), isNull(leagues.endedAt)))
       : [];
     if (league) return;
+    // A link that hands a team over invites its new owner just as well.
+    const [team] = code
+      ? await db
+          .select({ id: fantasyTeams.id })
+          .from(fantasyTeams)
+          .innerJoin(leagues, eq(leagues.id, fantasyTeams.leagueId))
+          .where(and(eq(fantasyTeams.handoverCode, code), isNull(leagues.endedAt)))
+      : [];
+    if (team) return;
     throw new APIError("FORBIDDEN", {
       code: "INVITE_REQUIRED",
       message:

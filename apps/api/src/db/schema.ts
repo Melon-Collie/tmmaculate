@@ -463,6 +463,11 @@ export const fantasyTeams = pgTable(
     waiverPriority: integer().notNull().default(0),
     /** How much of the league's bidding budget the team has spent this season. */
     faabSpent: integer().notNull().default(0),
+    /**
+     * Set while the commissioner is handing the team to someone new: whoever
+     * opens the link with this code, and has no team in the league, takes it.
+     */
+    handoverCode: text().unique(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
