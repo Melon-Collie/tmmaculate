@@ -173,6 +173,7 @@ export function createTradeService(db: Db, now: () => Date = () => new Date()) {
         reviewEndsAt: row.reviewEndsAt?.toISOString() ?? null,
         closedAt: row.closedAt?.toISOString() ?? null,
         reason: row.reason,
+        counterTo: row.counterTo,
         vetoes:
           row.review === "league"
             ? {
@@ -370,6 +371,21 @@ export function createTradeService(db: Db, now: () => Date = () => new Date()) {
           );
         }
         if (pastDeadline(league, at)) throw new LeagueError("conflict", PAST_DEADLINE);
+        if (input.counterTo !== undefined) {
+          // The answer to an offer is another offer: theirs is declined
+          // here, and stands again if this one is refused below.
+          const theirs = await find(tx, leagueId, input.counterTo, myTeamId);
+          if (theirs.status !== "proposed") {
+            throw new LeagueError("conflict", ENDED[theirs.status]);
+          }
+          if (theirs.toTeamId !== myTeamId || theirs.fromTeamId !== other.id) {
+            throw new LeagueError(
+              "conflict",
+              "A counter-offer goes to the team that made your team the offer.",
+            );
+          }
+          await endTrade(tx, theirs.id, "declined", at);
+        }
 
         const give = offered(myTeamId, input.give);
         const get = offered(other.id, input.get);
@@ -416,6 +432,7 @@ export function createTradeService(db: Db, now: () => Date = () => new Date()) {
             fromTeamId: myTeamId,
             toTeamId: other.id,
             proposedBy: viewer.id,
+            counterTo: input.counterTo ?? null,
             createdAt: at,
           })
           .returning({ id: trades.id });

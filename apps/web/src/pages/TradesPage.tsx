@@ -19,10 +19,12 @@ const moment = new Intl.DateTimeFormat("en-US", {
 function standing(trade: Trade, myTeamId: number): string {
   const closed = trade.closedAt ? day.format(new Date(trade.closedAt)) : "";
   switch (trade.status) {
-    case "proposed":
+    case "proposed": {
+      const what = trade.counterTo === null ? "Offered" : "A counter-offer";
       return trade.to.team.id === myTeamId
-        ? "Offered to you"
-        : `Waiting for ${trade.to.team.name} to answer`;
+        ? `${what} to you`
+        : `${trade.counterTo === null ? "Waiting" : "Your counter-offer · waiting"} for ${trade.to.team.name} to answer`;
+    }
     case "accepted":
       if (trade.review === "commissioner") return "Agreed · waiting for the commissioner";
       return trade.reviewEndsAt
@@ -190,6 +192,11 @@ function TradeCard({
             >
               Decline
             </button>
+          ) : null}
+          {can.decline ? (
+            <Link className="button" to={`/leagues/${league.id}/trades/new?counter=${trade.id}`}>
+              Counter
+            </Link>
           ) : null}
           {can.withdraw ? (
             <button

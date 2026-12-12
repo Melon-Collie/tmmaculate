@@ -117,7 +117,7 @@ Left for when they are needed:
 - Left: the commissioner setting the order or a budget by hand.
 - Done: an email when your team gets a trade offer.
 - Done: a trade deadline, a day the league sets.
-- Left: counter-offers.
+- Done: counter-offers, which decline the offer they answer.
 
 ## 5. Draft (started)
 

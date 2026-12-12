@@ -99,6 +99,9 @@ const TradeSchema = z
       description: "When it was completed or ended some other way.",
     }),
     reason: z.string().nullable().openapi({ description: "Why it is void." }),
+    counterTo: z.number().int().nullable().openapi({
+      description: "The id of the offer this one answers, for a counter-offer.",
+    }),
     vetoes: z
       .object({
         count: z.number().int(),
@@ -204,6 +207,10 @@ export function registerTradeRoutes(app: OpenAPIHono<AppEnv>, { getUser, trades 
               dropPlayerIds: PlayerIds.optional().openapi({
                 description:
                   "Players of yours to release when the trade goes through, to make room.",
+              }),
+              counterTo: z.number().int().positive().optional().openapi({
+                description:
+                  "An offer that team made yours and that is still open. It is declined as this one is made; if this one is refused, it stays as it was.",
               }),
             })
             .openapi("NewTrade"),

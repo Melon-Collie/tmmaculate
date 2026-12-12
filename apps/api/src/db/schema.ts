@@ -962,6 +962,8 @@ export const trades = pgTable(
     closedAt: timestamp({ withTimezone: true }),
     /** Why it is void, for the two teams to read. */
     reason: text(),
+    /** The offer this one was made in answer to, which it declined. */
+    counterTo: integer().references((): AnyPgColumn => trades.id, { onDelete: "set null" }),
     createdAt: createdAt(),
   },
   (t) => [

@@ -387,7 +387,11 @@ browser ──▶ app container ──▶ Postgres
   and accepted; after it both are refused, and an offer left open can only
   be declined or withdrawn. A trade agreed on in time still goes through its
   review. The day belongs to its season: the next one starts without.
-- **Not built yet:** counter-offers, offers that expire,
+- **A counter-offer is an offer that declines another** (`trades.counter_to`).
+  The team an offer was made to answers with one of its own to the team
+  that made it, in the same transaction: if the new offer is refused, the
+  old one stands. The web app starts it from the offer it answers.
+- **Not built yet:** offers that expire,
   picks more than one season ahead, and trades among three teams. The team
   an offer is made to is emailed (see "Notices"); nothing else about a
   trade is.

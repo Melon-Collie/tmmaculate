@@ -947,6 +947,8 @@ export interface Trade {
   closedAt: string | null;
   /** Why it is void. */
   reason: string | null;
+  /** The offer this one answers, for a counter-offer. Null otherwise. */
+  counterTo: number | null;
   /** For a trade the league reviews: the votes against it. */
   vetoes: {
     count: number;
@@ -994,6 +996,11 @@ export interface NewTrade {
   get: TradeOffer;
   /** Players of yours to release when the trade goes through, to make room. */
   dropPlayerIds?: number[] | undefined;
+  /**
+   * An offer `toTeamId` made your team, which this one answers: it is
+   * declined as this one is made.
+   */
+  counterTo?: number | undefined;
 }
 
 /** Who owns the draft picks that can be traded now. */

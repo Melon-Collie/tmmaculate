@@ -4098,6 +4098,7 @@ describe("trades", () => {
     reviewEndsAt: null,
     closedAt: null,
     reason: null,
+    counterTo: null,
     vetoes: null,
     can: NOTHING,
     ...changes,
@@ -4442,6 +4443,75 @@ describe("trades", () => {
       expect(ended.textContent).not.toContain("It waits");
       cleanup();
     }
+  });
+
+  it("answer an offer with another, which starts as the one made", async () => {
+    const offer = tradeOf({ can: { ...NOTHING, accept: true, decline: true } });
+    const mine = rosterOf(1, "Bricklayers", [
+      player(11, "Sam Fixture", { fantasyTeam: { id: 1, name: "Bricklayers" } }),
+    ]);
+    const theirs = rosterOf(2, "Airballs", [
+      player(13, "Kit Unreal", { fantasyTeam: { id: 2, name: "Airballs" } }),
+      player(12, "Rory Mock", { fantasyTeam: { id: 2, name: "Airballs" } }),
+    ]);
+    const airballs = { id: 2, name: "Airballs" };
+    const { sent, user } = open("/leagues/7/trades", {
+      ...answers(ANA, () => listOf([offer])),
+      "GET /api/v1/leagues/7/teams/1": () => Response.json(mine),
+      "GET /api/v1/leagues/7/teams/2": () => Response.json(theirs),
+      "GET /api/v1/leagues/7/picks": () =>
+        Response.json({
+          seasons: [
+            {
+              season: 2028,
+              rounds: 1,
+              picks: [{ round: 1, originalTeam: airballs, owner: airballs }],
+            },
+          ],
+        }),
+      "POST /api/v1/leagues/7/trades": () =>
+        Response.json(tradeOf({ id: 6, counterTo: 5 }), { status: 201 }),
+    });
+    await user.click(await screen.findByRole("link", { name: "Counter" }));
+    expect(await screen.findByRole("heading", { name: "Make a counter-offer" })).toBeDefined();
+    expect(screen.queryByRole("combobox", { name: "Trade with" })).toBeNull();
+    const give = within(await screen.findByRole("group", { name: "You give" }));
+    const get = within(screen.getByRole("group", { name: "Airballs gives" }));
+    // What they offered is ticked already.
+    expect(give.getByRole("checkbox", { name: /Sam Fixture/ })).toHaveProperty("checked", true);
+    expect(get.getByRole("checkbox", { name: /Kit Unreal/ })).toHaveProperty("checked", true);
+    expect(get.getByRole("checkbox", { name: /Rory Mock/ })).toHaveProperty("checked", false);
+    expect(screen.getByText(/Sending it declines the offer they made you\./)).toBeDefined();
+
+    // Ana would rather have Rory than Kit.
+    await user.click(get.getByRole("checkbox", { name: /Kit Unreal/ }));
+    await user.click(get.getByRole("checkbox", { name: /Rory Mock/ }));
+    await user.click(screen.getByRole("button", { name: "Send the counter-offer" }));
+    await waitFor(() => expect(address()).toBe("/leagues/7/trades"));
+    expect(sent).toEqual([
+      {
+        request: "POST /api/v1/leagues/7/trades",
+        body: {
+          toTeamId: 2,
+          give: { playerIds: [11], picks: [] },
+          get: { playerIds: [12], picks: [{ season: 2028, round: 1, originalTeamId: 2 }] },
+          dropPlayerIds: [],
+          counterTo: 5,
+        },
+      },
+    ]);
+    cleanup();
+
+    // The team that got it sees what it is.
+    open(
+      "/leagues/7/trades",
+      answers(ANA, () =>
+        listOf([
+          tradeOf({ id: 6, counterTo: 4, can: { ...NOTHING, accept: true, decline: true } }),
+        ]),
+      ),
+    );
+    expect(await screen.findByText("A counter-offer to you")).toBeDefined();
   });
 
   it("have their review set by the commissioner", async () => {

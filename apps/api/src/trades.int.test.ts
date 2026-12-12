@@ -489,6 +489,63 @@ describe("offering a trade", () => {
   });
 });
 
+describe("a counter-offer", () => {
+  it("declines the offer it answers and goes back the other way", async () => {
+    const { ana, ben, cat, base, anaTeam, benTeam, catTeam, offer } = await made({}, [
+      ["Ace Guard", "Di Guard"],
+      ["Bo Forward", "Ed Forward"],
+      ["Cy Center"],
+    ]);
+    const first = await tradeOf(offer(["Di Guard"], ["Bo Forward"]), 201);
+    expect(first.counterTo).toBeNull();
+    const counter = (user: Browser, toTeamId: number, give: Name[], get: Name[], id: number) =>
+      user.post(`${base}/trades`, {
+        toTeamId,
+        give: { playerIds: give.map((name) => idOf[name]) },
+        get: { playerIds: get.map((name) => idOf[name]) },
+        counterTo: id,
+      });
+
+    // It answers an offer made to your own team, by the team it goes to.
+    expect(
+      await messageOf(await counter(cat, anaTeam, ["Cy Center"], ["Di Guard"], first.id), 404),
+    ).toBe("No such trade.");
+    expect(
+      await messageOf(await counter(ana, benTeam, ["Ace Guard"], ["Bo Forward"], first.id), 409),
+    ).toBe("A counter-offer goes to the team that made your team the offer.");
+    expect(
+      await messageOf(await counter(ben, catTeam, ["Bo Forward"], ["Cy Center"], first.id), 409),
+    ).toBe("A counter-offer goes to the team that made your team the offer.");
+    // One that cannot be made leaves the offer as it was.
+    expect((await counter(ben, anaTeam, ["Cy Center"], ["Ace Guard"], first.id)).status).toBe(409);
+    expect((await tradesOf(ben, base)).trades.map((trade) => trade.status)).toEqual(["proposed"]);
+
+    at("2026-11-29T21:00:00Z");
+    const second = await tradeOf(
+      counter(ben, anaTeam, ["Bo Forward"], ["Ace Guard"], first.id),
+      201,
+    );
+    expect(second).toMatchObject({ status: "proposed", counterTo: first.id });
+    expect(terms(second)).toEqual(["Team Ben gives Bo Forward", "Team Ana gives Ace Guard"]);
+    expect(
+      (await tradesOf(ana, base)).trades.map((trade) => [trade.id, trade.status, trade.can.accept]),
+    ).toEqual([
+      [second.id, "proposed", true],
+      [first.id, "declined", false],
+    ]);
+    expect(await noticesOf(db)).toContain(`Ana: trade_offer trade:${second.id}`);
+    // The offer it answered is over.
+    expect(
+      await messageOf(await counter(ben, anaTeam, ["Ed Forward"], ["Ace Guard"], first.id), 409),
+    ).toBe("This trade was declined.");
+
+    expect((await tradeOf(ana.post(`${base}/trades/${second.id}/accept`, {}))).status).toBe(
+      "completed",
+    );
+    expect(await rosterOf(ana, base, anaTeam)).toEqual(["Bo Forward", "Di Guard"]);
+  });
+});
+
 describe("a trade deadline", () => {
   it("closes offers and acceptances after its day, Eastern", async () => {
     const { ana, ben, base, anaTeam, offer } = await made({ tradeDeadline: "2026-12-01" }, [
