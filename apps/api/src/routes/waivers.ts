@@ -66,11 +66,12 @@ const WaiversSchema = z
     type: WaiverTypeSchema,
     freeAgents: FreeAgentRuleSchema,
     waiverDays: z.number().int(),
+    waiverHour: z.number().int(),
     faabBudget: z.number().int(),
     nextRunAt: z.string().nullable().openapi({
       format: "date-time",
       description:
-        "The next daily run: 8 in the morning, US Eastern time. Null when the league has no waivers.",
+        "The next daily run, at the league's `waiverHour`, US Eastern time. Null when the league has no waivers.",
     }),
     myTeamId: z.number().int(),
     closed: z.string().nullable().openapi({

@@ -142,12 +142,19 @@ export interface League {
   tradeReview: TradeReview;
   /** How long the league has to vote a trade down, when `tradeReview` is "league". */
   tradeReviewHours: number;
+  /**
+   * The last day (YYYY-MM-DD, US Eastern) a trade can be offered or accepted.
+   * Null when there is no deadline.
+   */
+  tradeDeadline: string | null;
   /** How players nobody has are shared out when more than one team wants them. */
   waivers: WaiverType;
   /** How a player who is not on waivers is picked up. */
   freeAgents: FreeAgentRule;
   /** How many days a dropped player, and everyone a draft leaves over, stays on waivers. */
   waiverDays: number;
+  /** The hour of the day, 0 to 23 US Eastern, at which claims are settled. */
+  waiverHour: number;
   /** What each team has to bid with over the season, when `waivers` is "faab". */
   faabBudget: number;
   maxTeams: number;
@@ -205,12 +212,16 @@ export interface NewLeague {
   tradeReview?: TradeReview | undefined;
   /** 1 to 168. Defaults to 24. */
   tradeReviewHours?: number | undefined;
+  /** A day, YYYY-MM-DD. Defaults to none. */
+  tradeDeadline?: string | null | undefined;
   /** Defaults to "rolling". */
   waivers?: WaiverType | undefined;
   /** Defaults to "open". */
   freeAgents?: FreeAgentRule | undefined;
   /** 0 to 7. Defaults to 2. */
   waiverDays?: number | undefined;
+  /** 0 to 23, US Eastern. Defaults to 8. */
+  waiverHour?: number | undefined;
   /** 0 to 10000. Defaults to 100. */
   faabBudget?: number | undefined;
   lineupSlots?: LineupSlots | undefined;
@@ -226,10 +237,14 @@ export interface LeagueChanges {
   scoringRules?: ScoringRules | undefined;
   tradeReview?: TradeReview | undefined;
   tradeReviewHours?: number | undefined;
+  /** Null takes the deadline away. */
+  tradeDeadline?: string | null | undefined;
   /** Turning waivers off ends the claims that are waiting. */
   waivers?: WaiverType | undefined;
   freeAgents?: FreeAgentRule | undefined;
   waiverDays?: number | undefined;
+  /** Claims that are waiting are settled at the new hour. */
+  waiverHour?: number | undefined;
   faabBudget?: number | undefined;
 }
 
@@ -958,6 +973,8 @@ export interface LeagueTrades {
   myTeamId: number;
   tradeReview: TradeReview;
   tradeReviewHours: number;
+  /** The last day a trade can be offered or accepted. Null for none. */
+  tradeDeadline: string | null;
   /** Null when trades can be proposed; otherwise why not. */
   closed: string | null;
 }
@@ -1048,6 +1065,8 @@ export interface LeagueWaivers {
   type: WaiverType;
   freeAgents: FreeAgentRule;
   waiverDays: number;
+  /** The hour of the day, US Eastern, at which claims are settled. */
+  waiverHour: number;
   faabBudget: number;
   /** The next daily run. Null when the league has no waivers. */
   nextRunAt: string | null;

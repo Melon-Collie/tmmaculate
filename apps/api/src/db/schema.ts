@@ -430,10 +430,17 @@ export const leagues = pgTable("leagues", {
   tradeReview: tradeReview().notNull().default("none"),
   /** How long the league has to vote an accepted trade down, when it reviews them. */
   tradeReviewHours: integer().notNull().default(24),
+  /**
+   * The last day, US Eastern, on which a trade can be offered or accepted.
+   * Null for no deadline. It belongs to this season: the next starts without.
+   */
+  tradeDeadline: date(),
   waivers: waiverType().notNull().default("none"),
   freeAgents: freeAgentRule().notNull().default("open"),
   /** How long a dropped player, and everyone left over by a draft, stays on waivers. */
   waiverDays: integer().notNull().default(2),
+  /** The hour of the day, US Eastern, at which claims are settled. */
+  waiverHour: integer().notNull().default(8),
   /** What each team has to bid with over a season, when waivers go by bids. */
   faabBudget: integer().notNull().default(100),
   createdAt: createdAt(),

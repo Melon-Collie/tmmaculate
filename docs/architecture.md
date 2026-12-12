@@ -382,7 +382,12 @@ browser ──▶ app container ──▶ Postgres
 - **Trades stop for a draft.** Starting one ends every open trade, and none
   can be offered or accepted until it is over. Starting the next season ends
   the old season's open trades too.
-- **Not built yet:** a trade deadline, counter-offers, offers that expire,
+- **A deadline is a league setting** (`leagues.trade_deadline`, a day in
+  US Eastern time, or none). Through the end of that day trades are offered
+  and accepted; after it both are refused, and an offer left open can only
+  be declined or withdrawn. A trade agreed on in time still goes through its
+  review. The day belongs to its season: the next one starts without.
+- **Not built yet:** counter-offers, offers that expire,
   picks more than one season ahead, and trades among three teams. The team
   an offer is made to is emailed (see "Notices"); nothing else about a
   trade is.
@@ -404,8 +409,11 @@ browser ──▶ app container ──▶ Postgres
   waivers is added at once by the first team to ask. "claims": every free
   agent has to be claimed. The player list says which it is for each player
   (`claimRunsAt`), and `rosters.add` refuses a player who has to be claimed.
-- **Claims are settled once a day**, at 8 in the morning US Eastern time
-  (`WAIVER_HOUR` in `leagues/waiverwire.ts`). A claim waits for the first run
+- **Claims are settled once a day**, at an hour of US Eastern time the
+  league chooses (`leagues.waiver_hour`, 8 in the morning unless it says
+  otherwise). When the hour changes, claims that wait are settled at the new
+  one, and a player on waivers still comes off at the run he was put there
+  until. A claim waits for the first run
   after it was made, and for the player to come off waivers. By priority,
   the team at the front of the order gets the claim it ranks highest that
   can still win, and goes to the back. By bids, the highest bid goes first,

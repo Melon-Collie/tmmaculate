@@ -16,11 +16,13 @@ import {
   leagueId,
   noLeague,
   signedIn,
+  TradeDeadline,
   TradeReviewHours,
   TradeReviewSchema,
   teamId,
   unauthenticated,
   WaiverDays,
+  WaiverHour,
   WaiverTypeSchema,
 } from "./shared.ts";
 
@@ -88,8 +90,16 @@ const LeagueSchema = z
     tradeReviewHours: z.number().int().openapi({
       description: 'How long the league has to vote a trade down, when `tradeReview` is "league".',
     }),
+    tradeDeadline: z.string().nullable().openapi({
+      description:
+        "The last day (US Eastern) a trade can be offered or accepted. Null when there is no deadline.",
+      example: "2027-02-11",
+    }),
     waivers: WaiverTypeSchema,
     freeAgents: FreeAgentRuleSchema,
+    waiverHour: z.number().int().openapi({
+      description: "The hour of the day, US Eastern time, at which claims are settled.",
+    }),
     waiverDays: z.number().int().openapi({
       description:
         "How many days a dropped player, and everyone a draft leaves over, stays on waivers. He comes off at the first daily run after that.",
@@ -267,6 +277,12 @@ export function registerLeagueRoutes(
                 description: 'Defaults to "open".',
               }),
               waiverDays: WaiverDays.optional().openapi({ description: "Defaults to 2." }),
+              waiverHour: WaiverHour.optional().openapi({
+                description: "Defaults to 8, in the morning.",
+              }),
+              tradeDeadline: TradeDeadline.nullable().optional().openapi({
+                description: "Defaults to none.",
+              }),
               faabBudget: FaabBudget.optional().openapi({ description: "Defaults to 100." }),
               lineupSlots: LineupSlots.optional().openapi({
                 description: "Defaults to 2 guards, 2 forwards, 1 center and 2 utility.",
@@ -328,6 +344,14 @@ export function registerLeagueRoutes(
                 description: "A trade already agreed on keeps the review it was accepted under.",
               }),
               tradeReviewHours: TradeReviewHours.optional(),
+              tradeDeadline: TradeDeadline.nullable().optional().openapi({
+                description:
+                  "Null takes it away. A trade two teams agreed on before it still goes through.",
+              }),
+              waiverHour: WaiverHour.optional().openapi({
+                description:
+                  "Claims that are waiting are settled at the new hour. A player on waivers comes off at the run he was put there until.",
+              }),
               waivers: WaiverTypeSchema.optional().openapi({
                 description:
                   'Turning waivers off ("none") ends the claims that are waiting and takes everyone off waivers.',

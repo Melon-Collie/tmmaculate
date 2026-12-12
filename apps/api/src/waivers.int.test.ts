@@ -1,5 +1,6 @@
 // Waivers: the real app and Postgres, a small made-up NBA, and a clock the
-// tests move by hand. Claims are settled at 8 in the morning Eastern, which
+// tests move by hand. Claims are settled at 8 in the morning Eastern unless
+// a league says otherwise, which
 // is 13:00 UTC in these winter weeks.
 import type { StatLine } from "@tmmaculate/scoring";
 import { sql } from "drizzle-orm";
@@ -266,6 +267,7 @@ describe("a league's waiver settings", () => {
       waivers: "rolling",
       freeAgents: "open",
       waiverDays: 2,
+      waiverHour: 8,
       faabBudget: 100,
     });
     expect(await waiversOf(ben, base)).toMatchObject({
@@ -671,6 +673,40 @@ describe("waivers and the draft", () => {
     // After that the rest are free agents.
     expect(await claimRunsAt(ana, base, "Jo Center")).toBeNull();
     expect((await add(ben, teamIds[1] as number, "Jo Center")).status).toBe(201);
+  });
+});
+
+describe("the hour of the daily run", () => {
+  it("is the league's to choose, and the sweep keeps to it", async () => {
+    const { ana, ben, cat, base, benTeam, claim } = await made({
+      freeAgents: "claims",
+      waiverHour: 20,
+    });
+    expect((await ana.patch(base, { waiverHour: 24 })).status).toBe(400);
+    // Sunday afternoon: tonight at 8, which is 01:00 UTC on Monday.
+    expect((await waiversOf(ben, base)).nextRunAt).toBe("2026-11-30T01:00:00.000Z");
+    expect(await claimRunsAt(ben, base, "Ace Guard")).toBe("2026-11-30T01:00:00.000Z");
+    await done(claim(ben, "Ace Guard"), 201);
+
+    at("2026-11-30T00:59:00Z");
+    expect(await settleDueLeagues(db, now())).toBe(0);
+    at("2026-11-30T01:02:00Z");
+    expect(await settleDueLeagues(db, now())).toBe(1);
+    expect(await rosterOf(ana, base, benTeam)).toEqual(["Ace Guard"]);
+    expect((await movesOf(ana, base))[0]).toBe(
+      "Ace Guard: claim Team Ben at 2026-11-30T01:00:00.000Z",
+    );
+
+    // A claim that waits is settled at the hour the league has by then.
+    await done(claim(cat, "Bo Forward"), 201);
+    expect(pending(await waiversOf(cat, base))).toEqual(["Bo Forward"]);
+    const changed = await ana.patch(base, { waiverHour: 6 });
+    expect(await changed.json()).toMatchObject({ waiverHour: 6 });
+    expect((await waiversOf(cat, base)).claims).toMatchObject([
+      { runsAt: "2026-11-30T11:00:00.000Z" },
+    ]);
+    at("2026-11-30T11:30:00Z");
+    expect(results(await waiversOf(cat, base))).toEqual(["Bo Forward: won"]);
   });
 });
 

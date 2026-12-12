@@ -56,9 +56,11 @@ const LEAGUE: League = {
   keepers: 0,
   tradeReview: "none",
   tradeReviewHours: 24,
+  tradeDeadline: null,
   waivers: "none",
   freeAgents: "open",
   waiverDays: 2,
+  waiverHour: 8,
   faabBudget: 100,
   maxTeams: 10,
   rosterSize: 2,
@@ -133,6 +135,7 @@ const NO_TRADES: Omit<LeagueTrades, "myTeamId"> = {
   trades: [],
   tradeReview: "none",
   tradeReviewHours: 24,
+  tradeDeadline: null,
   closed: null,
 };
 
@@ -781,6 +784,7 @@ describe("league settings", () => {
           rosterSize: 2,
           keepers: 0,
           tradeReview: "none",
+          tradeDeadline: null,
           waivers: "none",
           lineupSlots: { G: 1, F: 0, C: 1, UTIL: 0 },
           scoringRules: {
@@ -4457,6 +4461,29 @@ describe("trades", () => {
     await waitFor(() => expect(address()).toBe("/leagues/7"));
     expect(sent[0]?.body).toMatchObject({ tradeReview: "league", tradeReviewHours: 48 });
   });
+
+  it("have a deadline the commissioner sets, which the trades page tells", async () => {
+    const { sent, user } = open("/leagues/7/settings", {
+      ...answers(ANA, () => listOf([])),
+      "PATCH /api/v1/leagues/7": () => Response.json({ ...LEAGUE, tradeDeadline: "2027-02-11" }),
+    });
+    const deadline = await screen.findByLabelText("Trade deadline");
+    expect((deadline as HTMLInputElement).value).toBe("");
+    await user.type(deadline, "2027-02-11");
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(address()).toBe("/leagues/7"));
+    expect(sent[0]?.body).toMatchObject({ tradeDeadline: "2027-02-11" });
+    cleanup();
+
+    open("/leagues/7/trades", {
+      ...answers(ANA, () => listOf([])),
+      "GET /api/v1/leagues/7/trades": () =>
+        Response.json({ ...NO_TRADES, myTeamId: 1, tradeDeadline: "2027-02-11" }),
+    });
+    expect(
+      await screen.findByText(/The last day to trade is Thu, Feb 11, Eastern time\./),
+    ).toBeTruthy();
+  });
 });
 
 describe("waivers", () => {
@@ -4485,6 +4512,7 @@ describe("waivers", () => {
     type: "faab",
     freeAgents: "open",
     waiverDays: 2,
+    waiverHour: 8,
     faabBudget: 50,
     nextRunAt: "2026-12-08T13:00:00.000Z",
     myTeamId: 2,
@@ -4814,6 +4842,11 @@ describe("waivers", () => {
     const days = screen.getByRole("spinbutton", { name: "Days on waivers" });
     await user.clear(days);
     await user.type(days, "3");
+    const hour = screen.getByRole("spinbutton", { name: "Hour claims are settled" });
+    expect(screen.getByText(/Now 8 in the morning\./)).toBeDefined();
+    await user.clear(hour);
+    await user.type(hour, "21");
+    expect(screen.getByText(/Now 9 at night\./)).toBeDefined();
     await user.selectOptions(
       screen.getByRole("combobox", { name: "Other free agents are picked up" }),
       "claims",
@@ -4827,6 +4860,7 @@ describe("waivers", () => {
       waivers: "faab",
       freeAgents: "claims",
       waiverDays: 3,
+      waiverHour: 21,
       faabBudget: 50,
     });
   });

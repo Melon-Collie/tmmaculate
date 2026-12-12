@@ -9,10 +9,13 @@ import { drafts, fantasyTeams, type leagues, waiverPlayers } from "../db/schema.
 import { addDays, atEastern, easternDay } from "./weeks.ts";
 
 type LeagueRow = typeof leagues.$inferSelect;
-type WaiverRules = Pick<LeagueRow, "id" | "waivers" | "freeAgents" | "waiverDays">;
+type WaiverRules = Pick<LeagueRow, "id" | "waivers" | "freeAgents" | "waiverDays" | "waiverHour">;
 
-/** Claims are settled once a day at this hour, US Eastern time. */
-export const WAIVER_HOUR = 8;
+/**
+ * Claims are settled once a day, at an hour of US Eastern time the league
+ * chooses. This is the one a league starts with.
+ */
+export const DEFAULT_WAIVER_HOUR = 8;
 
 export const MAX_WAIVER_DAYS = 7;
 export const DEFAULT_WAIVER_DAYS = 2;
@@ -21,25 +24,25 @@ export const DEFAULT_FAAB_BUDGET = 100;
 
 const DAY = 24 * 60 * 60 * 1000;
 
-/** The first daily run at or after a moment. */
-export function runAtOrAfter(moment: Date): Date {
+/** The first daily run at or after a moment, for a league whose runs are at `hour`. */
+export function runAtOrAfter(moment: Date, hour: number): Date {
   const day = easternDay(moment);
-  const today = atEastern(day, WAIVER_HOUR);
-  return today >= moment ? today : atEastern(addDays(day, 1), WAIVER_HOUR);
+  const today = atEastern(day, hour);
+  return today >= moment ? today : atEastern(addDays(day, 1), hour);
 }
 
 /** The first daily run after a moment: the one that settles a claim made then. */
-export function runAfter(moment: Date): Date {
+export function runAfter(moment: Date, hour: number): Date {
   const day = easternDay(moment);
-  const today = atEastern(day, WAIVER_HOUR);
-  return today > moment ? today : atEastern(addDays(day, 1), WAIVER_HOUR);
+  const today = atEastern(day, hour);
+  return today > moment ? today : atEastern(addDays(day, 1), hour);
 }
 
 /** The latest daily run at or before a moment. */
-export function runAtOrBefore(moment: Date): Date {
+export function runAtOrBefore(moment: Date, hour: number): Date {
   const day = easternDay(moment);
-  const today = atEastern(day, WAIVER_HOUR);
-  return today <= moment ? today : atEastern(addDays(day, -1), WAIVER_HOUR);
+  const today = atEastern(day, hour);
+  return today <= moment ? today : atEastern(addDays(day, -1), hour);
 }
 
 /**
@@ -49,7 +52,7 @@ export function runAtOrBefore(moment: Date): Date {
  */
 export function clearingRun(league: WaiverRules, from: Date): Date | null {
   if (league.waivers === "none" || league.waiverDays === 0) return null;
-  return runAtOrAfter(new Date(from.getTime() + league.waiverDays * DAY));
+  return runAtOrAfter(new Date(from.getTime() + league.waiverDays * DAY), league.waiverHour);
 }
 
 /** Puts players a team has let go on waivers, as of `at`. */
@@ -140,7 +143,7 @@ export async function waiverClock(tx: Pick<Tx, "select">, league: WaiverRules) {
       if (league.waivers === "none") return null;
       const clears = clearsAt(playerId);
       if (clears && clears > from) return clears;
-      return league.freeAgents === "claims" ? runAfter(from) : null;
+      return league.freeAgents === "claims" ? runAfter(from, league.waiverHour) : null;
     },
     /**
      * The run that settles a claim that was made at `from`, whatever has
@@ -149,7 +152,7 @@ export async function waiverClock(tx: Pick<Tx, "select">, league: WaiverRules) {
      */
     settlesAt(playerId: number, from: Date): Date {
       const clears = clearsAt(playerId);
-      return clears && clears > from ? clears : runAfter(from);
+      return clears && clears > from ? clears : runAfter(from, league.waiverHour);
     },
   };
 }

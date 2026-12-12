@@ -4,6 +4,7 @@ import { z } from "@hono/zod-openapi";
 import { createMiddleware } from "hono/factory";
 import type { SessionUser } from "../auth.ts";
 import { type AppEnv, errorBody, errorResponse } from "../http.ts";
+import { isDay } from "../leagues/weeks.ts";
 
 export type GetUser = (headers: Headers) => Promise<SessionUser | null>;
 
@@ -52,5 +53,10 @@ export const FreeAgentRuleSchema = z.enum(["open", "claims"]).openapi("FreeAgent
     'How a player who is not on waivers is picked up. "open": at once, by the first team to add him. "claims": by a claim, settled with the rest at the next daily run.',
 });
 export const WaiverDays = z.number().int().min(0).max(7).openapi({ example: 2 });
+export const WaiverHour = z.number().int().min(0).max(23).openapi({ example: 8 });
+export const TradeDeadline = z
+  .string()
+  .refine(isDay, "Not a day.")
+  .openapi({ example: "2027-02-11", format: "date" });
 export const FaabBudget = z.number().int().min(0).max(10000).openapi({ example: 100 });
 export const TradeReviewHours = z.number().int().min(1).max(168).openapi({ example: 24 });

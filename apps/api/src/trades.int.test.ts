@@ -489,6 +489,66 @@ describe("offering a trade", () => {
   });
 });
 
+describe("a trade deadline", () => {
+  it("closes offers and acceptances after its day, Eastern", async () => {
+    const { ana, ben, base, anaTeam, offer } = await made({ tradeDeadline: "2026-12-01" }, [
+      ["Ace Guard", "Di Guard"],
+      ["Bo Forward", "Ed Forward"],
+      [],
+    ]);
+    expect((await ana.patch(base, { tradeDeadline: "next week" })).status).toBe(400);
+    expect(await tradesOf(ben, base)).toMatchObject({ tradeDeadline: "2026-12-01", closed: null });
+    const first = await tradeOf(offer(["Ace Guard"], ["Bo Forward"]), 201);
+    const second = await tradeOf(offer(["Di Guard"], ["Ed Forward"]), 201);
+
+    // Tuesday, a minute before midnight Eastern.
+    at("2026-12-02T04:59:00Z");
+    expect((await tradeOf(ben.post(`${base}/trades/${first.id}/accept`, {}))).status).toBe(
+      "completed",
+    );
+    at("2026-12-02T05:00:00Z");
+    const late = "The league's trade deadline has passed.";
+    expect(await messageOf(await ben.post(`${base}/trades/${second.id}/accept`, {}), 409)).toBe(
+      late,
+    );
+    expect(await messageOf(await offer(["Bo Forward"], ["Ace Guard"]), 409)).toBe(late);
+    expect((await tradesOf(ben, base)).closed).toBe(late);
+    // An offer left open can still be put away.
+    expect((await tradeOf(ben.post(`${base}/trades/${second.id}/decline`, {}))).status).toBe(
+      "declined",
+    );
+
+    // Only the commissioner moves it, and taking it away opens trades again.
+    expect((await ben.patch(base, { tradeDeadline: null })).status).toBe(403);
+    const opened = await ana.patch(base, { tradeDeadline: null });
+    expect(await opened.json()).toMatchObject({ tradeDeadline: null });
+    expect((await tradesOf(ben, base)).closed).toBeNull();
+    expect((await offer(["Bo Forward"], ["Ace Guard"])).status).toBe(201);
+    expect(await rosterOf(ana, base, anaTeam)).toEqual(["Bo Forward", "Di Guard"]);
+  });
+
+  it("lets a trade agreed on before it through its review", async () => {
+    const { ana, ben, base, anaTeam, offer } = await made(
+      { tradeDeadline: "2026-11-29", tradeReview: "league", tradeReviewHours: 24 },
+      [["Ace Guard"], ["Bo Forward"], [], []],
+    );
+    const trade = await tradeOf(offer(["Ace Guard"], ["Bo Forward"]), 201);
+    expect((await tradeOf(ben.post(`${base}/trades/${trade.id}/accept`, {}))).status).toBe(
+      "accepted",
+    );
+    at("2026-12-01T20:00:00Z");
+    expect(await rosterOf(ana, base, anaTeam)).toEqual(["Bo Forward"]);
+  });
+
+  it("does not go along to the next season, and the run hour does", async () => {
+    const { ana, base } = await made({ tradeDeadline: "2026-12-01", waiverHour: 21 });
+    at("2027-07-10T16:00:00Z");
+    const res = await ana.post(`${base}/next-season`);
+    expect(res.status).toBe(201);
+    expect(await res.json()).toMatchObject({ season: 2028, tradeDeadline: null, waiverHour: 21 });
+  });
+});
+
 describe("a commissioner who reviews trades", () => {
   it("lets an agreed trade through, or stops it", async () => {
     const { ana, ben, cat, league, base, anaTeam, benTeam, catTeam, offer } = await made(

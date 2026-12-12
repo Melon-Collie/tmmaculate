@@ -33,9 +33,9 @@ import type { ClaimRow } from "./waiving.ts";
 export {
   DEFAULT_FAAB_BUDGET,
   DEFAULT_WAIVER_DAYS,
+  DEFAULT_WAIVER_HOUR,
   MAX_FAAB_BUDGET,
   MAX_WAIVER_DAYS,
-  WAIVER_HOUR,
 } from "./waiverwire.ts";
 
 type LeagueRow = typeof leagues.$inferSelect;
@@ -137,8 +137,12 @@ export function createWaiverService(db: Db, now: () => Date = () => new Date()) 
       type: league.waivers,
       freeAgents: league.freeAgents,
       waiverDays: league.waiverDays,
+      waiverHour: league.waiverHour,
       faabBudget: league.faabBudget,
-      nextRunAt: league.waivers === "none" || league.endedAt ? null : runAfter(at).toISOString(),
+      nextRunAt:
+        league.waivers === "none" || league.endedAt
+          ? null
+          : runAfter(at, league.waiverHour).toISOString(),
       myTeamId,
       closed: await whyClosed(tx, league),
       teams: teams.map((team, index) => ({

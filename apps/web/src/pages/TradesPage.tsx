@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { api, type League, type Trade } from "../api.ts";
+import { describeDay } from "../lineups.ts";
 import { plural, reviewRule, TradeSides } from "../trades.tsx";
 import { ErrorNote, LoadFailed, Loading } from "../ui.tsx";
 import { useLeague } from "./LeaguePage.tsx";
@@ -258,7 +259,7 @@ export function TradesPage() {
   if (error) return <LoadFailed error={error} />;
   if (!league.data || !trades.data) return <Loading />;
 
-  const { myTeamId, tradeReview, tradeReviewHours, closed } = trades.data;
+  const { myTeamId, tradeReview, tradeReviewHours, tradeDeadline, closed } = trades.data;
   const open = trades.data.trades.filter(
     (trade) => trade.status === "proposed" || trade.status === "accepted",
   );
@@ -273,6 +274,9 @@ export function TradesPage() {
       <h1>Trades</h1>
       <p className="muted">
         Teams trade players and draft picks. {reviewRule(tradeReview, tradeReviewHours)}
+        {tradeDeadline && !closed
+          ? ` The last day to trade is ${describeDay(tradeDeadline)}, Eastern time.`
+          : null}
       </p>
       {closed ? (
         <p role="status">{closed}</p>

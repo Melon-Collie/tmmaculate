@@ -38,7 +38,12 @@ async function claimsDue(tx: Pick<Tx, "select">, league: LeagueRow, moment: Date
   const made = await tx
     .select()
     .from(waiverClaims)
-    .where(and(pendingIn(league.id), lt(waiverClaims.createdAt, runAtOrBefore(moment))));
+    .where(
+      and(
+        pendingIn(league.id),
+        lt(waiverClaims.createdAt, runAtOrBefore(moment, league.waiverHour)),
+      ),
+    );
   if (made.length === 0) return [];
   const clock = await waiverClock(tx, league);
   return made

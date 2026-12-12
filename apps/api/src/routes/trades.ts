@@ -166,6 +166,7 @@ export function registerTradeRoutes(app: OpenAPIHono<AppEnv>, { getUser, trades 
                 myTeamId: z.number().int(),
                 tradeReview: TradeReviewSchema,
                 tradeReviewHours: z.number().int(),
+                tradeDeadline: z.string().nullable(),
                 closed: z.string().nullable().openapi({
                   description: "Null when trades can be proposed; otherwise why not.",
                 }),

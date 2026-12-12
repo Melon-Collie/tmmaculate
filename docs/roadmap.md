@@ -113,10 +113,11 @@ Left for when they are needed:
   held for a number of days and other free agents either added at once or
   claimed. Claims are settled once a day.
 - Done: an email when a waiver run settles your claims, saying whom you got.
-- Left: a waiver run time the league chooses, and the commissioner setting
-  the order or a budget by hand.
+- Done: the hour of the daily run is the league's to choose.
+- Left: the commissioner setting the order or a budget by hand.
 - Done: an email when your team gets a trade offer.
-- Left: a trade deadline and counter-offers.
+- Done: a trade deadline, a day the league sets.
+- Left: counter-offers.
 
 ## 5. Draft (started)
 

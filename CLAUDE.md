@@ -144,7 +144,8 @@ and `CONTRIBUTING.md` for conventions.
   was due, as of that run. Whatever takes a player off a roster calls
   `putOnWaivers`, and whatever puts one on calls `takeOffWaivers` (a draft
   pick does not: starting a draft calls `clearWaivers`). A claim made on
-  the stroke of a run waits for the next one (`runAfter`).
+  the stroke of a run waits for the next one (`runAfter`). The hour of a
+  run is the league's (`leagues.waiver_hour`), so the run functions take it.
 - The feed is rows, not a query over what happened. Whatever records an add,
   a drop or a claim gives the move a `moveItem` (a claim and its drop share
   one; a trade's moves have none), accepting a trade calls `tradeAgreed`,

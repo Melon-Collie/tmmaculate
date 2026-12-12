@@ -15,7 +15,7 @@ import { seasonName } from "../seasons.ts";
 import { useMe } from "../session.ts";
 import { REVIEW_OPTIONS } from "../trades.tsx";
 import { Choice, ErrorNote, Field, LoadFailed, Loading } from "../ui.tsx";
-import { FREE_AGENT_OPTIONS, WAIVER_OPTIONS } from "../waivers.tsx";
+import { FREE_AGENT_OPTIONS, hourName, WAIVER_OPTIONS } from "../waivers.tsx";
 import { useLeague } from "./LeaguePage.tsx";
 
 const SLOT_FIELDS: Record<LineupSlot, string> = {
@@ -151,6 +151,8 @@ function SettingsForm({ league }: { league: League }) {
   const [waivers, setWaivers] = useState<WaiverType>(league.waivers);
   const [freeAgents, setFreeAgents] = useState<FreeAgentRule>(league.freeAgents);
   const [waiverDays, setWaiverDays] = useState(String(league.waiverDays));
+  const [waiverHour, setWaiverHour] = useState(String(league.waiverHour));
+  const [tradeDeadline, setTradeDeadline] = useState(league.tradeDeadline ?? "");
   const [faabBudget, setFaabBudget] = useState(String(league.faabBudget));
   const [slots, setSlots] = useState(
     () =>
@@ -170,8 +172,11 @@ function SettingsForm({ league }: { league: League }) {
         keepers: Number(keepers),
         tradeReview,
         ...(tradeReview === "league" ? { tradeReviewHours: Number(reviewHours) } : {}),
+        tradeDeadline: tradeDeadline === "" ? null : tradeDeadline,
         waivers,
-        ...(waivers === "none" ? {} : { freeAgents, waiverDays: Number(waiverDays) }),
+        ...(waivers === "none"
+          ? {}
+          : { freeAgents, waiverDays: Number(waiverDays), waiverHour: Number(waiverHour) }),
         ...(waivers === "faab" ? { faabBudget: Number(faabBudget) } : {}),
         lineupSlots: {
           G: Number(slots.G),
@@ -273,17 +278,34 @@ function SettingsForm({ league }: { league: League }) {
             required
           />
         ) : null}
+        <Field
+          label="Trade deadline"
+          hint="The last day a trade can be offered or accepted, US Eastern time. A trade agreed on by then still goes through. Leave it empty for no deadline."
+          type="date"
+          value={tradeDeadline}
+          onChange={(event) => setTradeDeadline(event.target.value)}
+        />
         <Choice label="Waivers" value={waivers} options={WAIVER_OPTIONS} onChange={setWaivers} />
         {waivers === "none" ? null : (
           <>
             <Field
               label="Days on waivers"
-              hint="How long a player a team drops, and everyone a draft leaves over, can only be claimed. Claims are settled every morning at 8 Eastern. 0 to hold nobody."
+              hint="How long a player a team drops, and everyone a draft leaves over, can only be claimed. 0 to hold nobody."
               type="number"
               min={0}
               max={7}
               value={waiverDays}
               onChange={(event) => setWaiverDays(event.target.value)}
+              required
+            />
+            <Field
+              label="Hour claims are settled"
+              hint={`Once a day, US Eastern time, on a 24-hour clock: 8 is 8 in the morning and 20 is 8 at night. Now ${hourName(Number(waiverHour) || 0)}. Claims already waiting are settled at the new hour.`}
+              type="number"
+              min={0}
+              max={23}
+              value={waiverHour}
+              onChange={(event) => setWaiverHour(event.target.value)}
               required
             />
             <Choice

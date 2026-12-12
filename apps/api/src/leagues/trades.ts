@@ -59,6 +59,8 @@ export {
   MIN_REVIEW_HOURS,
 } from "./trading.ts";
 
+import { easternDay } from "./weeks.ts";
+
 type LeagueRow = typeof leagues.$inferSelect;
 type Locked = Awaited<ReturnType<typeof lockAsMember>>;
 
@@ -68,6 +70,15 @@ export const MAX_OPEN_OFFERS = 20;
 export const MAX_TRADE_ITEMS = 30;
 /** How many trades that have ended a league's list goes back. */
 const ENDED_SHOWN = 30;
+
+const PAST_DEADLINE = "The league's trade deadline has passed.";
+
+/**
+ * Whether the league's deadline is behind us. Its day counts, to midnight
+ * US Eastern. A trade agreed on before then still goes through its review.
+ */
+const pastDeadline = (league: { tradeDeadline: string | null }, at: Date) =>
+  league.tradeDeadline !== null && easternDay(at) > league.tradeDeadline;
 
 const noSuchTrade = () => new LeagueError("not_found", "No such trade.");
 
@@ -305,11 +316,14 @@ export function createTradeService(db: Db, now: () => Date = () => new Date()) {
         myTeamId,
         tradeReview: league.tradeReview,
         tradeReviewHours: league.tradeReviewHours,
+        tradeDeadline: league.tradeDeadline,
         closed: league.endedAt
           ? "This season is over."
           : state.drafting
             ? "Trades are closed while the league's draft is under way."
-            : null,
+            : pastDeadline(league, now())
+              ? PAST_DEADLINE
+              : null,
       };
     },
 
@@ -355,6 +369,7 @@ export function createTradeService(db: Db, now: () => Date = () => new Date()) {
             "Trades are closed while the league's draft is under way.",
           );
         }
+        if (pastDeadline(league, at)) throw new LeagueError("conflict", PAST_DEADLINE);
 
         const give = offered(myTeamId, input.give);
         const get = offered(other.id, input.get);
@@ -436,6 +451,7 @@ export function createTradeService(db: Db, now: () => Date = () => new Date()) {
             "Trades are closed while the league's draft is under way.",
           );
         }
+        if (pastDeadline(league, at)) throw new LeagueError("conflict", PAST_DEADLINE);
         const drops = offered(myTeamId, { playerIds: [...dropPlayerIds] }, "drop");
         const items: TradeItem[] = [...(await itemsOf(tx, tradeId)), ...drops];
         requireDropsApart(items);

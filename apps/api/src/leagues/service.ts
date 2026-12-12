@@ -45,7 +45,12 @@ import {
   voidOpenTrades,
   voidTradesOfPicksFrom,
 } from "./trading.ts";
-import { clearWaivers, DEFAULT_FAAB_BUDGET, DEFAULT_WAIVER_DAYS } from "./waiverwire.ts";
+import {
+  clearWaivers,
+  DEFAULT_FAAB_BUDGET,
+  DEFAULT_WAIVER_DAYS,
+  DEFAULT_WAIVER_HOUR,
+} from "./waiverwire.ts";
 import { failPendingClaims } from "./waiving.ts";
 import { currentWeek } from "./weeks.ts";
 
@@ -124,9 +129,11 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
       keepers: league.keepers,
       tradeReview: league.tradeReview,
       tradeReviewHours: league.tradeReviewHours,
+      tradeDeadline: league.tradeDeadline,
       waivers: league.waivers,
       freeAgents: league.freeAgents,
       waiverDays: league.waiverDays,
+      waiverHour: league.waiverHour,
       faabBudget: league.faabBudget,
       maxTeams: league.maxTeams,
       rosterSize: league.rosterSize,
@@ -172,9 +179,11 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
             keepers: input.keepers ?? 0,
             tradeReview: input.tradeReview ?? "none",
             tradeReviewHours: input.tradeReviewHours ?? DEFAULT_REVIEW_HOURS,
+            tradeDeadline: input.tradeDeadline ?? null,
             waivers: input.waivers ?? "rolling",
             freeAgents: input.freeAgents ?? "open",
             waiverDays: input.waiverDays ?? DEFAULT_WAIVER_DAYS,
+            waiverHour: input.waiverHour ?? DEFAULT_WAIVER_HOUR,
             faabBudget: input.faabBudget ?? DEFAULT_FAAB_BUDGET,
             lineupSlots,
             scoringRules: input.scoringRules ?? DEFAULT_NBA_RULES,
@@ -286,6 +295,7 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
           changes.waivers !== undefined ||
           changes.freeAgents !== undefined ||
           changes.waiverDays !== undefined ||
+          changes.waiverHour !== undefined ||
           changes.faabBudget !== undefined;
         if (
           changes.lineupSlots !== undefined ||
@@ -336,6 +346,11 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
           ...(changes.waivers !== undefined ? { waivers: changes.waivers } : {}),
           ...(changes.freeAgents !== undefined ? { freeAgents: changes.freeAgents } : {}),
           ...(changes.waiverDays !== undefined ? { waiverDays: changes.waiverDays } : {}),
+          // Claims that wait are settled at the new hour; a player on waivers
+          // comes off at the run he was put there until.
+          ...(changes.waiverHour !== undefined ? { waiverHour: changes.waiverHour } : {}),
+          // Null takes the deadline away. A trade agreed on before it still goes through.
+          ...(changes.tradeDeadline !== undefined ? { tradeDeadline: changes.tradeDeadline } : {}),
           ...(changes.faabBudget !== undefined ? { faabBudget: changes.faabBudget } : {}),
           ...(changes.lineupSlots !== undefined ? { lineupSlots: changes.lineupSlots } : {}),
           ...(changes.scoringRules !== undefined ? { scoringRules: changes.scoringRules } : {}),
@@ -553,6 +568,7 @@ export function createLeagueService(db: Db, now: () => Date = () => new Date()) 
             waivers: league.waivers,
             freeAgents: league.freeAgents,
             waiverDays: league.waiverDays,
+            waiverHour: league.waiverHour,
             faabBudget: league.faabBudget,
             lineupSlots: league.lineupSlots,
             scoringRules: league.scoringRules,

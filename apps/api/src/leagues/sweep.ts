@@ -24,7 +24,6 @@ export async function settleDueLeagues(
 ): Promise<number> {
   const due = lastClosedWeek(now);
   const moment = now.toISOString();
-  const lastRun = runAtOrBefore(now).toISOString();
   const live = isNull(leagues.endedAt);
 
   // Written out with table names: these compare columns of the same name.
@@ -49,18 +48,34 @@ export async function settleDueLeagues(
           or exists (select 1 from trades t where t.league_id = leagues.id
             and t.status = 'accepted' and t.review = 'league'
             and t.review_ends_at <= ${moment}::timestamptz)
-          or (leagues.waivers <> 'none' and exists (
-            select 1 from waiver_claims c where c.league_id = leagues.id
-              and c.status = 'pending' and c.created_at < ${lastRun}::timestamptz))
         )`,
       ),
     );
+  // A league's runs are at the hour it chose, so the hour is looked at here:
+  // a claim is due no sooner than the first run after it was made.
+  const claimed = (
+    await db
+      .select({
+        league: leagues,
+        oldest: sql<string>`(select min(c.created_at) from waiver_claims c
+          where c.league_id = leagues.id and c.status = 'pending')`,
+      })
+      .from(leagues)
+      .where(
+        and(
+          live,
+          sql`leagues.waivers <> 'none' and exists (select 1 from waiver_claims c
+            where c.league_id = leagues.id and c.status = 'pending')`,
+        ),
+      )
+  )
+    .filter(({ league, oldest }) => new Date(oldest) < runAtOrBefore(now, league.waiverHour))
+    .map(({ league }) => league);
 
   const found = new Map(
-    [...behind.filter((league) => firstWeekOf(league) <= due), ...waiting].map((league) => [
-      league.id,
-      league,
-    ]),
+    [...behind.filter((league) => firstWeekOf(league) <= due), ...waiting, ...claimed].map(
+      (league) => [league.id, league],
+    ),
   );
   for (const league of found.values()) {
     try {
