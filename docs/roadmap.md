@@ -26,9 +26,7 @@ database migrations, generated OpenAPI document.
 - Done: handing a league to another commissioner, and a team to a new
   owner by a link, at any point in the season.
 
-Left for when they are needed:
-
-- Changing the email address of an account.
+- Done: changing the email address of an account, with the password.
 
 ## 2. NBA data (done, on ESPN and balldontlie)
 

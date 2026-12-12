@@ -53,6 +53,84 @@ function NameForm({ me }: { me: Me }) {
   );
 }
 
+/**
+ * A new address to sign in with. Where the old one was confirmed the change
+ * waits for the link sent to the new one; otherwise it is made at once.
+ */
+function EmailForm({ me }: { me: Me }) {
+  const queryClient = useQueryClient();
+  const emailEnabled = useEmailEnabled();
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  /** The address asked for, once the server has said yes. */
+  const [asked, setAsked] = useState<string | null>(null);
+  const change = useMutation({
+    mutationFn: () => api.changeEmail(email.trim(), password),
+    onSuccess: async () => {
+      setAsked(email.trim().toLowerCase());
+      setEmail("");
+      setPassword("");
+      await queryClient.invalidateQueries({ queryKey: ["me"] });
+    },
+  });
+
+  function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    setAsked(null);
+    change.mutate();
+  }
+
+  const wrongPassword =
+    change.error instanceof ApiError && change.error.authCode === "INVALID_PASSWORD";
+
+  return (
+    <section>
+      <h2>Change your email</h2>
+      <form onSubmit={onSubmit}>
+        <Field
+          label="New email address"
+          type="email"
+          hint="You sign in with it, and it is where we reach you."
+          value={email}
+          onChange={(event) => setEmail(event.target.value)}
+          autoComplete="email"
+          required
+        />
+        <Field
+          label="Your password"
+          type="password"
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+          autoComplete="current-password"
+          required
+        />
+        {wrongPassword ? (
+          <p role="alert" className="error">
+            That is not your password.
+          </p>
+        ) : (
+          <ErrorNote error={change.error} />
+        )}
+        {asked === null ? null : asked === me.email ? (
+          <p role="status">Your email is now {me.email}.</p>
+        ) : emailEnabled ? (
+          <p role="status">
+            We sent a link to {asked}. Your email changes when you open it; until then it stays{" "}
+            {me.email}.
+          </p>
+        ) : (
+          <p role="alert" className="error">
+            Your email was not changed. Another account may be using that address.
+          </p>
+        )}
+        <button className="button primary" type="submit" disabled={change.isPending}>
+          Change email
+        </button>
+      </form>
+    </section>
+  );
+}
+
 function PasswordForm() {
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
@@ -314,6 +392,7 @@ export function Account() {
       <h1>Your account</h1>
       <p className="muted">Signed in as {me.email}</p>
       <NameForm me={me} />
+      <EmailForm me={me} />
       <PasswordForm />
       {emailEnabled ? <Emails me={me} /> : null}
       <Appearance />

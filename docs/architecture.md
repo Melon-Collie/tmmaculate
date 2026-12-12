@@ -101,6 +101,14 @@ browser ──▶ app container ──▶ Postgres
   without a list of allowed people to keep: anyone a league invites can come,
   and nobody else. `/api/v1/instance` says which it is, so the front page
   does not offer a form that would be refused.
+- **Changing the email address takes the password**, as changing the
+  password does: with the address goes the way to reset the password, so an
+  open session is not enough. Better Auth does not ask for it, so
+  `auth.ts` checks it before the request reaches Better Auth. A confirmed
+  address then changes when the link sent to the new one is opened, and
+  stays confirmed. One that was never confirmed (every address, with no
+  mail server) changes at once. An address another account has is not
+  taken, and the answer does not say so.
 - **A league can change hands.** The commissioner makes any other member
   the commissioner and becomes a member like the rest; the settings page
   does it. Past seasons keep the commissioner they had.

@@ -1308,6 +1308,47 @@ describe("your account", () => {
     expect(screen.getByText("tmm_made-up-token-9fZk")).toBeDefined();
   });
 
+  it("changes the email at once for an address nobody confirmed, and by a link otherwise", async () => {
+    let me: Me = NEW_ANA;
+    const first = open("/account", {
+      "GET /api/v1/me": () => Response.json(me),
+      "POST /api/auth/change-email": () => {
+        me = { ...NEW_ANA, email: "new@example.com" };
+        return Response.json({ status: true });
+      },
+    });
+    await first.user.type(await screen.findByLabelText(/New email address/), "New@example.com");
+    await first.user.type(screen.getByLabelText("Your password"), "correct horse");
+    await first.user.click(screen.getByRole("button", { name: "Change email" }));
+    expect(await screen.findByText("Your email is now new@example.com.")).toBeDefined();
+    expect(first.sent).toEqual([
+      {
+        request: "POST /api/auth/change-email",
+        body: { newEmail: "New@example.com", password: "correct horse" },
+      },
+    ]);
+    cleanup();
+
+    // Ana's address is confirmed, so hers waits for the link.
+    const { user } = open("/account", {
+      "GET /api/v1/me": () => Response.json(ANA),
+      "POST /api/auth/change-email": (body) =>
+        (body as { password: string }).password === "wrong"
+          ? authError("INVALID_PASSWORD", "Invalid password")
+          : Response.json({ status: true }),
+    });
+    await user.type(await screen.findByLabelText(/New email address/), "new@example.com");
+    await user.type(screen.getByLabelText("Your password"), "wrong");
+    await user.click(screen.getByRole("button", { name: "Change email" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("That is not your password.");
+    await user.clear(screen.getByLabelText("Your password"));
+    await user.type(screen.getByLabelText("Your password"), "correct horse");
+    await user.click(screen.getByRole("button", { name: "Change email" }));
+    expect(
+      await screen.findByText(/We sent a link to new@example.com\. Your email changes when/),
+    ).toBeDefined();
+  });
+
   it("chooses which emails about your leagues you get", async () => {
     let choices = { onTheClock: true, tradeOffer: false, claimsSettled: true };
     const { sent, user } = open("/account", {

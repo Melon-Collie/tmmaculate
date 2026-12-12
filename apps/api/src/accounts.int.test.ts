@@ -524,6 +524,72 @@ describe("changing your password while signed in", () => {
   });
 });
 
+describe("changing your email address", () => {
+  const change = (user: Browser, newEmail: string, password = PASSWORD) =>
+    user.post("/api/auth/change-email", { newEmail, password });
+  const emailOf = async (user: Browser) =>
+    ((await (await user.get("/api/v1/me")).json()) as { email: string; emailVerified: boolean })
+      .email;
+
+  it("needs the password, and someone signed in", async () => {
+    const ana = await signedUp("Ana");
+    const wrong = await change(ana, "new@example.com", "not my password");
+    expect(wrong.status).toBe(400);
+    expect(await wrong.json()).toMatchObject({ code: "INVALID_PASSWORD" });
+    expect((await ana.post("/api/auth/change-email", { newEmail: "new@example.com" })).status).toBe(
+      400,
+    );
+    expect((await change(browser(), "new@example.com")).status).toBe(401);
+    expect(await emailOf(ana)).toBe("ana@example.com");
+  });
+
+  it("changes a confirmed address when the link sent to the new one is opened", async () => {
+    const ana = await signedUp("Ana");
+    await ana.get(`/api/auth/verify-email?token=${linkIn(sent.at(-1)).token}`);
+    sent.length = 0;
+
+    expect((await change(ana, "new@example.com")).status).toBe(200);
+    expect(sent.map((email) => email.to)).toEqual(["new@example.com"]);
+    // Nothing has changed until the new inbox is shown to be hers.
+    expect(await emailOf(ana)).toBe("ana@example.com");
+
+    expect(
+      (await ana.get(`/api/auth/verify-email?token=${linkIn(sent.at(-1)).token}`)).status,
+    ).toBe(200);
+    expect(await (await ana.get("/api/v1/me")).json()).toMatchObject({
+      email: "new@example.com",
+      emailVerified: true,
+    });
+    // She signs in with the new address from now on.
+    const again = browser();
+    expect(
+      (
+        await again.post("/api/auth/sign-in/email", {
+          email: "new@example.com",
+          password: PASSWORD,
+        })
+      ).status,
+    ).toBe(200);
+  });
+
+  it("changes an address nobody confirmed at once, and asks to confirm the new one", async () => {
+    const ana = await signedUp("Ana");
+    sent.length = 0;
+    expect((await change(ana, "new@example.com")).status).toBe(200);
+    expect(await emailOf(ana)).toBe("new@example.com");
+    expect(sent.map((email) => email.to)).toEqual(["new@example.com"]);
+  });
+
+  it("does not take an address another account has, and does not say so", async () => {
+    const ana = await signedUp("Ana");
+    await signedUp("Ben");
+    sent.length = 0;
+    expect((await change(ana, "ben@example.com")).status).toBe(200);
+    expect(sent).toEqual([]);
+    expect(await emailOf(ana)).toBe("ana@example.com");
+  });
+});
+
 describe("an installation with no mail server", () => {
   it("says so, sends nothing, and cannot reset passwords", async () => {
     const instance = async (target: typeof app) =>

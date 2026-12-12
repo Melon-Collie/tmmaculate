@@ -285,6 +285,9 @@ export const api = {
   /** Changes the display name other people see. */
   updateName: (name: string) => authRequest("POST", "/update-user", { name }),
   /** Needs the current password. Signs the account out everywhere but here. */
+  /** Asks to change the address the account signs in with. The password is checked first. */
+  changeEmail: (newEmail: string, password: string) =>
+    authRequest("POST", "/change-email", { newEmail, password }),
   changePassword: (currentPassword: string, newPassword: string) =>
     authRequest("POST", "/change-password", {
       currentPassword,

@@ -184,6 +184,12 @@ export function createAuth({
           },
         }
       : {}),
+    // An address changes when the link sent to the new one is opened, which
+    // shows the inbox is theirs. An account that never confirmed its address
+    // (every account, where there is no mail server) changes it at once:
+    // nothing was proven about the old one either. The handler below asks
+    // for the password first.
+    user: { changeEmail: { enabled: true, updateEmailWithoutVerification: true } },
     // Display names are shown to other people, so the same rule holds however
     // one is set: at sign-up or changed later.
     databaseHooks: {
@@ -219,12 +225,39 @@ export function createAuth({
     plugins: [openAPI()],
   });
 
+  /**
+   * Changing the address takes the password, like changing the password
+   * does: with the address goes the way to reset the password, so a session
+   * left open on a shared computer must not be enough. Better Auth does not
+   * ask, so this does before the request reaches it. Null when it may go on.
+   */
+  async function refusedForPassword(request: Request): Promise<Response | null> {
+    if (request.method !== "POST" || !CHANGE_EMAIL.test(new URL(request.url).pathname)) return null;
+    const sent = (await request
+      .clone()
+      .json()
+      .catch(() => null)) as { password?: unknown } | null;
+    const password = typeof sent?.password === "string" ? sent.password : "";
+    try {
+      await auth.api.verifyPassword({ headers: request.headers, body: { password } });
+      return null;
+    } catch (error) {
+      if (!(error instanceof APIError)) throw error;
+      return Response.json(
+        { code: error.body?.code ?? "INVALID_PASSWORD", message: error.body?.message ?? "" },
+        { status: error.statusCode },
+      );
+    }
+  }
+
   return {
     /**
      * Answers any request under /api/auth. `connectionAddress` is where the
      * connection came from, when the server knows.
      */
-    handler(request: Request, connectionAddress?: string) {
+    async handler(request: Request, connectionAddress?: string) {
+      const refused = await refusedForPassword(request);
+      if (refused) return refused;
       if (behindProxy) return auth.handler(request);
       // Never trust a value the client sent for our own header.
       const headers = new Headers(request.headers);
@@ -245,6 +278,8 @@ export function createAuth({
     },
   };
 }
+
+const CHANGE_EMAIL = /\/api\/auth\/change-email\/?$/;
 
 const AUTH_SECRET_NAME = "auth_secret";
 
