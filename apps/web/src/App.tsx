@@ -18,6 +18,7 @@ import { NewLeague } from "./pages/NewLeague.tsx";
 import { NewTrade } from "./pages/NewTrade.tsx";
 import { PlayerPage } from "./pages/PlayerPage.tsx";
 import { Players } from "./pages/Players.tsx";
+import { Reference } from "./pages/Reference.tsx";
 import { ResetPassword } from "./pages/ResetPassword.tsx";
 import { SchedulePage } from "./pages/SchedulePage.tsx";
 import { SignIn } from "./pages/SignIn.tsx";
@@ -128,7 +129,7 @@ function Layout() {
       <footer className="colophon">
         <p>
           Open source under the GNU AGPL · <a href={SOURCE_URL}>Source</a> ·{" "}
-          <a href="/api/openapi.json">API</a>
+          <Link to="/reference">API</Link>
         </p>
       </footer>
     </>
@@ -172,6 +173,7 @@ export function App() {
         <Route path="verify-email" element={<VerifyEmail />} />
         <Route path="join/:inviteCode" element={<Join />} />
         <Route path="take-over/:handoverCode" element={<TakeOver />} />
+        <Route path="reference" element={<Reference />} />
         <Route element={<SignedIn />}>
           <Route path="account" element={<Account />} />
           <Route path="leagues/new" element={<NewLeague />} />

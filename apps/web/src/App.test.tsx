@@ -5004,6 +5004,90 @@ describe("waivers", () => {
   });
 });
 
+describe("the API reference", () => {
+  const DOCUMENT = {
+    paths: {
+      "/api/v1/leagues": {
+        get: {
+          tags: ["leagues"],
+          summary: "Your leagues",
+          security: [{ token: [] }],
+          responses: {
+            200: {
+              description: "The leagues you have a team in.",
+              content: {
+                "application/json": {
+                  schema: { type: "array", items: { $ref: "#/components/schemas/LeagueSummary" } },
+                },
+              },
+            },
+          },
+        },
+        post: {
+          tags: ["leagues"],
+          summary: "Make a league",
+          security: [{ token: [] }],
+          requestBody: {
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  required: ["name"],
+                  properties: {
+                    name: { type: "string" },
+                    waivers: { enum: ["none", "rolling"] },
+                    keepers: { type: ["integer", "null"] },
+                    review: {
+                      allOf: [{ $ref: "#/components/schemas/Review" }, { nullable: true }],
+                    },
+                  },
+                },
+              },
+            },
+          },
+          responses: { 201: { description: "The league." } },
+        },
+      },
+      "/api/v1/health": {
+        get: { tags: ["server"], summary: "Whether the server is up", responses: {} },
+      },
+    },
+    components: {
+      schemas: {
+        LeagueSummary: {
+          type: "object",
+          required: ["id"],
+          properties: { id: { type: "integer" } },
+        },
+      },
+    },
+  };
+
+  it("lists what the server offers, by section, and can be searched", async () => {
+    const { user } = open("/reference", {
+      "GET /api/v1/me": unauthenticated,
+      "GET /api/openapi.json": () => Response.json(DOCUMENT),
+    });
+    expect(await screen.findByRole("heading", { level: 1, name: "API reference" })).toBeDefined();
+    const leagues = within(screen.getByRole("region", { name: "leagues" }));
+    expect(leagues.getByText("GET /api/v1/leagues")).toBeDefined();
+    expect(leagues.getByText("LeagueSummary[]")).toBeDefined();
+    expect(leagues.getByText(/name: string;/).textContent).toBe(
+      '{\n  name: string;\n  waivers?: "none" | "rolling";\n  keepers?: number | null;\n  review?: Review | null;\n}',
+    );
+    expect(leagues.getAllByText("Needs a token, or a signed-in browser.")).toHaveLength(2);
+    expect(
+      within(screen.getByRole("region", { name: "server" })).getByText("Open to anyone."),
+    ).toBeDefined();
+    expect(screen.getByRole("region", { name: "Shapes" })).toBeDefined();
+
+    await user.type(screen.getByRole("searchbox", { name: "Find an endpoint" }), "health");
+    expect(screen.queryByRole("region", { name: "leagues" })).toBeNull();
+    expect(screen.getByText("GET /api/v1/health")).toBeDefined();
+    expect(screen.queryByRole("region", { name: "Shapes" })).toBeNull();
+  });
+});
+
 describe("a league's history", () => {
   const owned = (id: number, name: string, owner: string) => ({
     id,
@@ -5933,7 +6017,7 @@ describe("what is around every page", () => {
     expect(foot.getByRole("link", { name: "Source" }).getAttribute("href")).toBe(
       "https://github.com/Melon-Collie/tmmaculate",
     );
-    expect(foot.getByRole("link", { name: "API" }).getAttribute("href")).toBe("/api/openapi.json");
+    expect(foot.getByRole("link", { name: "API" }).getAttribute("href")).toBe("/reference");
   });
 });
 

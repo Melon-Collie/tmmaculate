@@ -179,8 +179,10 @@ Left for when they are needed:
 
 - Done: personal API tokens, made on the account page, read-only or
   read-and-write, with a limit on how fast one may ask.
-- Left: tokens for one league only, and a guide with examples.
-- Browsable API reference.
+- Done: a reference to read in the app (`/reference`), drawn from the
+  server's own OpenAPI document, with how a script signs in and two
+  examples.
+- Left: tokens for one league only, and a longer guide.
 - Versioning and deprecation policy; webhooks.
 
 ## 7. Launch (started)

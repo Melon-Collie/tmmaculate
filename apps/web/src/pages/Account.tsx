@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
+import { Link } from "react-router";
 import {
   ApiError,
   type ApiToken,
@@ -315,8 +316,8 @@ function Tokens() {
       <h2>API tokens</h2>
       <p className="muted">
         For a script or a bot of your own. Whatever sends a token is you, in every league you are
-        in, so keep it like a password. <a href="/api/openapi.json">What the API offers</a>, as an
-        OpenAPI document.
+        in, so keep it like a password. <Link to="/reference">What the API offers</Link>, with
+        examples.
       </p>
       {made ? (
         <div className="banner" role="status">

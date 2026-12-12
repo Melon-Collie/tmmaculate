@@ -1715,6 +1715,30 @@ label.check input {
   font-size: 0.68rem;
 }
 
+/* The API reference: an endpoint opens to what it takes and gives. */
+.operation {
+  border-top: 1px solid var(--rule);
+  padding: 0.4rem 0;
+}
+
+.operation summary {
+  cursor: pointer;
+}
+
+.operation h4 {
+  margin: 0.75rem 0 0.25rem;
+}
+
+.schema {
+  background: var(--tint);
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  margin: 0.35rem 0;
+  overflow-x: auto;
+  padding: 0.6rem 0.75rem;
+  white-space: pre;
+}
+
 /* What someone wrote keeps its line breaks. */
 .said {
   white-space: pre-wrap;

@@ -183,6 +183,51 @@ export interface LiveHandlers {
 
 export type ReactionTarget = { itemId: number } | { commentId: number };
 
+/** A JSON schema as far as the reference page reads one. */
+export interface OpenApiSchema {
+  $ref?: string;
+  type?: string | string[];
+  nullable?: boolean;
+  description?: string;
+  enum?: unknown[];
+  items?: OpenApiSchema;
+  properties?: Record<string, OpenApiSchema>;
+  required?: string[];
+  additionalProperties?: boolean | OpenApiSchema;
+  anyOf?: OpenApiSchema[];
+  oneOf?: OpenApiSchema[];
+  allOf?: OpenApiSchema[];
+}
+
+interface OpenApiContent {
+  content?: Record<string, { schema?: OpenApiSchema }>;
+}
+
+interface OpenApiOperation {
+  tags?: string[];
+  summary?: string;
+  description?: string;
+  security?: unknown[];
+  parameters?: {
+    name: string;
+    in: string;
+    required?: boolean;
+    description?: string;
+    schema?: OpenApiSchema;
+  }[];
+  requestBody?: OpenApiContent;
+  responses?: Record<string, OpenApiContent & { description?: string }>;
+}
+
+/** The server's description of its own API, as far as the reference page reads it. */
+export interface OpenApiDocument {
+  paths: Record<
+    string,
+    Partial<Record<"get" | "post" | "put" | "patch" | "delete", OpenApiOperation>>
+  >;
+  components?: { schemas?: Record<string, OpenApiSchema> };
+}
+
 /** A request that did not succeed. `message` is fit to show to the person. */
 export class ApiError extends Error {
   override readonly name = "ApiError";
@@ -300,6 +345,12 @@ export const api = {
     }),
 
   instance: () => request<Instance>("GET", "/instance"),
+  /** The API's description of itself, which is not under /api/v1. */
+  openapi: async (): Promise<OpenApiDocument> => {
+    const res = await send("GET", "/api/openapi.json");
+    if (!res.ok) throw new ApiError(res.status, "internal_error", "Could not load the reference.");
+    return (await res.json()) as OpenApiDocument;
+  },
 
   me: () => request<Me>("GET", "/me"),
   tokens: () => request<ApiToken[]>("GET", "/me/tokens"),
