@@ -4,11 +4,12 @@ import {
   ApiError,
   type ApiToken,
   api,
+  type EmailChoices,
   type Me,
   type NewApiToken,
   type TokenAccess,
 } from "../api.ts";
-import { useMe } from "../session.ts";
+import { useEmailEnabled, useMe } from "../session.ts";
 import { THEME_LABELS, type Theme, useTheme } from "../theme.ts";
 import { Choice, ErrorNote, Field, Loading, type Option } from "../ui.tsx";
 
@@ -132,6 +133,51 @@ function Appearance() {
         ))}
       </fieldset>
       <p className="muted">Kept on this device only.</p>
+    </section>
+  );
+}
+
+const EMAILS: [keyof EmailChoices, string][] = [
+  ["onTheClock", "When it is my pick in a draft that gives ten minutes or more for one"],
+  ["tradeOffer", "When another team offers mine a trade"],
+  ["claimsSettled", "When my waiver claims are settled"],
+];
+
+/**
+ * Which emails about their leagues this person gets. A box is saved as it
+ * is ticked. Not shown on an installation that sends no email.
+ */
+function Emails({ me }: { me: Me }) {
+  const queryClient = useQueryClient();
+  const choices = useQuery({ queryKey: ["emails"], queryFn: api.emailChoices });
+  const save = useMutation({
+    mutationFn: api.setEmailChoices,
+    onSuccess: (saved) => queryClient.setQueryData(["emails"], saved),
+  });
+  return (
+    <section>
+      <h2>Emails</h2>
+      {me.emailVerified ? null : (
+        <p className="muted">
+          These go out once you have confirmed your address, with the link we sent to {me.email}.
+        </p>
+      )}
+      <ErrorNote error={choices.error ?? save.error} />
+      {choices.data ? (
+        <fieldset className="choices" disabled={save.isPending}>
+          <legend>Email me</legend>
+          {EMAILS.map(([kind, label]) => (
+            <label className="check" key={kind}>
+              <input
+                type="checkbox"
+                checked={choices.data[kind]}
+                onChange={(event) => save.mutate({ [kind]: event.target.checked })}
+              />
+              <span>{label}</span>
+            </label>
+          ))}
+        </fieldset>
+      ) : null}
     </section>
   );
 }
@@ -261,6 +307,7 @@ function Tokens() {
 /** The signed-in person's own settings. */
 export function Account() {
   const me = useMe().data;
+  const emailEnabled = useEmailEnabled();
   if (!me) return <Loading />;
   return (
     <>
@@ -268,6 +315,7 @@ export function Account() {
       <p className="muted">Signed in as {me.email}</p>
       <NameForm me={me} />
       <PasswordForm />
+      {emailEnabled ? <Emails me={me} /> : null}
       <Appearance />
       <Tokens />
     </>

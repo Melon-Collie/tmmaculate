@@ -53,6 +53,19 @@ export interface NewApiToken extends ApiToken {
   token: string;
 }
 
+/**
+ * The emails a person gets about their leagues. All are on until turned
+ * off. They go only to an address that has been confirmed.
+ */
+export interface EmailChoices {
+  /** When it is their pick in a draft that gives ten minutes or more for one. */
+  onTheClock: boolean;
+  /** When another team offers theirs a trade. */
+  tradeOffer: boolean;
+  /** When a waiver run settles claims of theirs. */
+  claimsSettled: boolean;
+}
+
 /** The signed-in person. */
 export interface Me {
   id: string;

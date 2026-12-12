@@ -158,6 +158,7 @@ describe("routing", () => {
       "/api/v1/leagues/{leagueId}/waivers/claims/order",
       "/api/v1/leagues/{leagueId}/waivers/claims/{claimId}",
       "/api/v1/me",
+      "/api/v1/me/emails",
       "/api/v1/me/tokens",
       "/api/v1/me/tokens/{tokenId}",
       "/api/v1/scoring/preview",

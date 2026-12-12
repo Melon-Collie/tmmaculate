@@ -12,6 +12,7 @@ import {
 import { type ApiError, type AppEnv, ErrorSchema, errorBody, STATUS_OF } from "./http.ts";
 import { LeagueError } from "./leagues/service.ts";
 import { type DraftRouteDeps, registerDraftRoutes } from "./routes/draft.ts";
+import { type EmailRouteDeps, registerEmailRoutes } from "./routes/emails.ts";
 import { type FeedRouteDeps, registerFeedRoutes } from "./routes/feed.ts";
 import { type LeagueRouteDeps, registerLeagueRoutes } from "./routes/leagues.ts";
 import { type LineupRouteDeps, registerLineupRoutes } from "./routes/lineups.ts";
@@ -33,6 +34,7 @@ export interface AppDeps
     WaiverRouteDeps,
     FeedRouteDeps,
     TokenRouteDeps,
+    EmailRouteDeps,
     LiveRouteDeps {
   /** Rejects when the database cannot be reached. */
   pingDb: () => Promise<void>;
@@ -163,6 +165,7 @@ export function createApp({
   waivers,
   feed,
   tokens,
+  emails,
   live,
   liveTimings,
 }: AppDeps) {
@@ -289,6 +292,7 @@ export function createApp({
   registerWaiverRoutes(app, { getUser, waivers });
   registerFeedRoutes(app, { getUser, feed });
   registerTokenRoutes(app, { getUser, tokens });
+  registerEmailRoutes(app, { getUser, emails });
   registerLiveRoutes(app, { getUser, live, ...(liveTimings ? { liveTimings } : {}) });
 
   app.doc("/api/openapi.json", {

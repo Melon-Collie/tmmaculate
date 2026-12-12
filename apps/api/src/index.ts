@@ -15,6 +15,8 @@ import { createLeagueService } from "./leagues/service.ts";
 import { createTradeService } from "./leagues/trades.ts";
 import { createWaiverService } from "./leagues/waivers.ts";
 import { createHub, createLiveService, feedHub } from "./live/index.ts";
+import { startNotices } from "./notices/index.ts";
+import { createEmailSettingsService } from "./notices/settings.ts";
 import { MIGRATIONS_DIR } from "./paths.ts";
 import { createProvider } from "./providers/index.ts";
 import { createTokenService } from "./tokens.ts";
@@ -63,6 +65,7 @@ const app = createApp({
   waivers: createWaiverService(database.db),
   feed: createFeedService(database.db),
   tokens: createTokenService(database.db),
+  emails: createEmailSettingsService(database.db),
   live: createLiveService(database.db, hub),
 });
 
@@ -85,6 +88,9 @@ console.log(
     ? `NBA data: syncing from ${env.STATS_PROVIDER}`
     : "NBA data: off (set STATS_PROVIDER to turn it on)",
 );
+
+// Settles what is due with nobody there, and sends word of it.
+const notices = await startNotices({ database, mailer, appUrl: env.APP_URL });
 
 console.log(
   liveWorks
@@ -110,6 +116,7 @@ async function shutdown() {
   hub.close();
   server.close();
   await outbox?.idle();
+  await notices.stop();
   await ingestion?.stop();
   await database.close();
   process.exit(0);

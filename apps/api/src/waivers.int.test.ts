@@ -25,11 +25,13 @@ import { createLineupService } from "./leagues/lineups.ts";
 import { createMatchupService } from "./leagues/matchups.ts";
 import { createRosterService } from "./leagues/rosters.ts";
 import { createLeagueService } from "./leagues/service.ts";
+import { settleDueLeagues } from "./leagues/sweep.ts";
 import { createTradeService } from "./leagues/trades.ts";
 import { createWaiverService } from "./leagues/waivers.ts";
 import { createLiveService } from "./live/index.ts";
+import { createEmailSettingsService } from "./notices/settings.ts";
 import { MIGRATIONS_DIR } from "./paths.ts";
-import { TEST_ORIGIN, testBrowser } from "./testing.ts";
+import { noticesOf, TEST_ORIGIN, testBrowser } from "./testing.ts";
 import { createTokenService } from "./tokens.ts";
 
 const database = createDb(loadEnv().DATABASE_URL);
@@ -64,6 +66,7 @@ const app = createApp({
   waivers: createWaiverService(db, now),
   feed: createFeedService(db, now),
   tokens: createTokenService(db, now),
+  emails: createEmailSettingsService(db),
   live: createLiveService(db),
 });
 
@@ -751,5 +754,27 @@ describe("waivers and the next season", () => {
     const old = await waiversOf(cat, `/api/v1/leagues/${league.id}`);
     expect(old).toMatchObject({ closed: "This season is over.", nextRunAt: null, claims: [] });
     expect(results(old)).toEqual(["Bo Forward: lost, The season ended before it was settled."]);
+  });
+});
+
+describe("word of a waiver run", () => {
+  it("tells each team whom it got and whom it did not, with nobody there", async () => {
+    const { ana, ben, cat, claim } = await made({ freeAgents: "claims" });
+    await done(claim(ana, "Ace Guard"), 201);
+    await done(claim(ana, "Bo Forward"), 201);
+    await done(claim(ben, "Ace Guard"), 201);
+    await done(claim(cat, "Bo Forward"), 201);
+    expect(await settleDueLeagues(db, now())).toBe(0);
+    expect(await noticesOf(db)).toEqual([]);
+
+    at("2026-11-30T13:05:00Z");
+    expect(await settleDueLeagues(db, now())).toBe(1);
+    const ran = "2026-11-30T13:00:00.000Z";
+    expect((await noticesOf(db)).sort()).toEqual([
+      `Ana: claims_settled claims:1:${ran} {"won":["Ace Guard"],"lost":["Bo Forward"]}`,
+      `Ben: claims_settled claims:2:${ran} {"won":[],"lost":["Ace Guard"]}`,
+      `Cat: claims_settled claims:3:${ran} {"won":["Bo Forward"],"lost":[]}`,
+    ]);
+    expect(await settleDueLeagues(db, now())).toBe(0);
   });
 });

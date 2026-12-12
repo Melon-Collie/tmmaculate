@@ -25,11 +25,13 @@ import { createLineupService } from "./leagues/lineups.ts";
 import { createMatchupService } from "./leagues/matchups.ts";
 import { createRosterService } from "./leagues/rosters.ts";
 import { createLeagueService } from "./leagues/service.ts";
+import { settleDueLeagues } from "./leagues/sweep.ts";
 import { createTradeService } from "./leagues/trades.ts";
 import { createWaiverService } from "./leagues/waivers.ts";
 import { createLiveService } from "./live/index.ts";
+import { createEmailSettingsService } from "./notices/settings.ts";
 import { MIGRATIONS_DIR } from "./paths.ts";
-import { TEST_ORIGIN, testBrowser } from "./testing.ts";
+import { noticesOf, TEST_ORIGIN, testBrowser } from "./testing.ts";
 import { createTokenService } from "./tokens.ts";
 
 const database = createDb(loadEnv().DATABASE_URL);
@@ -64,6 +66,7 @@ const app = createApp({
   waivers: createWaiverService(db, now),
   feed: createFeedService(db, now),
   tokens: createTokenService(db, now),
+  emails: createEmailSettingsService(db),
   live: createLiveService(db),
 });
 
@@ -1042,5 +1045,35 @@ describe("trading draft picks", () => {
       },
     );
     expect(traded(await picksOf(ana, base))).toEqual([]);
+  });
+});
+
+describe("word of a trade", () => {
+  it("goes to the owner of the team an offer is made to", async () => {
+    const { ben, base, offer } = await made({}, [["Ace Guard"], ["Bo Forward"], []]);
+    const trade = await tradeOf(offer(["Ace Guard"], ["Bo Forward"]), 201);
+    expect(await noticesOf(db)).toEqual([`Ben: trade_offer trade:${trade.id}`]);
+    // Answering it tells nobody anything by email.
+    await tradeOf(ben.post(`${base}/trades/${trade.id}/decline`));
+    expect(await noticesOf(db)).toEqual([`Ben: trade_offer trade:${trade.id}`]);
+  });
+
+  it("a trade the league let through is carried out with nobody there", async () => {
+    const { ana, ben, base, anaTeam, offer } = await made({ tradeReview: "league" }, [
+      ["Ace Guard"],
+      ["Bo Forward"],
+      [],
+      [],
+      [],
+    ]);
+    const trade = await tradeOf(offer(["Ace Guard"], ["Bo Forward"]), 201);
+    await tradeOf(ben.post(`${base}/trades/${trade.id}/accept`, {}));
+    expect(await settleDueLeagues(db, now())).toBe(0);
+
+    at("2026-11-30T20:00:00Z");
+    expect(await settleDueLeagues(db, now())).toBe(1);
+    const [row] = await db.execute(sql`select status from trades where id = ${trade.id}`);
+    expect(row?.status).toBe("completed");
+    expect(await rosterOf(ana, base, anaTeam)).toEqual(["Bo Forward"]);
   });
 });

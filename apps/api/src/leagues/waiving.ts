@@ -15,6 +15,7 @@ import {
   rosterPlayers,
   waiverClaims,
 } from "../db/schema.ts";
+import { claimsSettled } from "../notices/notices.ts";
 import { moveItem } from "./feeditems.ts";
 import { isPromised, voidBrokenTrades } from "./trading.ts";
 import { putOnWaivers, runAtOrBefore, takeOffWaivers, waiverClock } from "./waiverwire.ts";
@@ -115,6 +116,7 @@ export async function settleClaims(tx: Tx, league: LeagueRow, at: Date): Promise
     .select({
       id: fantasyTeams.id,
       name: fantasyTeams.name,
+      ownerId: fantasyTeams.ownerId,
       priority: fantasyTeams.waiverPriority,
       spent: fantasyTeams.faabSpent,
     })
@@ -147,6 +149,13 @@ export async function settleClaims(tx: Tx, league: LeagueRow, at: Date): Promise
   const won = new Map<number, ClaimRow>();
   /** The players let go at this run. They are on waivers from now. */
   const released = new Set<number>();
+  /** What each team is told of the run: whom it got and whom it did not. */
+  const news = new Map<number, { won: string[]; lost: string[] }>();
+  const newsFor = (teamId: number) => {
+    const told = news.get(teamId) ?? { won: [], lost: [] };
+    news.set(teamId, told);
+    return told;
+  };
 
   /** Why a claim loses, in words for its team, or null when it wins. */
   async function whyLost(claim: ClaimRow): Promise<string | null> {
@@ -192,6 +201,7 @@ export async function settleClaims(tx: Tx, league: LeagueRow, at: Date): Promise
         .update(waiverClaims)
         .set({ status: "lost", reason, processedAt: at })
         .where(eq(waiverClaims.id, claim.id));
+      newsFor(claim.teamId).lost.push(nameOf(claim.playerId));
       continue;
     }
 
@@ -244,6 +254,21 @@ export async function settleClaims(tx: Tx, league: LeagueRow, at: Date): Promise
       .update(waiverClaims)
       .set({ status: "won", processedAt: at })
       .where(eq(waiverClaims.id, claim.id));
+    newsFor(claim.teamId).won.push(nameOf(claim.playerId));
+  }
+
+  for (const [teamId, { won: got, lost }] of news) {
+    const owner = teams.find((team) => team.id === teamId)?.ownerId;
+    if (!owner) continue;
+    await claimsSettled(tx, {
+      leagueId: league.id,
+      userId: owner,
+      teamId,
+      run: at,
+      won: got,
+      // A player the team wanted twice over and got is not also one it missed.
+      lost: [...new Set(lost)].filter((name) => !got.includes(name)),
+    });
   }
 
   // A trade with a player in it who was dropped here cannot go through.

@@ -19,6 +19,7 @@ import { createTradeService } from "./leagues/trades.ts";
 import { createWaiverService } from "./leagues/waivers.ts";
 import { createHub, createLiveService, feedHub, LIVE_CHANNEL } from "./live/index.ts";
 import { leagueChanged, parseSignal, type Signal } from "./live/signal.ts";
+import { createEmailSettingsService } from "./notices/settings.ts";
 import { MIGRATIONS_DIR } from "./paths.ts";
 import { reading, TEST_ORIGIN, testBrowser } from "./testing.ts";
 import { createTokenService } from "./tokens.ts";
@@ -58,6 +59,7 @@ const app = createApp({
   waivers: createWaiverService(db, now),
   feed: createFeedService(db, now),
   tokens: createTokenService(db, now),
+  emails: createEmailSettingsService(db),
   live: createLiveService(db, hub),
 });
 

@@ -426,7 +426,7 @@ export function createDraftService(db: Db, now: () => Date = () => new Date()) {
           .update(drafts)
           .set({ status: "active", startedAt: at, deadline: afterSeconds(at, draft.pickSeconds) })
           .where(eq(drafts.leagueId, leagueId));
-        await makeDuePicks(tx, league, at, at);
+        await makeDuePicks(tx, league, at, at, viewer.id);
       });
     },
 
@@ -458,7 +458,7 @@ export function createDraftService(db: Db, now: () => Date = () => new Date()) {
             pausedSecondsLeft: null,
           })
           .where(eq(drafts.leagueId, leagueId));
-        await makeDuePicks(tx, league, at);
+        await makeDuePicks(tx, league, at, undefined, viewer.id);
       });
     },
 
@@ -540,7 +540,7 @@ export function createDraftService(db: Db, now: () => Date = () => new Date()) {
             .update(drafts)
             .set({ deadline: afterSeconds(at, draft.pickSeconds) })
             .where(eq(drafts.leagueId, leagueId));
-          await makeDuePicks(tx, league, at, at);
+          await makeDuePicks(tx, league, at, at, viewer.id);
         },
       );
     },
@@ -603,7 +603,7 @@ export function createDraftService(db: Db, now: () => Date = () => new Date()) {
           .update(draftTeams)
           .set({ autopick: on })
           .where(and(eq(draftTeams.leagueId, leagueId), eq(draftTeams.teamId, teamId)));
-        await makeDuePicks(tx, league, at);
+        await makeDuePicks(tx, league, at, undefined, viewer.id);
         const { myTeamId, isCommissioner } = await requireMember(tx, leagueId, viewer);
         return view(tx, league, myTeamId, isCommissioner);
       });

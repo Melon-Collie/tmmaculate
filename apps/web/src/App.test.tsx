@@ -231,6 +231,8 @@ function open(path: string, given: Record<string, Answer>) {
   const answers: Record<string, Answer> = {
     "GET /api/v1/instance": () => Response.json({ emailEnabled: true }),
     "GET /api/v1/me/tokens": () => Response.json([]),
+    "GET /api/v1/me/emails": () =>
+      Response.json({ onTheClock: true, tradeOffer: true, claimsSettled: true }),
     "GET /api/v1/leagues/7/scores": () => Response.json(SCORES),
     "GET /api/v1/leagues/7/schedule": () => Response.json(NO_SCHEDULE),
     ...given,
@@ -1185,6 +1187,41 @@ describe("your account", () => {
     await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(1));
     // The new token stays on the page until it is left.
     expect(screen.getByText("tmm_made-up-token-9fZk")).toBeDefined();
+  });
+
+  it("chooses which emails about your leagues you get", async () => {
+    let choices = { onTheClock: true, tradeOffer: false, claimsSettled: true };
+    const { sent, user } = open("/account", {
+      "GET /api/v1/me": () => Response.json(ANA),
+      "GET /api/v1/me/emails": () => Response.json(choices),
+      "PUT /api/v1/me/emails": () => {
+        choices = { ...choices, tradeOffer: true };
+        return Response.json(choices);
+      },
+    });
+    const offers = (await screen.findByLabelText(
+      "When another team offers mine a trade",
+    )) as HTMLInputElement;
+    expect(offers.checked).toBe(false);
+    expect(
+      (screen.getByLabelText("When my waiver claims are settled") as HTMLInputElement).checked,
+    ).toBe(true);
+    // Ana has confirmed her address, so nothing stands in the way.
+    expect(screen.queryByText(/once you have confirmed your address/)).toBeNull();
+
+    await user.click(offers);
+    await waitFor(() => expect(offers.checked).toBe(true));
+    expect(sent).toEqual([{ request: "PUT /api/v1/me/emails", body: { tradeOffer: true } }]);
+  });
+
+  it("says the emails wait for a confirmed address, and hides them where none are sent", async () => {
+    open("/account", { "GET /api/v1/me": () => Response.json(NEW_ANA) });
+    expect(await screen.findByText(/once you have confirmed your address/)).toBeDefined();
+    cleanup();
+
+    open("/account", { ...noEmail, "GET /api/v1/me": () => Response.json(NEW_ANA) });
+    await screen.findByRole("heading", { name: "API tokens" });
+    expect(screen.queryByRole("heading", { name: "Emails" })).toBeNull();
   });
 });
 

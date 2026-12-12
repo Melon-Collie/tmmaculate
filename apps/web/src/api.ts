@@ -10,6 +10,7 @@ import type {
   DraftSettings,
   DraftStatus,
   DraftTurn,
+  EmailChoices,
   ErrorBody,
   ErrorCode,
   FeedComment,
@@ -81,6 +82,7 @@ export type {
   DraftSettings,
   DraftStatus,
   DraftTurn,
+  EmailChoices,
   FeedComment,
   FeedItem,
   FeedReaction,
@@ -295,6 +297,9 @@ export const api = {
   createToken: (name: string, access: TokenAccess) =>
     request<NewApiToken>("POST", "/me/tokens", { name, access }),
   revokeToken: (tokenId: number) => request<void>("DELETE", `/me/tokens/${tokenId}`),
+  emailChoices: () => request<EmailChoices>("GET", "/me/emails"),
+  setEmailChoices: (changes: Partial<EmailChoices>) =>
+    request<EmailChoices>("PUT", "/me/emails", changes),
 
   leagues: async () => (await request<{ leagues: LeagueSummary[] }>("GET", "/leagues")).leagues,
   league: (id: number) => request<League>("GET", `/leagues/${id}`),

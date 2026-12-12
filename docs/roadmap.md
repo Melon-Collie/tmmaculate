@@ -110,10 +110,11 @@ Left for when they are needed:
   or blind bids out of a season's budget, with dropped and undrafted players
   held for a number of days and other free agents either added at once or
   claimed. Claims are settled once a day.
-- Left: a waiver run time the league chooses, the commissioner setting the
-  order or a budget by hand, and an email when a claim is settled.
-- Left: a trade deadline, counter-offers, and an email when a team gets an
-  offer.
+- Done: an email when a waiver run settles your claims, saying whom you got.
+- Left: a waiver run time the league chooses, and the commissioner setting
+  the order or a budget by hand.
+- Done: an email when your team gets a trade offer.
+- Left: a trade deadline and counter-offers.
 
 ## 5. Draft (started)
 
@@ -128,7 +129,8 @@ Left for when they are needed:
   the draft and after it. A pick shows the moment it is made.
 - Done: a rookie is ranked by where he went in the NBA draft, going by what
   the last two classes scored as rookies, until he has games of his own.
-- Left: an email when you are on the clock, for slow drafts.
+- Done: an email when you are on the clock, in a draft that gives ten
+  minutes or more for a pick.
 - Done: traded picks. The team that owns a pick makes it, in the place of
   the team it started with.
 - Left: a keeper costing the round he was drafted in, auction drafts.
@@ -153,15 +155,19 @@ Left for when they are needed:
   and the standings add up the points each team has left on the table.
 - Left: replies to a comment, editing, mentions and pictures.
 - Left: an email or a notification when someone comments on your move or
-  answers you.
+  answers you. (The way to send one is there now: see "Notices" in the
+  architecture.)
 
 ## 5c. Live updates (started)
 
 - Done: every page of a league updates by itself when something in it
   changes: the draft room, rosters, trades, waivers, the feed, and scores
   while games are on.
-- Left: who else is in the draft room, and telling people who have no page
-  open (see Launch: notifications).
+- Done: what is due is settled within a minute with nobody there (a pick
+  whose time ran out, a waiver run, a week's close), and word of it goes
+  out by email. Each kind can be turned off on the account page.
+- Left: who else is in the draft room, and notifications on a phone (see
+  Launch).
 
 ## 6. Public API
 
@@ -180,8 +186,8 @@ Left for when they are needed:
 - Left: copies of the database off the server, error reporting.
 - Left: opening sign-up to everyone, which waits on the NBA data source.
 - Done: the web app installs on a phone's home screen, with its own icon.
-- Left: notifications, which need a service worker and somewhere to keep
-  each device's subscription.
+- Left: notifications on a phone, which need a service worker and somewhere
+  to keep each device's subscription. Email is done.
 
 ## Later
 

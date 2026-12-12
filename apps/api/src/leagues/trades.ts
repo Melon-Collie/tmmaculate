@@ -23,6 +23,7 @@ import {
   tradeVetoes,
 } from "../db/schema.ts";
 import { leagueChanged } from "../live/signal.ts";
+import { tradeOffered } from "../notices/notices.ts";
 import {
   LeagueError,
   lockAsCommissioner,
@@ -405,6 +406,7 @@ export function createTradeService(db: Db, now: () => Date = () => new Date()) {
           .returning({ id: trades.id });
         if (!trade) throw new Error("Insert returned no trade");
         await tx.insert(tradeItems).values(items.map((item) => ({ ...item, tradeId: trade.id })));
+        await tradeOffered(tx, { leagueId, userId: other.ownerId, tradeId: trade.id, at });
         return trade.id;
       });
     },

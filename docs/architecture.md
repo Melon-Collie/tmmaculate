@@ -65,8 +65,9 @@ browser ──▶ app container ──▶ Postgres
 - **Changing a password needs the current one** and signs the account out
   everywhere except the browser that made the change.
 - **Email goes out over SMTP** (Nodemailer, `apps/api/src/email/`), so any
-  mail provider or a self-hoster's own server works. It is used for two
-  things: confirming an address and resetting a forgotten password.
+  mail provider or a self-hoster's own server works. It is used for the
+  account (confirming an address, resetting a forgotten password) and for
+  word of a league (see "Notices").
 - **Confirming an address is asked for, not required.** A new account is
   signed in at once and can create or join leagues; a banner reminds it to
   open the emailed link (good for 24 hours) and can send another. Friends
@@ -101,8 +102,10 @@ browser ──▶ app container ──▶ Postgres
   and nobody else. `/api/v1/instance` says which it is, so the front page
   does not offer a form that would be refused.
 - **Emails hold nothing a user typed**, so an account cannot be used to send
-  someone else its own words under our name. One address gets at most five
-  emails an hour, counted in memory.
+  someone else its own words under our name: no names of people, teams or
+  leagues, only NBA players' names, which come from the data source. One
+  address gets at most five account emails an hour, counted in memory;
+  notices have limits of their own.
 - **Without a mail server there is no email.** A production server with no
   `SMTP_HOST` verifies nothing and cannot reset passwords, and the web app
   hides both (`GET /api/v1/instance` says which). In development, emails are
@@ -274,8 +277,11 @@ browser ──▶ app container ──▶ Postgres
   draft back if the pick was refused. Lists of players and queues are cut
   by the picks the page knows of, so a player goes the moment his pick is
   known and not when the list has been read again.
-- **Not built yet:** an email when a team is on the clock, which a slow
-  draft wants; a keeper costing the round he was drafted in; auction drafts.
+- **A slow draft sends word.** When a pick's clock starts in a draft that
+  gives ten minutes or more for one, the owner of the team is emailed (see
+  "Notices"), unless their own request is what put them there.
+- **Not built yet:** a keeper costing the round he was drafted in; auction
+  drafts.
   A rookie's number says nothing of how much he will play: a high pick on a
   deep team is ranked too high.
 
@@ -345,8 +351,9 @@ browser ──▶ app container ──▶ Postgres
   can be offered or accepted until it is over. Starting the next season ends
   the old season's open trades too.
 - **Not built yet:** a trade deadline, counter-offers, offers that expire,
-  picks more than one season ahead, trades among three teams, and an email
-  when a team gets an offer.
+  picks more than one season ahead, and trades among three teams. The team
+  an offer is made to is emailed (see "Notices"); nothing else about a
+  trade is.
 
 ## Waivers
 
@@ -396,8 +403,9 @@ browser ──▶ app container ──▶ Postgres
   waiting, and none can be made until it is over. Turning waivers off ends
   them too and takes everyone off waivers.
 - **Not built yet:** a run time the league chooses, the commissioner setting
-  the order or a team's budget by hand, bids in trades, and an email when a
-  claim is settled.
+  the order or a team's budget by hand, and bids in trades. A team whose
+  claims a run settled is emailed whom it got and whom it did not (see
+  "Notices").
 
 ## Live updates
 
@@ -441,17 +449,74 @@ browser ──▶ app container ──▶ Postgres
 - **Stats are one signal for everyone**, sent when a sync wrote a game or a
   stat line. The hub waits a moment and tells every stream once, however
   many games a poll updated. Scores move as often as the provider is asked.
-- **Still no timers.** A pick whose clock ran out is made by the next
-  request, so the draft room asks for the draft as the clock runs out and
-  everyone is told of the pick it caused. While its stream is not working
-  the draft room asks every two seconds, as it did before there was one.
+- **Nothing waits on a timer.** A pick whose clock ran out is made by the
+  next request, so the draft room asks for the draft as the clock runs out
+  and everyone is told of the pick it caused. While its stream is not
+  working the draft room asks every two seconds, as it did before there was
+  one. The sweep (see "Notices") makes the same pick within a minute when
+  nobody asks, and the open pages hear of that the same way.
 - **A stream ends after 15 minutes** and the page opens the next, which is
   when it is checked again that the person is signed in and has a team. It
   pings every 20 seconds; a page that has heard nothing for 50 opens a new
   one, and loads everything again after any gap. One account holds 10.
 - **Not built yet:** saying who else is in the draft room, a mark on a page
-  that is not live, and anything pushed to someone who has no page open
-  (email, notifications).
+  that is not live, and notifications on a phone for someone who has no
+  page open (email is in "Notices").
+
+## Notices
+
+Word to someone who is not looking. So far it is email, about three things:
+it is your pick, your team got a trade offer, your waiver claims were
+settled.
+
+- **A notice is a row, written by what it is about** (`notices`,
+  `apps/api/src/notices/notices.ts`). Making a pick, offering a trade and
+  settling a run each write theirs in the same transaction, so a notice
+  exists exactly when the thing happened and never for one that was rolled
+  back. Each has a key naming what it is about, and a second with the same
+  key is not written: a pick is told of once however often a draft is
+  paused and started again.
+- **Sending is a separate step** (`notices/delivery.ts`). A worker takes
+  the next waiting notice with a row lock that other workers skip, sends
+  it, and marks it done in the same transaction. Two processes on one
+  database never send the same one. A process that dies between the mail
+  server's yes and the commit sends it again when it is back: twice,
+  rarely, rather than not at all. A NOTIFY wakes the worker as a notice is
+  committed, and it looks again every minute for the ones that failed.
+- **A failed send is tried again** after 1, 5, 15 and 60 minutes, and then
+  given up. Every notice also has a time after which it is no longer worth
+  telling (a pick's deadline, three days for an offer, a day after a waiver
+  run) and is dropped then, so a mail server that was down for a day, or a
+  league caught up after months, does not send old news.
+- **Who gets one.** Only an address its owner has confirmed, so word of a
+  league never goes to a stranger's inbox. Each of the three can be turned
+  off on the account page (`email_settings`; no row means all are on). One
+  league sends one person the same kind of news at most every fifteen
+  minutes, and one person gets at most ten notices an hour, so offering and
+  withdrawing trades cannot fill someone's inbox. What was not sent keeps
+  its reason (`notices.outcome`) for thirty days.
+- **An email says where, not what.** It links to the league's draft, trades
+  or waivers and names no league, team or person, by the rule above. The
+  waiver email names the NBA players the team got and missed.
+- **On the clock is for slow drafts**: those that give ten minutes or more
+  for a pick. Under that a draft is played with everyone in the room and
+  the email would come after the pick. It is sent when a pick's clock
+  starts, and not to the person whose own request started it (they made the
+  pick before, or started the draft): they are there.
+- **The sweep settles what is due with nobody there**
+  (`leagues/sweep.ts`). Everything with a deadline is still settled by the
+  next request to its league, as of the moment it was due. That is no use to
+  the person waiting to hear that the team before them ran out of time, so
+  once a minute the server finds the leagues with a week to close, a pick
+  whose clock ran out, a trade whose review ended or a waiver run with
+  claims, and settles each as a request would. It decides nothing itself:
+  late, twice or from two processes, the result is the same.
+- **Without a mail server** notices are still written and are dropped
+  unsent, and the account page does not offer the choices. In development
+  they are printed to the API's log like every other email.
+- **Not built yet:** notifications on a phone, word of a comment or of a
+  trade's outcome, and a link in the email that turns it off without
+  signing in.
 
 ## Lineups and weeks
 
@@ -866,7 +931,8 @@ contacts no provider until its operator chooses one.
 - **One instance only.** Nothing coordinates schedulers across processes.
   Running two would double the requests, though the syncs themselves stay
   correct because each is one transaction. Moving the jobs to a Postgres-backed
-  queue is the fix when it is needed.
+  queue is the fix when it is needed. (The sweep and the sending of notices
+  are safe in several processes already; see "Notices".)
 
 `pnpm --filter @tmmaculate/api sync` still runs the same syncs by hand, for a
 one-off repair or to load a few days without starting the server.
@@ -934,11 +1000,9 @@ Each of these is deliberately left open until a feature needs it.
   ESPN refuses the server, with sign-up by invitation. Decide
   before opening it up, once balldontlie has answered whether its cheaper tier
   updates during games and ESPN's stability has been watched for a while.
-- **Background jobs beyond data refresh**: so far everything with a deadline
-  (weeks, picks, trades, waivers) is settled by the next request, which needs
-  none. Something that must happen with nobody there, such as an email when
-  you are on the clock, has to run exactly once and likely needs a
-  Postgres-backed queue instead of the in-process scheduler.
+- **Notifications on a phone.** Notices are rows with one way out, email.
+  Web push would be a second: a service worker, somewhere to keep each
+  device's subscription, and a choice per person of which way they hear.
 - **A component system.** The look is decided (see "The look") and lives in
   one stylesheet of plain classes. Whether the pages should share components
   beyond the few in `ui.tsx` is left until the stylesheet starts to hurt.

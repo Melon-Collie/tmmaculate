@@ -1,5 +1,6 @@
-// The emails the app sends. They hold nothing a user typed (no names), so an
-// account cannot be used to put somebody else's words in our email.
+// The emails the app sends. They hold nothing a user typed (no names of
+// people, teams or leagues), so an account cannot be used to put somebody
+// else's words in our email. NBA players' names come from the data source.
 import type { EmailMessage } from "./mailer.ts";
 
 type Content = Omit<EmailMessage, "to">;
@@ -43,5 +44,66 @@ export function passwordResetEmail(link: string): Content {
     "Choose a new password",
     link,
     "The link works for one hour, and only once. If this was not you, ignore this email and your password stays as it is.",
+  );
+}
+
+/** Where each kind of news is turned off, said at the foot of the email. */
+const turnOff = (settingsLink: string) =>
+  `You get this because you have a team there. To stop these emails, open ${settingsLink}`;
+
+/** "about 8 hours", "about 45 minutes": how long a pick has, roughly. */
+export function roughly(seconds: number): string {
+  const minutes = Math.max(1, Math.round(seconds / 60));
+  if (minutes < 60) return `about ${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
+  const hours = Math.round(minutes / 60);
+  return `about ${hours} ${hours === 1 ? "hour" : "hours"}`;
+}
+
+const listed = new Intl.ListFormat("en", { style: "long", type: "conjunction" });
+
+/** `link` opens the draft. `seconds` is how long the team has to pick. */
+export function onTheClockEmail(link: string, seconds: number, settingsLink: string): Content {
+  const site = new URL(link).host;
+  return linkEmail(
+    "You are on the clock",
+    `It is your pick in a draft at ${site}. You have ${roughly(seconds)}; after that a player is picked for you.`,
+    "Make my pick",
+    link,
+    turnOff(settingsLink),
+  );
+}
+
+/** `link` opens the league's trades. */
+export function tradeOfferEmail(link: string, settingsLink: string): Content {
+  const site = new URL(link).host;
+  return linkEmail(
+    "You have a trade offer",
+    `Another team has offered yours a trade in a league at ${site}. It waits for your answer:`,
+    "See the offer",
+    link,
+    turnOff(settingsLink),
+  );
+}
+
+/** `link` opens the league's waivers. `won` and `lost` are NBA players' names. */
+export function claimsSettledEmail(
+  link: string,
+  won: readonly string[],
+  lost: readonly string[],
+  settingsLink: string,
+): Content {
+  const site = new URL(link).host;
+  const news = [
+    won.length > 0 ? `Your team got ${listed.format(won)}.` : "",
+    lost.length > 0 ? `It did not get ${listed.format(lost)}.` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  return linkEmail(
+    "Your waiver claims were settled",
+    `Waiver claims were settled in a league at ${site}. ${news} Why each went as it did is on the page:`,
+    "See my claims",
+    link,
+    turnOff(settingsLink),
   );
 }

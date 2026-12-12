@@ -1,5 +1,8 @@
 // Shared by tests. Not used by the app.
+import { asc, eq } from "drizzle-orm";
 import type { AppDeps } from "./app.ts";
+import type { Db } from "./db/client.ts";
+import { notices, users } from "./db/schema.ts";
 import type { DraftService } from "./leagues/draft.ts";
 import type { FeedService } from "./leagues/feed.ts";
 import type { LineupService } from "./leagues/lineups.ts";
@@ -9,6 +12,7 @@ import type { LeagueService } from "./leagues/service.ts";
 import type { TradeService } from "./leagues/trades.ts";
 import type { WaiverService } from "./leagues/waivers.ts";
 import type { LiveService } from "./live/index.ts";
+import type { EmailSettingsService } from "./notices/settings.ts";
 import type { TokenService } from "./tokens.ts";
 
 export const TEST_ORIGIN = "http://localhost:3000";
@@ -41,6 +45,7 @@ export function signedOutDeps(): Omit<AppDeps, "pingDb"> {
     waivers: refusing<WaiverService>("waivers"),
     feed: refusing<FeedService>("feed"),
     tokens: refusing<TokenService>("tokens"),
+    emails: refusing<EmailSettingsService>("emails"),
     live: refusing<LiveService>("live"),
   };
 }
@@ -114,4 +119,20 @@ export function reading(res: Response) {
     },
     close: () => reader.cancel(),
   };
+}
+
+/**
+ * The notices written so far, oldest first, each as "Ben: on_the_clock
+ * clock:1:2" with whatever more it says.
+ */
+export async function noticesOf(db: Db) {
+  const rows = await db
+    .select({ to: users.name, kind: notices.kind, key: notices.key, data: notices.data })
+    .from(notices)
+    .innerJoin(users, eq(users.id, notices.userId))
+    .orderBy(asc(notices.id));
+  return rows.map(({ to, kind, key, data }) => {
+    const more = Object.keys(data).length > 0 ? ` ${JSON.stringify(data)}` : "";
+    return `${to}: ${kind} ${key}${more}`;
+  });
 }

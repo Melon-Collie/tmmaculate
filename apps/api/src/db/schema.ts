@@ -1174,3 +1174,66 @@ export const feedReactions = pgTable(
     uniqueIndex("feed_reactions_comment_unique").on(t.commentId, t.userId, t.emoji),
   ],
 );
+
+// Telling people what happened while they were away (see ../notices/).
+
+export const noticeKind = pgEnum("notice_kind", ["on_the_clock", "trade_offer", "claims_settled"]);
+
+/** What a notice says beyond its kind. Nothing in it is something a user typed. */
+export type NoticeData =
+  /** How long the team has to pick. */
+  | { seconds: number }
+  /** The players a team's claims got, and the ones they did not, by name. */
+  | { won: string[]; lost: string[] }
+  | Record<string, never>;
+
+/**
+ * Something to tell one person about one league, by email. It is written in
+ * the transaction that makes the thing happen, so it exists exactly when the
+ * thing did, and is sent afterwards (`notices/delivery.ts`).
+ */
+export const notices = pgTable(
+  "notices",
+  {
+    id: integer().primaryKey().generatedAlwaysAsIdentity(),
+    kind: noticeKind().notNull(),
+    userId: text()
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    leagueId: integer()
+      .notNull()
+      .references(() => leagues.id, { onDelete: "cascade" }),
+    /** What it is about. The same thing is told once, however often it is noticed. */
+    key: text().notNull().unique(),
+    data: jsonb().$type<NoticeData>().notNull().default({}),
+    /** After this it is no longer worth telling. */
+    expiresAt: timestamp({ withTimezone: true }).notNull(),
+    createdAt: createdAt(),
+    /** How many times sending it has failed. */
+    attempts: integer().notNull().default(0),
+    /** When to try next. */
+    nextTryAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+    /** When it was sent or given up on. Null while it waits. */
+    doneAt: timestamp({ withTimezone: true }),
+    /** "sent", or why it was not: "expired", "off", "unverified", "throttled", "failed", "no_email". */
+    outcome: text(),
+  },
+  (t) => [
+    index("notices_waiting").on(t.nextTryAt).where(sql`${t.doneAt} is null`),
+    index().on(t.userId, t.doneAt),
+  ],
+);
+
+/**
+ * Which emails a person has turned off. No row means all of them are on.
+ * Kept apart from `users`, which is Better Auth's.
+ */
+export const emailSettings = pgTable("email_settings", {
+  userId: text()
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  onTheClock: boolean().notNull().default(true),
+  tradeOffer: boolean().notNull().default(true),
+  claimsSettled: boolean().notNull().default(true),
+  updatedAt: updatedAt(),
+});

@@ -60,6 +60,12 @@ and `CONTRIBUTING.md` for conventions.
   (a Postgres NOTIFY from the transaction that changes it; it imports only
   the database's types), `hub.ts` passes signals on to the open streams, and
   `routes/live.ts` is the stream (server-sent events).
+- `apps/api/src/notices`: word to someone who is not looking, by email.
+  `notices.ts` writes one down in the transaction that makes the thing
+  happen (it imports nothing but the schema), `delivery.ts` sends the ones
+  that wait, `settings.ts` is which kinds a person wants, and `index.ts`
+  runs it all on timers, with the sweep (`leagues/sweep.ts`) that settles
+  what is due with nobody there.
 - `apps/api/src/email`: SMTP sending (`mailer.ts`) and the texts of the emails
   (`messages.ts`). Code sends through the `Outbox`, which never waits or
   throws. With no `SMTP_HOST`, development prints emails to the API's log and
@@ -148,6 +154,17 @@ and `CONTRIBUTING.md` for conventions.
   at the close, after `freezePoints`. It repeats what a lineup may hold (one
   game a player, only games he was on the team for); change that in
   `lineups.ts` or `closing.ts` and it has to follow.
+- An email holds nothing a user typed: no name of a person, team or league.
+  A new one says where to look and links there.
+- A notice is told once by its `key`. A new kind needs a key that names the
+  thing it is about, a time after which it is not worth telling, and a line
+  in `emailOf` and in `email_settings`.
+- The sweep settles every league that has something due, each minute. A new
+  thing with a deadline that `closeDueWeeks` settles needs a line in
+  `settleDueLeagues`, or it waits for a request as before.
+- `makeDuePicks` sends word only when a pick's clock starts (it made a pick,
+  or was given `from`). A new way to start a clock passes `from`, and `by`
+  for the person who did it.
 - Feed writes (posts, comments, reactions) take no league lock; they check
   `endedAt` themselves, so a new kind of feed write must too.
 - Open pages hear of a change because `lockAsMember` and `settle` send the

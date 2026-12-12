@@ -30,7 +30,7 @@ pnpm dev
 
 The web app is at http://localhost:5173 and the API at http://localhost:3000.
 With no mail server set, `pnpm dev` prints the emails it would send (address
-confirmation, password reset) to the API's log, links included.
+confirmation, password reset, word that it is your pick) to the API's log, links included.
 
 The API's OpenAPI document is at http://localhost:3000/api/openapi.json, and
 the reference for the sign-in endpoints at
@@ -92,7 +92,8 @@ SMTP_PASSWORD=...
 EMAIL_FROM="tmmaculate <no-reply@example.com>"
 ```
 
-Without those it sends no email and nobody can reset a password.
+Without those it sends no email: nobody can reset a password, or hears
+that it is their pick in a slow draft.
 `.env.example` lists every setting.
 
 ## Layout

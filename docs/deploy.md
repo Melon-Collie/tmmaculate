@@ -146,8 +146,9 @@ does not include what was asked for.
 
 ## 6. Turn on email
 
-Without email nobody can reset a forgotten password, and addresses are not
-confirmed. Any provider's SMTP settings work; these are the steps for
+Without email nobody can reset a forgotten password, addresses are not
+confirmed, and nobody is told that it is their pick, that they got a trade
+offer or how their waiver claims went. Any provider's SMTP settings work; these are the steps for
 [Resend](https://resend.com), whose free plan is more than a league needs.
 
 1. Create a Resend account and add your domain under **Domains**. It shows a

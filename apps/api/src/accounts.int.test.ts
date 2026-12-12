@@ -21,6 +21,7 @@ import { createLeagueService } from "./leagues/service.ts";
 import { createTradeService } from "./leagues/trades.ts";
 import { createWaiverService } from "./leagues/waivers.ts";
 import { createLiveService } from "./live/index.ts";
+import { createEmailSettingsService } from "./notices/settings.ts";
 import { MIGRATIONS_DIR } from "./paths.ts";
 import { TEST_ORIGIN, testBrowser } from "./testing.ts";
 import { createTokenService } from "./tokens.ts";
@@ -55,6 +56,7 @@ const deps = {
   waivers: createWaiverService(db),
   feed: createFeedService(db),
   tokens: createTokenService(db),
+  emails: createEmailSettingsService(db),
   live: createLiveService(db),
 };
 const app = createApp(deps);
@@ -81,6 +83,7 @@ const appWithoutEmail = createApp({
   waivers: createWaiverService(db),
   feed: createFeedService(db),
   tokens: createTokenService(db),
+  emails: createEmailSettingsService(db),
   live: createLiveService(db),
 });
 
@@ -108,6 +111,7 @@ const appByInvite = createApp({
   waivers: createWaiverService(db),
   feed: createFeedService(db),
   tokens: createTokenService(db),
+  emails: createEmailSettingsService(db),
   live: createLiveService(db),
 });
 
@@ -1065,6 +1069,7 @@ describe("API tokens", () => {
     const timed = createApp({
       ...deps,
       tokens: createTokenService(db, () => clock),
+      emails: createEmailSettingsService(db),
     });
     const ana = await signedUp("Ana");
     const token = await made(ana, "Bot", "read");
