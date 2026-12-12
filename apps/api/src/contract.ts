@@ -753,6 +753,56 @@ export interface LeagueStandings {
   teams: Standing[];
 }
 
+/** How one team ended a season. */
+export interface SeasonFinish {
+  /** 1 for the team that finished first: the playoffs decide, then the table. */
+  place: number;
+  /** Whether it won the final. */
+  champion: boolean;
+  team: { id: number; name: string; owner: { id: string; name: string } };
+  /** Its regular season. */
+  wins: number;
+  losses: number;
+  ties: number;
+  pointsFor: number;
+}
+
+/** What one person has done over every season of a league. */
+export interface OwnerRecord {
+  owner: { id: string; name: string };
+  /** The seasons they had a team in that had a week played. */
+  seasons: number;
+  championships: number;
+  /** Regular season games, added up. */
+  wins: number;
+  losses: number;
+  ties: number;
+  pointsFor: number;
+}
+
+/** A league over all of its seasons. */
+export interface LeagueHistory {
+  /** The newest first, the one being played included. */
+  seasons: {
+    leagueId: number;
+    season: number;
+    /** Whether the next season has started, so that this one can no longer change. */
+    over: boolean;
+    /** From first to last. Empty when no week of it has closed. */
+    teams: SeasonFinish[];
+  }[];
+  /** Most titles first, then most games won. */
+  owners: OwnerRecord[];
+  /** The most a team has scored in one week. Null when nobody has scored. */
+  bestWeek: {
+    season: number;
+    /** The Monday the week started on. */
+    week: string;
+    team: { id: number; name: string; owner: { id: string; name: string } };
+    points: number;
+  } | null;
+}
+
 /**
  * "setup": the commissioner is still arranging it. "active": a team is on
  * the clock. "paused": the clock is stopped. "done": every pick is made.

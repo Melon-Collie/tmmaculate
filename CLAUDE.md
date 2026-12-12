@@ -39,6 +39,8 @@ and `CONTRIBUTING.md` for conventions.
   `drafting.ts` (its clock: making the picks that are due),
   `draftpicks.ts` (whose turn a pick is and what an automatic pick takes),
   `seasons.ts` (which season a league is, and its other seasons),
+  `finish.ts` (how a season ended: every team's place), `history.ts` (the
+  league over all its seasons),
   `trades.ts` (offering, accepting and reviewing trades), `trading.ts`
   (what a trade needs to go through, and carrying one out), `waivers.ts`
   (making and changing claims), `waiving.ts` (settling them at a run),

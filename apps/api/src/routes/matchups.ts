@@ -236,6 +236,62 @@ const ForecastSchema = z
   })
   .openapi("WeekForecast");
 
+const OwnedTeam = z.object({
+  id: z.number().int(),
+  name: z.string(),
+  owner: z.object({ id: z.string(), name: z.string() }),
+});
+
+const HistorySchema = z
+  .object({
+    seasons: z.array(
+      z.object({
+        leagueId: z.number().int(),
+        season: z.number().int().openapi({ example: 2027 }),
+        over: z.boolean().openapi({
+          description:
+            "Whether the next season has started, so that this one can no longer change.",
+        }),
+        teams: z
+          .array(
+            z.object({
+              place: z.number().int(),
+              champion: z.boolean(),
+              team: OwnedTeam,
+              wins: z.number().int(),
+              losses: z.number().int(),
+              ties: z.number().int(),
+              pointsFor: z.number(),
+            }),
+          )
+          .openapi({ description: "From first to last. Empty when no week of it has closed." }),
+      }),
+    ),
+    owners: z
+      .array(
+        z.object({
+          owner: z.object({ id: z.string(), name: z.string() }),
+          seasons: z.number().int(),
+          championships: z.number().int(),
+          wins: z.number().int(),
+          losses: z.number().int(),
+          ties: z.number().int(),
+          pointsFor: z.number(),
+        }),
+      )
+      .openapi({ description: "Most titles first, then most games won." }),
+    bestWeek: z
+      .object({
+        season: z.number().int(),
+        week: z.string().openapi({ format: "date" }),
+        team: OwnedTeam,
+        points: z.number(),
+      })
+      .nullable()
+      .openapi({ description: "The most a team has scored in one week." }),
+  })
+  .openapi("LeagueHistory");
+
 export function registerMatchupRoutes(
   app: OpenAPIHono<AppEnv>,
   { getUser, matchups }: MatchupRouteDeps,
@@ -410,5 +466,25 @@ export function registerMatchupRoutes(
     }),
     async (c) =>
       c.json(await matchups.standings(c.get("user"), c.req.valid("param").leagueId), 200),
+  );
+
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/api/v1/leagues/{leagueId}/history",
+      tags: ["matchups"],
+      summary: "The league over all of its seasons",
+      description:
+        "How each season of the league ended, the one being played included as it stands; what each person has done over all of them; and the most a team has scored in a week. A season's places come from its playoffs first (the final, the game for third place, then how far a team got) and its regular season table after that. Any season of the league gives the same answer.",
+      security: signedIn,
+      middleware: [requireUser] as const,
+      request: { params: z.object({ leagueId }) },
+      responses: {
+        200: { description: "The seasons, newest first.", content: json(HistorySchema) },
+        401: unauthenticated,
+        404: noLeague,
+      },
+    }),
+    async (c) => c.json(await matchups.history(c.get("user"), c.req.valid("param").leagueId), 200),
   );
 }

@@ -146,7 +146,8 @@ Left for when they are needed:
 - Done: picks of next season's draft can be traded ahead of time and follow
   the league into it.
 - Done: a draft order from last season's finish, worst first.
-- Left: records across seasons.
+- Done: the league's history: each season's places and champion, everyone's
+  record over all of them, and the best week anyone has had.
 
 ## 5b. League feed (started)
 

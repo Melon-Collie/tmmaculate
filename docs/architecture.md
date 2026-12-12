@@ -345,7 +345,15 @@ browser ──▶ app container ──▶ Postgres
   sooner) and the regular season's table places the rest. A draft's order
   can be set from it (`by: "last_season"`): the reverse of last season's
   places, with a team that is new after the others.
-- **Not built yet:** standings and records across seasons.
+- **A league's history** (`leagues/history.ts`, `GET .../history`) is every
+  season of the chain with its places, what each person has done over all
+  of them (titles, regular season games and points; the season being played
+  counts as it stands) and the most a team scored in a week. It is worked
+  out when asked for, from the frozen scores. Anyone in a season can read
+  it, earlier seasons included, though the league's `seasons` still link
+  only to the ones they had a team in.
+- **Not built yet:** more records than the best week (streaks, the closest
+  game, a player's best night), and a team's history against another.
 
 ## Trades
 

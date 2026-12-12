@@ -149,6 +149,8 @@ function Seasons({ league }: { league: League }) {
             </span>
           </>
         ) : null}
+        {" · "}
+        <Link to={`/leagues/${league.id}/history`}>History</Link>
       </p>
       {league.endedAt ? (
         <p className="week-total" role="status">

@@ -11,6 +11,7 @@
 import { randomInt } from "node:crypto";
 import { asc, eq } from "drizzle-orm";
 import type {
+  LeagueHistory,
   LeagueSchedule,
   LeagueStandings,
   Matchup,
@@ -35,6 +36,7 @@ import { LeagueError, lockAsCommissioner, requireMember, type Viewer } from "./a
 import { MAX_PLAYOFF_TEAMS, playoffRound, roundsFor } from "./bracket.ts";
 import { closeDueWeeks, settle } from "./closing.ts";
 import { forecastOf } from "./forecast.ts";
+import { historyOf } from "./history.ts";
 import { locksOf, slotsOf } from "./lineups.ts";
 import {
   decided,
@@ -404,6 +406,13 @@ export function createMatchupService(db: Db, now: () => Date = () => new Date())
       const { league } = await requireMember(db, leagueId, viewer);
       await settle(db, league, now());
       return forecastOf(db, league, now());
+    },
+
+    /** Every season of the league and what its people have done in them, for anyone in it. */
+    async history(viewer: Viewer, leagueId: number): Promise<LeagueHistory> {
+      const { league } = await requireMember(db, leagueId, viewer);
+      await settle(db, league, now());
+      return historyOf(db, leagueId);
     },
 
     /** The regular season table after the weeks that have closed, for anyone in the league. */

@@ -9,6 +9,7 @@ import type {
   Draft,
   League,
   LeagueDraft,
+  LeagueHistory,
   LeagueSummary,
   PlayerDetail,
   TeamRoster,
@@ -719,5 +720,25 @@ describe("the draft order from last season", () => {
       "Team Ana",
       "Team Dee",
     ]);
+
+    // The league's history has both seasons, asked of either.
+    for (const from of [base, next.base]) {
+      const history = (await (await ana.get(`${from}/history`)).json()) as LeagueHistory;
+      expect(history.seasons.map((one) => [one.season, one.over, one.teams.length])).toEqual([
+        [2028, false, 0],
+        [2027, true, 3],
+      ]);
+      expect(
+        history.seasons[1]?.teams.map((row) => `${row.place} ${row.team.name} ${row.champion}`),
+      ).toEqual(["1 Team Ana true", "2 Team Ben false", "3 Team Cat false"]);
+      expect(
+        history.owners.map((row) => `${row.owner.name} ${row.seasons} ${row.championships}`).sort(),
+      ).toEqual(["Ana 1 1", "Ben 1 0", "Cat 1 0"]);
+      expect(history.owners[0]?.owner.name).toBe("Ana");
+      expect(history.bestWeek).toBeNull();
+    }
+    // Dee was not in the first season, and can read of it all the same.
+    expect((await dee.get(`${next.base}/history`)).status).toBe(200);
+    expect((await dee.get(`${base}/history`)).status).toBe(404);
   });
 });

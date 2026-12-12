@@ -7,6 +7,7 @@ import { Account } from "./pages/Account.tsx";
 import { DraftPage } from "./pages/DraftPage.tsx";
 import { FeedPage } from "./pages/FeedPage.tsx";
 import { ForgotPassword } from "./pages/ForgotPassword.tsx";
+import { HistoryPage } from "./pages/HistoryPage.tsx";
 import { Home } from "./pages/Home.tsx";
 import { Join } from "./pages/Join.tsx";
 import { LeaguePage } from "./pages/LeaguePage.tsx";
@@ -180,6 +181,7 @@ export function App() {
             <Route path="players" element={<Players />} />
             <Route path="players/:playerId" element={<PlayerPage />} />
             <Route path="schedule" element={<SchedulePage />} />
+            <Route path="history" element={<HistoryPage />} />
             <Route path="draft" element={<DraftPage />} />
             <Route path="trades" element={<TradesPage />} />
             <Route path="trades/new" element={<NewTrade />} />

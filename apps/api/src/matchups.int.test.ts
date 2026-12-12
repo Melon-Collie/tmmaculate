@@ -7,6 +7,7 @@ import { createApp } from "./app.ts";
 import { createAuth } from "./auth.ts";
 import type {
   League,
+  LeagueHistory,
   LeagueSchedule,
   LeagueStandings,
   MatchupDetail,
@@ -752,6 +753,23 @@ describe("playoffs", () => {
       const done = await scheduleOf(ana, base);
       expect(done.playoffs?.champion).toEqual(seeds[1]?.team);
       expect(done.weeks.map((week) => week.state)).toEqual(Array(4).fill("final"));
+
+      // The final and the game for third decide the top four places; the two
+      // that went out in the first round follow in the table's order.
+      const history = (await (await ana.get(`${base}/history`)).json()) as LeagueHistory;
+      expect(history.seasons).toHaveLength(1);
+      const [season] = history.seasons;
+      expect(season).toMatchObject({ season: 2027, over: false });
+      expect(season?.teams.map((row) => seedOf.get(row.team.name))).toEqual([2, 1, 6, 5, 3, 4]);
+      expect(season?.teams.map((row) => row.place)).toEqual([1, 2, 3, 4, 5, 6]);
+      expect(season?.teams.map((row) => row.champion)).toEqual([true, ...Array(5).fill(false)]);
+      expect(history.owners).toHaveLength(6);
+      expect(history.owners[0]).toMatchObject({
+        owner: { name: seeds[1]?.team.name.replace("Team ", "") },
+        seasons: 1,
+        championships: 1,
+      });
+      expect(history.bestWeek).toMatchObject({ season: 2027, week: WEEK_2, points: 99 });
     },
   );
 

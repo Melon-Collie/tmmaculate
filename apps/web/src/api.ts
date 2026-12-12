@@ -25,6 +25,7 @@ import type {
   LeagueChanges,
   LeagueDraft,
   LeagueFeed,
+  LeagueHistory,
   LeaguePicks,
   LeaguePlayer,
   LeaguePlayerList,
@@ -97,6 +98,7 @@ export type {
   LeagueChanges,
   LeagueDraft,
   LeagueFeed,
+  LeagueHistory,
   LeaguePicks,
   LeaguePlayer,
   LeaguePlayerList,
@@ -380,6 +382,8 @@ export const api = {
   forecast: (leagueId: number) => request<WeekForecast>("GET", `/leagues/${leagueId}/forecast`),
   standings: (leagueId: number) =>
     request<LeagueStandings>("GET", `/leagues/${leagueId}/standings`),
+  /** How every season of the league ended, and what its people have done in them. */
+  history: (leagueId: number) => request<LeagueHistory>("GET", `/leagues/${leagueId}/history`),
 
   draft: (leagueId: number) => request<LeagueDraft>("GET", `/leagues/${leagueId}/draft`),
   /** Sets the draft up, or changes its settings before it starts. */

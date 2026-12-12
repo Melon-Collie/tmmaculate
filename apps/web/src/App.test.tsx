@@ -15,6 +15,7 @@ import type {
   League,
   LeagueDraft,
   LeagueFeed,
+  LeagueHistory,
   LeaguePlayer,
   LeagueSchedule,
   LeagueScores,
@@ -5000,6 +5001,98 @@ describe("waivers", () => {
       waiverHour: 21,
       faabBudget: 50,
     });
+  });
+});
+
+describe("a league's history", () => {
+  const owned = (id: number, name: string, owner: string) => ({
+    id,
+    name,
+    owner: { id: `u${id}`, name: owner },
+  });
+  const HISTORY: LeagueHistory = {
+    seasons: [
+      { leagueId: 7, season: 2027, over: false, teams: [] },
+      {
+        leagueId: 3,
+        season: 2026,
+        over: true,
+        teams: [
+          {
+            place: 1,
+            champion: true,
+            team: owned(31, "Airballs", "Ben"),
+            wins: 5,
+            losses: 2,
+            ties: 0,
+            pointsFor: 812.5,
+          },
+          {
+            place: 2,
+            champion: false,
+            team: owned(32, "Bricklayers", "Ana"),
+            wins: 6,
+            losses: 1,
+            ties: 0,
+            pointsFor: 790,
+          },
+        ],
+      },
+    ],
+    owners: [
+      {
+        owner: { id: "u31", name: "Ben" },
+        seasons: 1,
+        championships: 1,
+        wins: 5,
+        losses: 2,
+        ties: 0,
+        pointsFor: 812.5,
+      },
+      {
+        owner: { id: "u32", name: "Ana" },
+        seasons: 1,
+        championships: 0,
+        wins: 6,
+        losses: 1,
+        ties: 0,
+        pointsFor: 790,
+      },
+    ],
+    bestWeek: {
+      season: 2026,
+      week: "2025-12-01",
+      team: owned(31, "Airballs", "Ben"),
+      points: 201.5,
+    },
+  };
+
+  it("names each season's champion and adds up what everyone has done", async () => {
+    const { user } = open("/leagues/7", {
+      "GET /api/v1/me": () => Response.json(ANA),
+      "GET /api/v1/leagues/7": () => Response.json(LEAGUE),
+      "GET /api/v1/leagues/7/history": () => Response.json(HISTORY),
+    });
+    await user.click(await screen.findByRole("link", { name: "History" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "History" })).toBeDefined();
+    const all = within(screen.getByRole("table", { name: "All time" }));
+    expect(all.getAllByRole("row").map((row) => row.textContent)).toEqual([
+      "OwnerSeasonsTitlesW-L-TPF",
+      "Ben115-2-0812.5",
+      "Ana106-1-0790.0",
+    ]);
+    expect(screen.getByText(/The most anyone has scored in a week is/).textContent).toContain(
+      "201.5, by Airballs (Ben) in the week of Dec 1 – Dec 7, 2025-26.",
+    );
+    const last = within(screen.getByRole("region", { name: "2025-26 season" }));
+    expect(last.getByText("Champion: Airballs")).toBeDefined();
+    // Ana had no team in that season's league as far as the app knows, so it is not a link.
+    expect(last.queryByRole("link", { name: "2025-26 season" })).toBeNull();
+    const now = within(screen.getByRole("region", { name: "2026-27 season" }));
+    expect(now.getByText("No week of it has been played.")).toBeDefined();
+    expect(now.getByRole("link", { name: "2026-27 season" }).getAttribute("href")).toBe(
+      "/leagues/7",
+    );
   });
 });
 
