@@ -97,7 +97,8 @@ and `CONTRIBUTING.md` for conventions.
   the league's tabs (`src/tabs.tsx`), which land in the masthead.
   `src/styles.css` is the whole look ("Box Score", in `docs/architecture.md`):
   plain classes over five colors and three typefaces. `src/theme.ts` is the
-  reader's choice of light or dark. `public/` has what makes the app
+  reader's choice of light or dark. `src/commissioner.tsx` is commissioner
+  mode: the commissioner's powers over other teams, put away until asked for. `public/` has what makes the app
   installable on a phone: the manifest and the icons.
 - `deploy/`: what a server runs (`docs/deploy.md`). `setup.sh` installs it on
   a new machine, `compose.yaml` is the app behind Caddy with its database,
@@ -179,6 +180,11 @@ and `CONTRIBUTING.md` for conventions.
 - A web query for anything of a league has a key starting
   `["league", leagueId]`; that is how `live.tsx` finds what to load again.
   Tests get live updates only by putting `FakeStream` in (`live()`).
+- A control that lets the commissioner change someone else's team, or
+  remove what someone else wrote, is shown only in commissioner mode
+  (`useActing` in `src/commissioner.tsx`), with `ActAsCommissioner` on the
+  page as the way in. The API's `canEdit` says what the server allows, not
+  what to show. Tests turn the mode on with `actAsCommissioner`.
 - The league's tabs are in the masthead but are drawn inside `LeagueLive`
   and moved there by a portal (`TabsSlot`). Drawn from the layout they ask
   for the league a render before the page does, and it is fetched twice.

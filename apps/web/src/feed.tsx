@@ -18,9 +18,11 @@ import {
   type LeagueFeed,
   type ReactionTarget,
 } from "./api.ts";
+import { useActing } from "./commissioner.tsx";
 import { formatPoints, monthDay } from "./lineups.ts";
 import { weekName } from "./matchups.tsx";
 import { PlayerName } from "./players.tsx";
+import { useMe } from "./session.ts";
 import { TradeSides } from "./trades.tsx";
 import { ErrorNote, Loading } from "./ui.tsx";
 
@@ -190,6 +192,9 @@ function Comment({
   canWrite: boolean;
 }) {
   const { changed } = useFeedChange(leagueId);
+  // What someone else wrote is the commissioner's to remove only in commissioner mode.
+  const me = useMe().data;
+  const acting = useActing(leagueId);
   const remove = useMutation({
     mutationFn: () => api.removeComment(leagueId, comment.id),
     onSuccess: changed,
@@ -210,7 +215,7 @@ function Comment({
         reactions={comment.reactions}
         canWrite={canWrite}
       >
-        {comment.canRemove ? (
+        {comment.canRemove && (comment.author.id === me?.id || acting) ? (
           <button
             type="button"
             className="reaction danger"
@@ -491,6 +496,8 @@ function FeedEntry({
   canWrite: boolean;
 }) {
   const { changed, removed } = useFeedChange(leagueId);
+  const me = useMe().data;
+  const acting = useActing(leagueId);
   const [expanded, setExpanded] = useState(false);
   const [draft, setDraft] = useState("");
   // The box to comment in is there once someone has commented, or asks for it.
@@ -541,7 +548,9 @@ function FeedEntry({
         <time className="muted" dateTime={shown.at}>
           {moment.format(new Date(shown.at))}
         </time>
-        {shown.kind === "post" && shown.post.canRemove ? (
+        {shown.kind === "post" &&
+        shown.post.canRemove &&
+        (shown.post.author.id === me?.id || acting) ? (
           <button
             type="button"
             className="reaction danger"

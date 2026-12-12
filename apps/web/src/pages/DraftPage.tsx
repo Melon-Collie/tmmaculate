@@ -17,6 +17,7 @@ import {
   PLAYER_PAGE_SIZE,
   type Position,
 } from "../api.ts";
+import { ActAsCommissioner, useActing } from "../commissioner.tsx";
 import { useIsLive } from "../live.tsx";
 import { PlayerName, PlayerRow, positionLabel } from "../players.tsx";
 import { Choice, ErrorNote, Field, LoadFailed, Loading } from "../ui.tsx";
@@ -277,6 +278,7 @@ function Order({
   change: Change;
 }) {
   const { draft, canEdit, myTeamId, keepers: limit } = state;
+  const acting = useActing(leagueId);
   const arranging = canEdit && draft.status === "setup";
   /** "Keeps Ace Guard, Di Guard", or what happens when a team has not chosen. */
   const keeping = (entry: Draft["teams"][number]) => {
@@ -339,7 +341,7 @@ function Order({
                     </>
                   ) : null}
                   {/* Everyone's own switch is by their queue; these are the commissioner's for the rest. */}
-                  {draft.status !== "done" && canEdit && team.id !== myTeamId ? (
+                  {draft.status !== "done" && canEdit && acting && team.id !== myTeamId ? (
                     <button
                       className="button"
                       type="button"
@@ -634,6 +636,7 @@ function Available({
   queue: Queue;
 }) {
   const { draft, canEdit, myTeamId } = state;
+  const acting = useActing(leagueId);
   const [search, setSearch] = useState("");
   const [position, setPosition] = useState<Position | "">("");
   const filters = { search, position, availability: "available", sort: "draft" } as const;
@@ -657,7 +660,8 @@ function Available({
 
   const clock = draft.status === "active" ? draft.onTheClock : null;
   const mine = clock?.team.id === myTeamId;
-  const canDraft = clock !== null && (mine || canEdit);
+  // Picking for another team is the commissioner's only in commissioner mode.
+  const canDraft = clock !== null && (mine || (canEdit && acting));
   const queued = new Set(queue.players.map((player) => player.id));
   const drafting = (player: LeaguePlayer) => {
     if (!clock) return;
@@ -969,6 +973,9 @@ function Room({
       <Clock state={state} answeredAt={answeredAt} />
       <ErrorNote error={change.error} />
       {canEdit ? <Controls leagueId={leagueId} draft={draft} change={change} /> : null}
+      {draft.status === "done" ? null : (
+        <ActAsCommissioner leagueId={leagueId} label="Pick and set auto-pick for other teams" />
+      )}
       {canEdit && draft.status === "setup" ? (
         <section>
           <h2>Settings</h2>

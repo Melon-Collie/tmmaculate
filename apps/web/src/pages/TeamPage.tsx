@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "react-router";
 import { api, type LeaguePlayer } from "../api.ts";
+import { ActAsCommissioner, useActing } from "../commissioner.tsx";
 import { PlayerRow } from "../players.tsx";
 import { useMe } from "../session.ts";
 import { ErrorNote, LoadFailed, Loading } from "../ui.tsx";
@@ -31,6 +32,7 @@ export function TeamPage() {
     onSettled: () => queryClient.invalidateQueries({ queryKey: ["league", leagueId] }),
   });
 
+  const acting = useActing(leagueId);
   const error = league.error ?? team.error;
   if (error) return <LoadFailed error={error} />;
   if (!league.data || !team.data || !me) return <Loading />;
@@ -46,7 +48,8 @@ export function TeamPage() {
         ? "Any team can then claim him."
         : "Anyone can then add him.";
   const ended = league.data.endedAt !== null;
-  const allowed = !ended && (mine || league.data.commissionerId === me.id);
+  // Another team's players are the commissioner's to change only in commissioner mode.
+  const allowed = !ended && (mine || (league.data.commissionerId === me.id && acting));
   // Until a draft is over, it is the only way onto or off a roster.
   const drafting = draftStatus !== null && draftStatus !== "done";
   const canChange = !drafting && allowed;
@@ -73,6 +76,8 @@ export function TeamPage() {
           </Link>
         )}
       </p>
+
+      {mine ? null : <ActAsCommissioner leagueId={leagueId} label="Manage this team" />}
 
       {keepersOpen && players.length > 0 ? (
         <section>

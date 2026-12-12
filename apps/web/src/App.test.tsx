@@ -268,8 +268,14 @@ function open(path: string, given: Record<string, Answer>) {
   return { sent, user: userEvent.setup() };
 }
 
+/** Turns commissioner mode on, by the button the page on screen offers for it. */
+const actAsCommissioner = async (user: ReturnType<typeof userEvent.setup>, label: string) =>
+  user.click(await screen.findByRole("button", { name: label }));
+
 afterEach(() => {
   cleanup();
+  // Commissioner mode is kept for the tab.
+  window.sessionStorage.clear();
   vi.unstubAllGlobals();
   vi.useRealTimers();
   FakeStream.made.length = 0;
@@ -601,11 +607,18 @@ describe("a league's page", () => {
   });
 
   it("gives the commissioner settings and the power to remove teams", async () => {
-    open("/leagues/7", answers(ANA));
+    const { user } = open("/leagues/7", answers(ANA));
     await screen.findByRole("heading", { name: "Friday Night Hoops" });
 
     expect(screen.getByRole("link", { name: "League settings" })).toBeDefined();
+    // Removing someone's team is not offered until she says she is acting as commissioner.
+    expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+    await actAsCommissioner(user, "Turn on commissioner mode");
     expect(screen.getByRole("button", { name: "Remove" })).toBeDefined();
+    expect(screen.getByRole("status").textContent).toContain("Commissioner mode is on.");
+    await user.click(screen.getByRole("button", { name: "Leave commissioner mode" }));
+    expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Turn on commissioner mode" })).toBeDefined();
     expect(screen.getByRole("button", { name: "Make a new link" })).toBeDefined();
     expect(screen.queryByRole("button", { name: "Leave league" })).toBeNull();
   });
@@ -1381,6 +1394,10 @@ describe("the players page", () => {
       "POST /api/v1/leagues/7/teams/2/players": () => Response.json({}, { status: 201 }),
     });
 
+    // Until she asks, the list adds to her own team like anyone's.
+    expect(await screen.findByRole("link", { name: "Bricklayers" })).toBeDefined();
+    expect(screen.queryByLabelText("Team to add players to")).toBeNull();
+    await actAsCommissioner(user, "Add players to any team");
     const teamChoice = await screen.findByLabelText("Team to add players to");
     expect((teamChoice as HTMLSelectElement).value).toBe("1");
     await user.selectOptions(teamChoice, "Airballs");
@@ -1630,6 +1647,7 @@ describe("a player's page", () => {
       "GET /api/v1/leagues/7/players?availability=available&sort=points&limit=50&offset=0&search=Sam+Fixture":
         () => Response.json({ players: [SAM], total: 1 }),
     });
+    await actAsCommissioner(user, "Add players to any team");
     // The list of players opens with him searched for.
     await user.click(
       await screen.findByRole("link", { name: "Add him to a team from the players list" }),
@@ -1822,8 +1840,13 @@ describe("a team's page", () => {
     expect(screen.queryByRole("link", { name: "Add players" })).toBeNull();
     cleanup();
 
-    open("/leagues/7/teams/2", answers(ANA, [SAM]));
+    // The commissioner sees what the member saw, until she asks for more.
+    const { user } = open("/leagues/7/teams/2", answers(ANA, [SAM]));
+    expect(await screen.findByText("Ben · 1 of 2 players")).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Drop Sam Fixture" })).toBeNull();
+    await actAsCommissioner(user, "Manage this team");
     expect(await screen.findByRole("button", { name: "Drop Sam Fixture" })).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Manage this team" })).toBeNull();
   });
 
   it("says so when the team has nobody yet", async () => {
@@ -3245,6 +3268,8 @@ describe("the draft", () => {
       ),
     );
     await user.click(screen.getByRole("button", { name: "Draw the order again" }));
+    expect(screen.queryByRole("button", { name: "Auto-pick for Airballs" })).toBeNull();
+    await actAsCommissioner(user, "Pick and set auto-pick for other teams");
     await user.click(screen.getByRole("button", { name: "Auto-pick for Airballs" }));
     expect(
       (await screen.findByRole("button", { name: "Auto-pick for Airballs" })).textContent,
@@ -3476,6 +3501,10 @@ describe("the draft", () => {
     });
 
     expect((await screen.findByRole("status")).textContent).toBe("Airballs is on the clock");
+    // It is not her pick, so there is nothing to press by mistake.
+    await screen.findByRole("link", { name: "Sam Fixture" });
+    expect(screen.queryByRole("button", { name: "Draft Sam Fixture for Airballs" })).toBeNull();
+    await actAsCommissioner(user, "Pick and set auto-pick for other teams");
     await user.click(await screen.findByRole("button", { name: "Draft Sam Fixture for Airballs" }));
     expect(asked).toEqual(["Draft Sam Fixture for Airballs?"]);
     expect(sent[0]?.body).toEqual({ playerId: 11, pick: 1 });
@@ -4487,6 +4516,7 @@ describe("waivers", () => {
       [FREE_AGENTS]: () => Response.json({ players: [ON_WAIVERS], total: 1 }),
       "POST /api/v1/leagues/7/teams/2/players": () => Response.json({}, { status: 201 }),
     });
+    await actAsCommissioner(user, "Add players to any team");
     await user.click(await screen.findByRole("button", { name: "Add Sam Fixture" }));
     expect(sent[0]?.request).toBe("POST /api/v1/leagues/7/teams/2/players");
     // For her own team she claims like everyone else.
@@ -4891,6 +4921,9 @@ describe("the league feed", () => {
     });
     const confirm = vi.fn(() => false);
     vi.stubGlobal("confirm", confirm);
+    await screen.findByText("Ben");
+    expect(screen.queryByRole("button", { name: "Remove the post by Ben" })).toBeNull();
+    await actAsCommissioner(user, "Turn on commissioner mode");
     const remove = await screen.findByRole("button", { name: "Remove the post by Ben" });
     await user.click(remove);
     expect(removed).toBe(0);

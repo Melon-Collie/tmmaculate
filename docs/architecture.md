@@ -147,6 +147,19 @@ browser ──▶ app container ──▶ Postgres
 - **Free agents are first come, first served**, unless the league's waivers
   say a player has to be claimed (see Waivers). A member adds any player
   nobody has and drops their own, at any time.
+- **Commissioner mode keeps those powers out of the way**
+  (`apps/web/src/commissioner.tsx`). A commissioner can change any team:
+  its players and keepers, its lineup, its draft picks and auto-pick, and
+  can remove a team or what someone else wrote in the feed. Shown always,
+  those buttons sit where the commissioner's own would be and get pressed
+  by mistake. So until the commissioner turns the mode on, every page is
+  the one any member sees, with one line offering it ("Manage this team").
+  While it is on a bar across the top of every page of the league says so
+  and turns it off. It is kept for the league and the browser tab. Running
+  the league itself (settings, the schedule, the draft's clock, reviewing
+  trades, a player's positions) is not behind it: those have places of
+  their own. The API is unchanged: the mode decides which controls are
+  shown, and the server still decides what a commissioner may do.
 - **The commissioner can add to and drop from any team**, which is how a
   league that drafted elsewhere gets its rosters in. Those moves are marked.
 - **Every add and drop is kept** in `roster_moves`, with the team's name as it

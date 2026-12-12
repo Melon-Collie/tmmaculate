@@ -1807,3 +1807,18 @@ label.check input {
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 0.5rem;
 }
+
+/* Commissioner mode: the way in is a quiet line, the bar while it is on is not. */
+.commissioner-offer .button {
+  margin-left: 0.5rem;
+}
+
+.commissioner-bar {
+  background: var(--accent);
+  color: var(--paper);
+}
+
+.commissioner-bar .button {
+  border-color: var(--paper);
+  color: var(--paper);
+}

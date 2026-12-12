@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { api, type League } from "../api.ts";
+import { ActAsCommissioner, useActing } from "../commissioner.tsx";
 import { Feed } from "../feed.tsx";
 import { describeWeek, formatPoints } from "../lineups.ts";
 import {
@@ -454,6 +455,7 @@ export function LeaguePage() {
   const queryClient = useQueryClient();
   const me = useMe().data;
   const league = useLeague(leagueId);
+  const acting = useActing(leagueId);
   const schedule = useSchedule(leagueId);
   const [renaming, setRenaming] = useState(false);
 
@@ -531,7 +533,7 @@ export function LeaguePage() {
                     <button className="button" type="button" onClick={() => setRenaming(true)}>
                       Rename
                     </button>
-                  ) : isCommissioner && !hasSchedule ? (
+                  ) : isCommissioner && acting && !hasSchedule ? (
                     <button
                       className="button danger"
                       type="button"
@@ -602,6 +604,7 @@ export function LeaguePage() {
           <ScoringTable rules={scoringRules} />
         </section>
 
+        <ActAsCommissioner leagueId={leagueId} label="Turn on commissioner mode" />
         <p className="actions">
           {isCommissioner ? (
             <Link className="button" to={`/leagues/${leagueId}/settings`}>

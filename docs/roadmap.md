@@ -20,6 +20,9 @@ database migrations, generated OpenAPI document.
 - Done: a visual design ("Box Score": the app set like a newspaper's sports
   page), in light and dark, with a league's sections as tabs on every page.
 
+- Done: commissioner mode. The commissioner's powers over other teams are
+  put away until asked for, so the app is the same for them as for anyone.
+
 Left for when they are needed:
 
 - Changing the email address of an account.
