@@ -17,6 +17,7 @@ import type {
   FeedItem,
   FeedMention,
   FeedReaction,
+  ForecastRecord,
   FreeAgentRule,
   GameInPlay,
   Handover,
@@ -91,6 +92,7 @@ export type {
   FeedItem,
   FeedMention,
   FeedReaction,
+  ForecastRecord,
   FreeAgentRule,
   GameInPlay,
   Handover,
@@ -434,6 +436,8 @@ export const api = {
     request<MatchupDetail>("GET", `/leagues/${leagueId}/matchups/${matchupId}`),
   /** How the open week is likely to end: expected scores and each matchup's chances. */
   forecast: (leagueId: number) => request<WeekForecast>("GET", `/leagues/${leagueId}/forecast`),
+  forecastRecord: (leagueId: number) =>
+    request<ForecastRecord>("GET", `/leagues/${leagueId}/forecast/record`),
   standings: (leagueId: number) =>
     request<LeagueStandings>("GET", `/leagues/${leagueId}/standings`),
   /** How every season of the league ended, and what its people have done in them. */

@@ -280,9 +280,17 @@ function open(path: string, given: Record<string, Answer>) {
         ? () => Response.json({ ...NO_TRADES, myTeamId: 1 })
         : /^GET \/api\/v1\/leagues\/\d+\/feed$/.test(request)
           ? () => Response.json(feedOf([]))
-          : /^GET \/api\/v1\/leagues\/\d+\/forecast$/.test(request)
-            ? () => Response.json({ week: "", teams: [], matchups: [] })
-            : undefined);
+          : /^GET \/api\/v1\/leagues\/\d+\/forecast\/record$/.test(request)
+            ? () =>
+                Response.json({
+                  matchups: 0,
+                  favorites: { matchups: 0, won: 0 },
+                  bands: [],
+                  scoreError: null,
+                })
+            : /^GET \/api\/v1\/leagues\/\d+\/forecast$/.test(request)
+              ? () => Response.json({ week: "", teams: [], matchups: [] })
+              : undefined);
     if (!answer) throw new Error(`The test has no answer for ${request}`);
     return answer(body, (init.headers ?? {}) as Record<string, string>);
   });
@@ -2742,6 +2750,33 @@ describe("a league with a schedule", () => {
     await screen.findByRole("link", { name: /^Your matchup/ });
     expect(screen.queryByRole("button", { name: "Leave league" })).toBeNull();
     expect(screen.getByRole("button", { name: "Rename" })).toBeDefined();
+  });
+
+  it("says on the schedule page how the forecast has done, once a week it forecast has closed", async () => {
+    open("/leagues/7/schedule", {
+      ...answers(BEN),
+      "GET /api/v1/leagues/7/forecast/record": () =>
+        Response.json({
+          matchups: 9,
+          favorites: { matchups: 8, won: 6 },
+          bands: [
+            { from: 0.5, to: 0.6, matchups: 5, won: 3 },
+            { from: 0.9, to: 1, matchups: 3, won: 3 },
+          ],
+          scoreError: 21.4,
+        }),
+    });
+
+    const section = within(
+      (await screen.findByRole("heading", { name: "How the forecast has done" }))
+        .parentElement as HTMLElement,
+    );
+    expect(section.getByText(/its favorite has won 6 of 8\./)).toBeDefined();
+    expect(section.getByText(/has ended 21\.4 from the one forecast/)).toBeDefined();
+    const rows = within(section.getByRole("table", { name: "The forecast's favorites" }))
+      .getAllByRole("row")
+      .map((row) => row.textContent);
+    expect(rows).toEqual(["Chance it gaveMatchupsFavorite won", "50% to 60%53", "90% to 100%33"]);
   });
 
   it("lists every week on the schedule page, with results and what is to come", async () => {

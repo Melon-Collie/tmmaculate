@@ -731,6 +731,24 @@ export interface WeekForecast {
   matchups: { id: number; home: number; away: number }[];
 }
 
+/**
+ * How the forecast has done in a league's season: what it said of each
+ * matchup when the week began, against how the week ended.
+ */
+export interface ForecastRecord {
+  /** The closed matchups whose forecast was written down when their week began. */
+  matchups: number;
+  /** Of those, the ones with a favorite and a winner, and how many the favorite won. */
+  favorites: { matchups: number; won: number };
+  /**
+   * The same by how sure the forecast was of its favorite: a chance from
+   * `from` up to `to` (0.5 to 1). Bands with no matchups are left out.
+   */
+  bands: { from: number; to: number; matchups: number; won: number }[];
+  /** How far a team's score ended from the one forecast, on average. Null with no matchups. */
+  scoreError: number | null;
+}
+
 export interface Standing {
   /** 1 for the top team. Teams level on everything share a rank. */
   rank: number;

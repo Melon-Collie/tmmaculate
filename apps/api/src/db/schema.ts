@@ -735,6 +735,15 @@ export const matchups = pgTable(
     /** Playoff seeds. Null in the regular season. */
     homeSeed: integer(),
     awaySeed: integer(),
+    /**
+     * What the forecast said when the week began, before a game of it was
+     * played: the home side's chance of winning in thousandths, and the
+     * score each side was on course for in hundredths of a point. Null when
+     * nothing was written down then (`rememberForecast`).
+     */
+    forecastHome: integer(),
+    forecastHomePoints: integer(),
+    forecastAwayPoints: integer(),
     createdAt: createdAt(),
   },
   (t) => [

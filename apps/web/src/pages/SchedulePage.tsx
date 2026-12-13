@@ -1,9 +1,9 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useId, useState } from "react";
 import { Link, useParams } from "react-router";
 import { api, type League, type LeagueSchedule } from "../api.ts";
-import { describeWeek, weekAfter } from "../lineups.ts";
-import { MatchupList, useForecast, useSchedule, weekName } from "../matchups.tsx";
+import { describeWeek, formatPoints, weekAfter } from "../lineups.ts";
+import { formatChance, MatchupList, useForecast, useSchedule, weekName } from "../matchups.tsx";
 import { Choice, ErrorNote, Field, LoadFailed, Loading } from "../ui.tsx";
 import { useLeague } from "./LeaguePage.tsx";
 
@@ -173,6 +173,57 @@ function Discard({ leagueId, schedule }: { leagueId: number; schedule: LeagueSch
   );
 }
 
+/**
+ * How the forecast has done so far: what it said of each matchup when the
+ * week began, against how the week ended. Not there until a week it
+ * forecast has closed.
+ */
+function ForecastRecord({ leagueId }: { leagueId: number }) {
+  const record = useQuery({
+    queryKey: ["league", leagueId, "forecast", "record"],
+    queryFn: () => api.forecastRecord(leagueId),
+    retry: false,
+  }).data;
+  if (!record || record.matchups === 0) return null;
+  const { favorites, bands, scoreError } = record;
+  return (
+    <section>
+      <h2>How the forecast has done</h2>
+      <p>
+        When a week begins, the forecast says who is likelier to win each matchup.{" "}
+        {favorites.matchups > 0
+          ? `So far its favorite has won ${favorites.won} of ${favorites.matchups}.`
+          : "None of those has had a favorite and a winner yet."}
+        {scoreError === null
+          ? ""
+          : ` A team's score has ended ${formatPoints(scoreError)} from the one forecast, on average.`}
+      </p>
+      {bands.length > 0 ? (
+        <table className="standings" aria-label="The forecast's favorites">
+          <thead>
+            <tr>
+              <th scope="col">Chance it gave</th>
+              <th scope="col">Matchups</th>
+              <th scope="col">Favorite won</th>
+            </tr>
+          </thead>
+          <tbody>
+            {bands.map((band) => (
+              <tr key={band.from}>
+                <th scope="row">
+                  {formatChance(band.from)} to {formatChance(band.to)}
+                </th>
+                <td>{band.matchups}</td>
+                <td>{band.won}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : null}
+    </section>
+  );
+}
+
 /** The season week by week: who plays whom, and how it went. */
 export function SchedulePage() {
   const leagueId = Number(useParams().leagueId);
@@ -236,6 +287,9 @@ export function SchedulePage() {
               />
             </section>
           ))}
+          {weeks.some((week) => week.state === "final") ? (
+            <ForecastRecord leagueId={leagueId} />
+          ) : null}
           <Discard leagueId={leagueId} schedule={schedule.data} />
         </>
       )}

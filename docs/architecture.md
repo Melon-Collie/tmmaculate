@@ -719,7 +719,7 @@ winning it and the score each is on course for. The rules are in
   other**, level scores counting half to each. That is fair because a team's
   week does not depend on its opponent's in here: nobody plays for variance
   when behind.
-- **Nothing is stored and nothing runs on a timer.** A team's week is played
+- **Nothing runs on a timer.** A team's week is played
   out when the forecast is asked for, in about fifteen milliseconds, and the
   server remembers the latest few hundred by what went into them. The draws
   are seeded by what went in as well, so the same week gives the same
@@ -728,8 +728,17 @@ winning it and the score each is on course for. The rules are in
 - **What it does not know:** that players' nights go together (teammates,
   a blowout, which also ends a starter's night early); that a roster may
   change before the week is out; and whether a manager will in fact be
-  careful. It has not been checked against how real weeks ended, because
-  there are none yet.
+  careful.
+- **It is held against how weeks end.** The forecast itself is still not
+  stored, with one exception: when a week closes, what it says of each
+  matchup of the week that has just begun is written on the matchup (the
+  home side's chance and both scores), before a game of that week is
+  played. The record (`forecastRecord`) compares those with the frozen
+  scores: how often the favorite won, the same in bands of how sure it was,
+  and how far the scores ended from it. A close that comes more than an
+  hour late writes nothing, so a week nobody saw begin is left out rather
+  than judged by a forecast made with games already played. The note is
+  made in a savepoint and a failure of it never stops a close.
 - **It does not tell a manager what to do.** The forecast decides for every
   team whether a game is worth locking, and it would be easy to show that
   on the lineup page. That is left out on purpose: when to lock is the game.

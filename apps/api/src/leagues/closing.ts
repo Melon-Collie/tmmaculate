@@ -24,6 +24,7 @@ import { leagueChanged } from "../live/signal.ts";
 import { hasPicksDue, makeDuePicks } from "./drafting.ts";
 import { ownPositions, positionLabel } from "./eligibility.ts";
 import { weekClosed, weekWrappedUp } from "./feeditems.ts";
+import { rememberForecast } from "./forecast.ts";
 import { advancePlayoffs } from "./playoffs.ts";
 import { fillOpenSlots, SLOT_ORDER, toPositions } from "./positions.ts";
 import { hasTradesDue, tradesDue } from "./trading.ts";
@@ -135,11 +136,27 @@ export async function closeDueWeeks(tx: Tx, league: LeagueRow, now: Date): Promi
     }
     await trades.carryOutUntil(moment);
   };
+  let closed = false;
   for (; week <= due; week = addDays(week, 7)) {
     await catchUpTo(closesAt(week));
     await closeWeek(tx, league, week);
+    closed = true;
   }
+  if (closed) await rememberWeekAhead(tx, league, now);
   await catchUpTo(now);
+}
+
+/**
+ * Has the forecast of the week that has just begun written down. It is a
+ * note for later and must not stand in the way of the close, so it is made
+ * in a transaction of its own inside this one and given up if it fails.
+ */
+async function rememberWeekAhead(tx: Tx, league: LeagueRow, now: Date): Promise<void> {
+  try {
+    await tx.transaction((inner) => rememberForecast(inner, league, now));
+  } catch (error) {
+    console.error(`The forecast of league ${league.id} was not written down:`, error);
+  }
 }
 
 async function closeWeek(tx: Tx, league: LeagueRow, week: string): Promise<void> {

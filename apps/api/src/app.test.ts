@@ -130,6 +130,7 @@ describe("routing", () => {
       "/api/v1/leagues/{leagueId}/feed/items/{itemId}/reactions/{emoji}",
       "/api/v1/leagues/{leagueId}/feed/posts",
       "/api/v1/leagues/{leagueId}/forecast",
+      "/api/v1/leagues/{leagueId}/forecast/record",
       "/api/v1/leagues/{leagueId}/history",
       "/api/v1/leagues/{leagueId}/invite-code",
       "/api/v1/leagues/{leagueId}/matchups/{matchupId}",

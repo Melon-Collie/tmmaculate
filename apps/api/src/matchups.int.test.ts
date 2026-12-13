@@ -6,6 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "./app.ts";
 import { createAuth } from "./auth.ts";
 import type {
+  ForecastRecord,
   League,
   LeagueHistory,
   LeagueSchedule,
@@ -987,6 +988,51 @@ describe("the forecast", () => {
     expect(forecast.teams[0]?.projected).toBe(0);
     const [hers] = chances(forecast, await scheduleOf(ana, base), teamIds[0] as number);
     expect(hers).toBeLessThan(0.05);
+  });
+
+  it("is written down when a week begins and held against how the week ended", async () => {
+    const { ana, users, base } = await leagueOf(2);
+    await start(ana, base, WEEK_1, 4);
+    for (let game = 0; game < 3; game++) await past([30, 10]);
+    const recordOf = async (user: Browser) =>
+      (await (await user.get(`${base}/forecast/record`)).json()) as ForecastRecord;
+    const nothing = {
+      matchups: 0,
+      favorites: { matchups: 0, won: 0 },
+      bands: [],
+      scoreError: null,
+    };
+
+    // The week the schedule was made in began with nobody there to forecast it.
+    at(CLOSE[0]);
+    expect(await recordOf(ana)).toEqual(nothing);
+    // Week 2 went as forecast: about 28.5 against 9.5 it said, and 30 against 10 it was.
+    await play(WEEK_2, [30, 10]);
+    at(CLOSE[1]);
+    const first = await recordOf(users[1] as Browser);
+    expect(first).toMatchObject({
+      matchups: 1,
+      favorites: { matchups: 1, won: 1 },
+      bands: [{ from: 0.9, to: 1, matchups: 1, won: 1 }],
+    });
+    expect(first.scoreError).toBeGreaterThan(0.5);
+    expect(first.scoreError).toBeLessThan(1.5);
+
+    // Week 3 was an upset. Its close came hours late, so week 4 began unseen and is never counted.
+    await play(WEEK_3, [5, 40]);
+    at("2026-12-21T19:30:00Z");
+    const second = await recordOf(ana);
+    expect(second).toMatchObject({
+      matchups: 2,
+      favorites: { matchups: 2, won: 1 },
+      bands: [{ from: 0.9, to: 1, matchups: 2, won: 1 }],
+    });
+    await play(WEEK_4, [30, 10]);
+    at(CLOSE[3]);
+    expect(await recordOf(ana)).toEqual(second);
+
+    const stranger = await signedUp("Zed");
+    expect((await stranger.get(`${base}/forecast/record`)).status).toBe(404);
   });
 
   it("has no chances without a schedule, and is only for the league's members", async () => {

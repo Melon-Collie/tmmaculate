@@ -103,7 +103,9 @@ Left for when they are needed:
   his game is heading for.
 - Done: following a game while it is played: the score and the clock, and
   each player's line, on the lineup and on the league's front page.
-- Left: checking the forecast against how weeks really ended.
+- Done: checking the forecast against how weeks really ended. What it says
+  of each matchup when a week begins is written down, and the schedule page
+  says how often its favorite has won and how far the scores ended from it.
 - Not planned: telling a manager which game to lock. When to lock is the
   game, and the app stays out of it. Playoff chances are not planned for
   now either.

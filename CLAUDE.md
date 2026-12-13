@@ -258,6 +258,10 @@ and `CONTRIBUTING.md` for conventions.
 - The forecast's draws are seeded by what goes into them, and the server
   remembers weeks played out by the same key. Anything a team's forecast
   should depend on has to be in its `SimTeam`, or the old numbers stay.
+- The forecast is checked against results from what `rememberForecast`
+  writes on the new week's matchups when the week before closes, and only
+  if that close comes within the hour. Matchups made later (a schedule made
+  mid-week) have none; playoff rounds do, since they are made at the close.
 - `simulation.ts` plays a week by the lineup rules as it knows them (one
   game a slot, the window to lock, the fill at the close). Change those in
   `lineups.ts` or `closing.ts` and it has to follow.

@@ -10,14 +10,15 @@
 // not, so the numbers stand still between two games.
 import { createHash } from "node:crypto";
 import { type ScoringRules, scoreStatLine } from "@tmmaculate/scoring";
-import { and, asc, between, eq, inArray, notInArray, or } from "drizzle-orm";
-import type { WeekForecast } from "../contract.ts";
+import { and, asc, between, eq, inArray, isNotNull, notInArray, or } from "drizzle-orm";
+import type { ForecastRecord, WeekForecast } from "../contract.ts";
 import type { Db, Tx } from "../db/client.ts";
 import {
   fantasyTeams,
   games,
   leaguePlayerPositions,
   type leagues,
+  leagueWeeks,
   matchups,
   playerGameStats,
   playerInjuries,
@@ -27,6 +28,7 @@ import {
 import { ownPositions, positionLabel } from "./eligibility.ts";
 import { locksOf, openSlots, sumOf } from "./lineups.ts";
 import { finishedLike, HISTORY_GAMES, headingFor, recentGames, shareLeft } from "./pace.ts";
+import { frozenScores } from "./playoffs.ts";
 import { toPositions } from "./positions.ts";
 import {
   chanceToBeat,
@@ -37,7 +39,7 @@ import {
   type SimTeam,
   seeded,
 } from "./simulation.ts";
-import { currentWeek, lastDayOf } from "./weeks.ts";
+import { addDays, closesAt, currentWeek, lastDayOf } from "./weeks.ts";
 
 type LeagueRow = typeof leagues.$inferSelect;
 type Injury = (typeof playerInjuries.status.enumValues)[number];
@@ -322,4 +324,106 @@ export async function forecastOf(tx: Db | Tx, league: LeagueRow, at: Date): Prom
       return [{ id: pairing.id, home: chance, away: Math.round((1 - chance) * 1000) / 1000 }];
     }),
   };
+}
+
+/** How long after a week began its forecast still counts as the one it began with. */
+const STARTED_WITHIN = 60 * 60 * 1000;
+
+/**
+ * Writes down what the forecast says of the week that has just begun, on its
+ * matchups, to be held against how the week ends (`forecastRecord`). Called
+ * when the week before it closes. Nothing is written when that close comes
+ * late, since games of the new week may have been played by then, nor is
+ * anything written twice.
+ */
+export async function rememberForecast(tx: Tx, league: LeagueRow, at: Date): Promise<void> {
+  const week = currentWeek(at);
+  if (at.getTime() - closesAt(addDays(week, -7)).getTime() > STARTED_WITHIN) return;
+  const pairings = await tx
+    .select({ id: matchups.id, homeTeamId: matchups.homeTeamId, awayTeamId: matchups.awayTeamId })
+    .from(matchups)
+    .where(and(eq(matchups.leagueId, league.id), eq(matchups.week, week)));
+  if (pairings.length === 0) return;
+  const forecast = await forecastOf(tx, league, at);
+  const projected = new Map(forecast.teams.map((row) => [row.team.id, row.projected]));
+  for (const chances of forecast.matchups) {
+    const pairing = pairings.find((row) => row.id === chances.id);
+    if (!pairing) continue;
+    await tx
+      .update(matchups)
+      .set({
+        forecastHome: Math.round(chances.home * 1000),
+        forecastHomePoints: Math.round((projected.get(pairing.homeTeamId) ?? 0) * 100),
+        forecastAwayPoints: Math.round((projected.get(pairing.awayTeamId) ?? 0) * 100),
+      })
+      .where(eq(matchups.id, pairing.id));
+  }
+}
+
+/** A closed matchup with the forecast it began with: chances from 0 to 1, scores in points. */
+export interface Checked {
+  chance: number;
+  forecast: { home: number; away: number };
+  score: { home: number; away: number };
+}
+
+const BANDS = [0.5, 0.6, 0.7, 0.8, 0.9] as const;
+
+/** Adds up how the forecast did over a set of closed matchups. */
+export function recordOf(checked: readonly Checked[]): ForecastRecord {
+  const bands = BANDS.map((from) => ({ from, to: from + 0.1, matchups: 0, won: 0 }));
+  const favorites = { matchups: 0, won: 0 };
+  let off = 0;
+  for (const { chance, forecast, score } of checked) {
+    off += Math.abs(score.home - forecast.home) + Math.abs(score.away - forecast.away);
+    // An even forecast names no favorite, and a tie has no winner to have named.
+    if (chance === 0.5 || score.home === score.away) continue;
+    const sure = Math.max(chance, 1 - chance);
+    const won = chance > 0.5 === score.home > score.away;
+    const band = bands.findLast((one) => sure >= one.from);
+    for (const count of [favorites, band]) {
+      if (!count) continue;
+      count.matchups += 1;
+      if (won) count.won += 1;
+    }
+  }
+  return {
+    matchups: checked.length,
+    favorites,
+    bands: bands
+      .filter((band) => band.matchups > 0)
+      .map((band) => ({ ...band, to: Math.round(band.to * 10) / 10 })),
+    scoreError: checked.length === 0 ? null : Math.round((off / (checked.length * 2)) * 10) / 10,
+  };
+}
+
+/** How the forecast has done in the league's closed weeks. The league must be settled first. */
+export async function forecastRecord(tx: Db | Tx, league: LeagueRow): Promise<ForecastRecord> {
+  const rows = await tx
+    .select({
+      week: matchups.week,
+      homeTeamId: matchups.homeTeamId,
+      awayTeamId: matchups.awayTeamId,
+      chance: matchups.forecastHome,
+      home: matchups.forecastHomePoints,
+      away: matchups.forecastAwayPoints,
+    })
+    .from(matchups)
+    .innerJoin(
+      leagueWeeks,
+      and(eq(leagueWeeks.leagueId, matchups.leagueId), eq(leagueWeeks.week, matchups.week)),
+    )
+    .where(and(eq(matchups.leagueId, league.id), isNotNull(matchups.forecastHome)));
+  if (rows.length === 0) return recordOf([]);
+  const scoreOf = await frozenScores(tx, league.id);
+  return recordOf(
+    rows.map((row) => ({
+      chance: (row.chance ?? 500) / 1000,
+      forecast: { home: (row.home ?? 0) / 100, away: (row.away ?? 0) / 100 },
+      score: {
+        home: scoreOf(row.homeTeamId, row.week).total / 100,
+        away: scoreOf(row.awayTeamId, row.week).total / 100,
+      },
+    })),
+  );
 }
