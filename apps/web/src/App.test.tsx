@@ -207,6 +207,7 @@ const POSTED: FeedItem = {
   post: {
     author: { id: BEN.id, name: "Ben", team: { id: 2, name: "Airballs" } },
     body: "Who wants my bench?",
+    mentions: [],
     editedAt: null,
     canRemove: false,
     canEdit: false,
@@ -221,6 +222,8 @@ const commentBy = (
   id,
   author: { id: me.id, name: me.name, team: null },
   body,
+  mentions: [],
+  replyTo: null,
   at: "2026-12-05T20:00:00.000Z",
   editedAt: null,
   reactions: [],
@@ -5405,6 +5408,7 @@ describe("the league feed", () => {
       post: {
         author: { id: ANA.id, name: "Ana", team: null },
         body: "Trade me",
+        mentions: [],
         editedAt: null,
         canRemove: true,
         canEdit: true,
@@ -5516,6 +5520,7 @@ describe("the league feed", () => {
       post: {
         author: { id: ANA.id, name: "Ana", team: null },
         body: "Trade me",
+        mentions: [],
         editedAt: null,
         canRemove: true,
         canEdit: true,
@@ -5564,6 +5569,36 @@ describe("the league feed", () => {
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText("Stand by this")).toBeDefined();
     expect(sent[1]?.body).toEqual({ body: "Stand by this" });
+  });
+
+  it("answers a comment, and shows who a comment answers and who is mentioned", async () => {
+    const his = commentBy(1, BEN, "Anyone?");
+    const inFeed: FeedItem = { ...POSTED, commentCount: 1, comments: [his] };
+    const body = "Yes @Ben, me";
+    const hers = commentBy(2, ANA, body, {
+      replyTo: { id: 1, author: { id: BEN.id, name: "Ben" } },
+      mentions: [{ start: 4, end: 8, id: BEN.id, name: "Ben" }],
+    });
+    const { sent, user } = open("/leagues/7", {
+      ...base,
+      "GET /api/v1/leagues/7/feed": () => Response.json(feedOf([inFeed])),
+      "POST /api/v1/leagues/7/feed/items/3/comments": () =>
+        Response.json({ ...inFeed, commentCount: 2, comments: [his, hers] }, { status: 201 }),
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Reply to the comment by Ben" }));
+    expect(screen.getByText(/Replying to Ben/)).toBeDefined();
+    // Changing her mind makes it a plain comment again.
+    await user.click(screen.getByRole("button", { name: "Stop replying" }));
+    expect(screen.queryByText(/Replying to Ben/)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Reply to the comment by Ben" }));
+
+    await user.type(screen.getByRole("textbox", { name: "Comment on the post by Ben" }), body);
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect((await screen.findByText("@Ben")).className).toBe("mention");
+    expect(sent[0]?.body).toEqual({ body, replyTo: 1 });
+    expect(screen.getByText(/to Ben ·/)).toBeDefined();
+    expect(screen.queryByText(/Replying to Ben/)).toBeNull();
   });
 
   it("removes a comment for whoever may", async () => {

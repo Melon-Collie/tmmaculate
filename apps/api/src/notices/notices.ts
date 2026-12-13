@@ -128,16 +128,39 @@ export async function tradeNews(
   });
 }
 
-/** Someone wrote a comment under a post of this person's. */
+/**
+ * Someone wrote a comment under a post of this person's, or with `reply`
+ * one that answers a comment of theirs.
+ */
 export async function commented(
   tx: Db | Tx,
-  to: { leagueId: number; userId: string; commentId: number; at: Date },
+  to: { leagueId: number; userId: string; commentId: number; reply?: boolean; at: Date },
 ): Promise<void> {
   await tell(tx, {
     kind: "comment",
     leagueId: to.leagueId,
     userId: to.userId,
-    key: `comment:${to.commentId}`,
+    key: to.reply ? `comment:${to.commentId}:reply` : `comment:${to.commentId}`,
+    ...(to.reply ? { data: { about: "reply" as const } } : {}),
+    at: to.at,
+    expiresAt: new Date(to.at.getTime() + 24 * HOUR),
+  });
+}
+
+/**
+ * A post or a comment names this person. Told once for each thing written,
+ * so changing it afterwards does not say so again.
+ */
+export async function mentioned(
+  tx: Db | Tx,
+  to: { leagueId: number; userId: string; in: "post" | "comment"; id: number; at: Date },
+): Promise<void> {
+  await tell(tx, {
+    kind: "comment",
+    leagueId: to.leagueId,
+    userId: to.userId,
+    key: `mention:${to.in}:${to.id}:${to.userId}`,
+    data: { about: "mention" },
     at: to.at,
     expiresAt: new Date(to.at.getTime() + 24 * HOUR),
   });

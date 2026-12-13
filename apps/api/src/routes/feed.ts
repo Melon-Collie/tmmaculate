@@ -92,11 +92,35 @@ const editedAt = z.string().nullable().openapi({
   description: "When its author last changed what it says, if ever.",
 });
 
+const mentions = z
+  .array(
+    z
+      .object({
+        start: z.number().int(),
+        end: z.number().int(),
+        id: z.string(),
+        name: z.string(),
+      })
+      .openapi("FeedMention"),
+  )
+  .openapi({
+    description:
+      'The members the body names, each written as "@" and their name, in the order they stand in it. `start` and `end` say where in the body, in UTF-16 units, the "@" included.',
+  });
+
 const CommentSchema = z
   .object({
     id: z.number().int(),
     author: AuthorSchema,
     body: z.string(),
+    mentions,
+    replyTo: z
+      .object({ id: z.number().int(), author: z.object({ id: z.string(), name: z.string() }) })
+      .nullable()
+      .openapi({
+        description:
+          "The comment this one answers, and who wrote that. Null when it answers none, or that one is gone.",
+      }),
     at: z.string().openapi({ format: "date-time" }),
     editedAt,
     reactions,
@@ -125,7 +149,7 @@ const ItemSchema = z
       ...base,
       kind: z.literal("post"),
       post: z
-        .object({ author: AuthorSchema, body: z.string(), editedAt, canRemove, canEdit })
+        .object({ author: AuthorSchema, body: z.string(), mentions, editedAt, canRemove, canEdit })
         .openapi({ description: "Something a member wrote for the whole league." }),
     }),
     z.object({
@@ -394,7 +418,7 @@ export function registerFeedRoutes(app: OpenAPIHono<AppEnv>, { getUser, feed }: 
       tags: ["feed"],
       summary: "Write a post",
       description:
-        "Something for the whole league to read. It sits in the feed like anything else.",
+        "Something for the whole league to read. It sits in the feed like anything else. '@' and a member's name in it, as in a comment, is a mention: it comes back in `mentions` and that member is told.",
       security: signedIn,
       middleware: [requireUser] as const,
       request: {
@@ -484,7 +508,17 @@ export function registerFeedRoutes(app: OpenAPIHono<AppEnv>, { getUser, feed }: 
       middleware: [requireUser] as const,
       request: {
         params: z.object({ leagueId, itemId }),
-        body: body(z.object({ body: text(MAX_COMMENT_LENGTH) }).openapi("NewComment")),
+        body: body(
+          z
+            .object({
+              body: text(MAX_COMMENT_LENGTH),
+              replyTo: z.number().int().positive().optional().openapi({
+                description:
+                  "A comment under the same item that this one answers. Its writer is told.",
+              }),
+            })
+            .openapi("NewComment"),
+        ),
       },
       responses: {
         201: itemBody,
@@ -496,10 +530,8 @@ export function registerFeedRoutes(app: OpenAPIHono<AppEnv>, { getUser, feed }: 
     }),
     async (c) => {
       const { leagueId, itemId } = c.req.valid("param");
-      return c.json(
-        await feed.comment(c.get("user"), leagueId, itemId, c.req.valid("json").body),
-        201,
-      );
+      const { body, replyTo } = c.req.valid("json");
+      return c.json(await feed.comment(c.get("user"), leagueId, itemId, body, replyTo), 201);
     },
   );
 

@@ -1182,6 +1182,15 @@ export interface FeedAuthor {
   team: { id: number; name: string } | null;
 }
 
+/** A member named in a post or a comment: "@" and their name. */
+export interface FeedMention {
+  /** Where in the body the mention is, the "@" included: from `start` up to `end`. */
+  start: number;
+  end: number;
+  id: string;
+  name: string;
+}
+
 /** One emoji on a feed item or a comment, and who put it there. */
 export interface FeedReaction {
   emoji: string;
@@ -1196,6 +1205,10 @@ export interface FeedComment {
   id: number;
   author: FeedAuthor;
   body: string;
+  /** The members the body names, in the order they stand in it. */
+  mentions: FeedMention[];
+  /** The comment this one answers, and who wrote that. Null when it answers none, or that one is gone. */
+  replyTo: { id: number; author: { id: string; name: string } } | null;
   at: string;
   /** When its author last changed what it says, if ever. */
   editedAt: string | null;
@@ -1210,6 +1223,8 @@ export interface FeedComment {
 export interface FeedPost {
   author: FeedAuthor;
   body: string;
+  /** The members the body names, in the order they stand in it. */
+  mentions: FeedMention[];
   /** When its author last changed what it says, if ever. */
   editedAt: string | null;
   /** Whether the person asking may remove it: they wrote it, or they are the commissioner. */

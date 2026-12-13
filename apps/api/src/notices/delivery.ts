@@ -78,7 +78,7 @@ export function emailOf(
     case "trade_news":
       return tradeNewsEmail(`${league}/trades`, "what" in data ? data.what : "completed", settings);
     case "comment":
-      return commentEmail(`${league}/feed`, settings);
+      return commentEmail(`${league}/feed`, "about" in data ? data.about : "comment", settings);
   }
 }
 

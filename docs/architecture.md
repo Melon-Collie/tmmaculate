@@ -826,6 +826,19 @@ winning it and the score each is on course for. The rules are in
 - **A post** is up to 2,000 characters of plain text. Its writer or the
   commissioner can remove it, with its comments. Nothing else in the feed
   can be removed, since the rest is a record of what happened.
+- **A reply is still a flat comment.** A comment may say which other comment
+  under the same item it answers (`reply_to_id`); it stays in the one list,
+  in the order written, and says "to Ana". If the answered comment is
+  removed the reply stays and answers nothing.
+- **A mention is read, not stored.** "@" and a member's name, in any case,
+  is a mention (`leagues/mentions.ts`); the API gives where each stands in
+  the body. The text is matched against the league's members each time it
+  is read, so a changed name stops matching. Only people's names count, not
+  team names.
+- **One comment is one email at most** to a person: that it answers theirs,
+  else that it is under their post, else that it names them. All three are
+  the `comment` kind of notice and one setting. Changing a post or comment
+  tells only those it names now and did not before.
 - **Only the writer changes their words.** A post or a comment can be
   changed by whoever wrote it and by nobody else: the commissioner can take
   words away but not put others in someone's mouth. A changed one keeps its

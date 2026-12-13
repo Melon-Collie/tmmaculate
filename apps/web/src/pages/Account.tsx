@@ -221,7 +221,7 @@ const EMAILS: [keyof EmailChoices, string][] = [
   ["tradeOffer", "When another team offers mine a trade"],
   ["claimsSettled", "When my waiver claims are settled"],
   ["tradeNews", "When a trade of mine is answered, goes through or is stopped"],
-  ["comments", "When someone comments on a post of mine"],
+  ["comments", "When someone comments on a post of mine, answers my comment or mentions me"],
 ];
 
 /**

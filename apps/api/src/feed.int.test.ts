@@ -479,6 +479,57 @@ describe("comments", () => {
     ).toBe("Only a post can be changed.");
   });
 
+  it("can answer another comment and name members, who are each told once", async () => {
+    const { ana, ben, cat, base, post, comment } = await made();
+    const posted = await itemOf(post(ben, "Thoughts, @ana and @Cat? Not you, @Ben."), 201);
+    expect(posted).toMatchObject({
+      post: {
+        mentions: [
+          { start: 10, end: 14, name: "Ana" },
+          { start: 19, end: 23, name: "Cat" },
+          { start: 34, end: 38, name: "Ben" },
+        ],
+      },
+    });
+    const told = async () => (await noticesOf(db)).map((line) => line.replace(/ comment \S+/, ""));
+    // Nobody is told that they named themselves.
+    expect(await told()).toEqual(['Ana: {"about":"mention"}', 'Cat: {"about":"mention"}']);
+
+    later(60);
+    const first = await itemOf(comment(ana, posted.id, "Mine is fine"), 201);
+    const firstId = first.comments[0]?.id as number;
+    later(60);
+    // Cat answers Ana and names Ana and Ben: Ana hears of the answer, Ben of the comment.
+    const res = await cat.post(`${base}/feed/items/${posted.id}/comments`, {
+      body: "Is it, @Ana? Ask @Ben",
+      replyTo: firstId,
+    });
+    const answered = await itemOf(res, 201);
+    expect(answered.comments[1]).toMatchObject({
+      replyTo: { id: firstId, author: { name: "Ana" } },
+      mentions: [{ name: "Ana" }, { name: "Ben" }],
+    });
+    expect(answered.comments[0]).toMatchObject({ replyTo: null, mentions: [] });
+    expect((await told()).slice(2)).toEqual(["Ben:", 'Ana: {"about":"reply"}', "Ben:"]);
+
+    // Changing a comment tells only those it names now and did not before.
+    const secondId = answered.comments[1]?.id;
+    later(60);
+    await itemOf(cat.patch(`${base}/feed/comments/${secondId}`, { body: "Is it, @Ana?" }));
+    await itemOf(ana.patch(`${base}/feed/comments/${firstId}`, { body: "Mine is fine, @cat" }));
+    expect((await told()).slice(5)).toEqual(['Cat: {"about":"mention"}']);
+
+    // A comment can only answer one under the same item, and outlives the one it answers.
+    const other = await itemOf(post(ana, "Another"), 201);
+    const wrong = await ana.post(`${base}/feed/items/${other.id}/comments`, {
+      body: "Lost",
+      replyTo: firstId,
+    });
+    expect(await messageOf(wrong, 404)).toBe("No such comment in this league's feed.");
+    const after = await itemOf(ana.delete(`${base}/feed/comments/${firstId}`));
+    expect(after.comments).toMatchObject([{ id: secondId, replyTo: null }]);
+  });
+
   it("cannot be reached through another league", async () => {
     const { ana, ben, base, post, comment } = await made();
     const posted = await itemOf(post(ben, "Ours"), 201);

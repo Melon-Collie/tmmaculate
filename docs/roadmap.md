@@ -162,8 +162,11 @@ Left for when they are needed:
   and the standings add up the points each team has left on the table.
 - Done: whoever wrote a post or a comment can change it, and it says that it
   was changed.
-- Left: replies to a comment, mentions and pictures.
-- Done: an email when someone comments on your post.
+- Done: a comment can answer another, and "@" with a member's name mentions
+  them in a post or a comment.
+- Left: pictures.
+- Done: an email when someone comments on your post, answers your comment
+  or mentions you.
 - Left: word of a comment on your move, or of an answer to your comment.
 
 ## 5c. Live updates (started)

@@ -15,6 +15,7 @@ import type {
   ErrorCode,
   FeedComment,
   FeedItem,
+  FeedMention,
   FeedReaction,
   FreeAgentRule,
   GameInPlay,
@@ -88,6 +89,7 @@ export type {
   EmailChoices,
   FeedComment,
   FeedItem,
+  FeedMention,
   FeedReaction,
   FreeAgentRule,
   GameInPlay,
@@ -547,8 +549,12 @@ export const api = {
     request<FeedItem>("PATCH", `/leagues/${leagueId}/feed/comments/${commentId}`, { body }),
   removePost: (leagueId: number, itemId: number) =>
     request<void>("DELETE", `/leagues/${leagueId}/feed/items/${itemId}`),
-  writeComment: (leagueId: number, itemId: number, body: string) =>
-    request<FeedItem>("POST", `/leagues/${leagueId}/feed/items/${itemId}/comments`, { body }),
+  /** `replyTo` is the comment under the same item that this one answers. */
+  writeComment: (leagueId: number, itemId: number, body: string, replyTo?: number) =>
+    request<FeedItem>("POST", `/leagues/${leagueId}/feed/items/${itemId}/comments`, {
+      body,
+      ...(replyTo === undefined ? {} : { replyTo }),
+    }),
   removeComment: (leagueId: number, commentId: number) =>
     request<FeedItem>("DELETE", `/leagues/${leagueId}/feed/comments/${commentId}`),
   /** Puts an emoji on an item or a comment, or takes the viewer's own off again. */

@@ -1165,6 +1165,10 @@ export const feedComments = pgTable(
       .notNull()
       .references(() => users.id),
     body: text().notNull(),
+    /** The comment under the same item that this one answers, while that one is there. */
+    replyToId: integer().references((): AnyPgColumn => feedComments.id, {
+      onDelete: "set null",
+    }),
     createdAt: createdAt(),
     /** When its author last changed what it says. */
     editedAt: timestamp({ withTimezone: true }),
@@ -1219,6 +1223,8 @@ export type NoticeData =
   | { won: string[]; lost: string[] }
   /** What became of a trade: the state it is in now. */
   | { what: TradeNews }
+  /** For a comment: that it answers one of theirs, or that something written names them. */
+  | { about: "reply" | "mention" }
   | Record<string, never>;
 
 /** The turns of a trade its teams are told of. */

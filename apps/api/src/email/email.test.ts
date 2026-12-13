@@ -276,7 +276,12 @@ describe("the emails about a league", () => {
     );
     expect(tradeNewsEmail(trades, "declined", settings).subject).toBe("A trade offer was declined");
     expect(tradeNewsEmail(trades, "vetoed", settings).text).toContain("voted the trade down");
-    const comment = commentEmail("https://fantasy.example.com/leagues/7/feed", settings);
+    const feed = "https://fantasy.example.com/leagues/7/feed";
+    expect(commentEmail(feed, "reply", settings).subject).toBe("Someone answered your comment");
+    expect(commentEmail(feed, "mention", settings).text).toContain(
+      "Someone named you in what they wrote in a league at fantasy.example.com:",
+    );
+    const comment = commentEmail(feed, "comment", settings);
     expect(comment.subject).toBe("Someone commented on your post");
     expect(comment.html).toContain('<a href="https://fantasy.example.com/leagues/7/feed">');
     expect(comment.text).toContain(`To stop these emails, open ${settings}`);

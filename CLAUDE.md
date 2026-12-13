@@ -50,7 +50,8 @@ and `CONTRIBUTING.md` for conventions.
   (writing down what happens for the feed; it imports nothing but the
   schema), `wrapup.ts` (a week's wrap-up: the most each team could have
   scored, written down at the close, and the four teams it names),
-  `emoji.ts` (what counts as one emoji).
+  `emoji.ts` (what counts as one emoji), `mentions.ts` (finding the members
+  a post or comment names; it imports nothing).
   Services take a `now` clock as their last argument so tests can move time.
   `src/routes/` only translates HTTP; shared route pieces are in
   `routes/shared.ts`. `src/contract.ts` has the response types the web app imports as

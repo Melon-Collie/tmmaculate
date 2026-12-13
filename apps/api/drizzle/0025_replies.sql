@@ -1,0 +1,2 @@
+ALTER TABLE "feed_comments" ADD COLUMN "reply_to_id" integer;--> statement-breakpoint
+ALTER TABLE "feed_comments" ADD CONSTRAINT "feed_comments_reply_to_id_feed_comments_id_fk" FOREIGN KEY ("reply_to_id") REFERENCES "public"."feed_comments"("id") ON DELETE set null ON UPDATE no action;

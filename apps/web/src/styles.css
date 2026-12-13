@@ -1829,6 +1829,10 @@ label.check input {
   max-width: none;
 }
 
+.replying {
+  margin: 0;
+}
+
 .edit-form {
   display: grid;
   gap: 0.4rem;

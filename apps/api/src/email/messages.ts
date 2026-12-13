@@ -117,12 +117,23 @@ export function tradeNewsEmail(
   );
 }
 
-/** `link` opens the league's feed. */
-export function commentEmail(link: string, settingsLink: string): Content {
+const FEED_NEWS = {
+  comment: ["Someone commented on your post", "Someone wrote a comment under a post of yours"],
+  reply: ["Someone answered your comment", "Someone answered a comment of yours"],
+  mention: ["Someone mentioned you", "Someone named you in what they wrote"],
+} as const;
+
+/** `link` opens the league's feed. `about` is why this person is told. */
+export function commentEmail(
+  link: string,
+  about: keyof typeof FEED_NEWS,
+  settingsLink: string,
+): Content {
   const site = new URL(link).host;
+  const [subject, news] = FEED_NEWS[about];
   return linkEmail(
-    "Someone commented on your post",
-    `Someone wrote a comment under a post of yours in a league at ${site}:`,
+    subject,
+    `${news} in a league at ${site}:`,
     "Read it",
     link,
     turnOff(settingsLink),
