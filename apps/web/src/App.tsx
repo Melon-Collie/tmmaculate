@@ -7,6 +7,7 @@ import { Account } from "./pages/Account.tsx";
 import { DraftPage } from "./pages/DraftPage.tsx";
 import { FeedPage } from "./pages/FeedPage.tsx";
 import { ForgotPassword } from "./pages/ForgotPassword.tsx";
+import { Guide } from "./pages/Guide.tsx";
 import { HistoryPage } from "./pages/HistoryPage.tsx";
 import { Home } from "./pages/Home.tsx";
 import { Join } from "./pages/Join.tsx";
@@ -174,6 +175,7 @@ export function App() {
         <Route path="join/:inviteCode" element={<Join />} />
         <Route path="take-over/:handoverCode" element={<TakeOver />} />
         <Route path="reference" element={<Reference />} />
+        <Route path="guide" element={<Guide />} />
         <Route element={<SignedIn />}>
           <Route path="account" element={<Account />} />
           <Route path="leagues/new" element={<NewLeague />} />

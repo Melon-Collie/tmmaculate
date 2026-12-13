@@ -310,6 +310,9 @@ and `CONTRIBUTING.md` for conventions.
   only copy; a `RUN` there breaks the published image's build.
 - `openapi-typescript` does not run on TypeScript 7; that is why the web app
   uses the hand-kept types in `contract.ts`.
+- The API guide (`apps/web/src/pages/Guide.tsx`) is written by hand, with
+  paths and request bodies in its examples. A route it shows that changes
+  has to be changed there too; nothing checks it.
 - Every API route goes through `createRoute` so it lands in the OpenAPI
   document; errors use the `ErrorSchema` shape in `apps/api/src/app.ts`.
 

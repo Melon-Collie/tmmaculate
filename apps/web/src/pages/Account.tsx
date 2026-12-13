@@ -331,7 +331,8 @@ function Tokens() {
       <p className="muted">
         For a script or a bot of your own. Whatever sends a token is you, in every league you are in
         or in the one you choose, so keep it like a password.{" "}
-        <Link to="/reference">What the API offers</Link>, with examples.
+        <Link to="/guide">How to use the API</Link>, and{" "}
+        <Link to="/reference">everything it offers</Link>.
       </p>
       {made ? (
         <div className="banner" role="status">

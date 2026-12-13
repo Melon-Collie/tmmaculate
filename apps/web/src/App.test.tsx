@@ -5059,6 +5059,22 @@ describe("waivers", () => {
   });
 });
 
+describe("the API guide", () => {
+  it("is open to anyone, and gives its examples with this site's own address", async () => {
+    open("/guide", { "GET /api/v1/me": unauthenticated });
+    expect(await screen.findByRole("heading", { level: 1, name: "API guide" })).toBeDefined();
+    expect(screen.getByRole("heading", { name: "Signing in" })).toBeDefined();
+    expect(
+      screen.getByText(
+        `curl -N -H "Authorization: Bearer $TMM_TOKEN" ${window.location.origin}/api/v1/leagues/1/events`,
+      ),
+    ).toBeDefined();
+    expect(screen.getAllByRole("link", { name: "reference" })[0]?.getAttribute("href")).toBe(
+      "/reference",
+    );
+  });
+});
+
 describe("the API reference", () => {
   const DOCUMENT = {
     paths: {

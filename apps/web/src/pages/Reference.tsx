@@ -160,8 +160,9 @@ export function Reference() {
     <>
       <h1>API reference</h1>
       <p>
-        Everything the app does goes through this API, and a script of yours can use it too. Make a
-        token on <Link to="/account">your account page</Link> and send it with every request:
+        Everything the app does goes through this API, and a script of yours can use it too. The{" "}
+        <Link to="/guide">guide</Link> walks through the usual things. Make a token on{" "}
+        <Link to="/account">your account page</Link> and send it with every request:
       </p>
       <pre className="schema">{`curl -H "Authorization: Bearer tmm_..." ${origin}/api/v1/leagues`}</pre>
       <p>

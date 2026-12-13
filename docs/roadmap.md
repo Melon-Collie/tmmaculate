@@ -190,7 +190,8 @@ Left for when they are needed:
   server's own OpenAPI document, with how a script signs in and two
   examples.
 - Done: a token can be made for one league only.
-- Left: a longer guide.
+- Done: a guide to read in the app (`/guide`): signing in, what answers
+  look like, and the usual things a script does, with examples.
 - Versioning and deprecation policy; webhooks.
 
 ## 7. Launch (started)
