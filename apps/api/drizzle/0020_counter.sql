@@ -1,0 +1,2 @@
+ALTER TABLE "trades" ADD COLUMN "counter_to" integer;--> statement-breakpoint
+ALTER TABLE "trades" ADD CONSTRAINT "trades_counter_to_trades_id_fk" FOREIGN KEY ("counter_to") REFERENCES "public"."trades"("id") ON DELETE set null ON UPDATE no action;

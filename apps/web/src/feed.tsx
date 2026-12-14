@@ -8,19 +8,22 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { type FormEvent, type ReactNode, useState } from "react";
+import { type FormEvent, type ReactNode, useRef, useState } from "react";
 import { Link } from "react-router";
 import {
   api,
   type FeedComment,
   type FeedItem,
+  type FeedMention,
   type FeedReaction,
   type LeagueFeed,
   type ReactionTarget,
 } from "./api.ts";
+import { useActing } from "./commissioner.tsx";
 import { formatPoints, monthDay } from "./lineups.ts";
 import { weekName } from "./matchups.tsx";
 import { PlayerName } from "./players.tsx";
+import { useMe } from "./session.ts";
 import { TradeSides } from "./trades.tsx";
 import { ErrorNote, Loading } from "./ui.tsx";
 
@@ -180,16 +183,111 @@ function Reactions({
   );
 }
 
+/**
+ * The box someone changes their own words in, in place of the words. It
+ * starts with what they wrote, and saving it unchanged just closes it.
+ */
+function EditForm({
+  leagueId,
+  label,
+  body,
+  maxLength,
+  rows,
+  save,
+  onDone,
+}: {
+  leagueId: number;
+  label: string;
+  body: string;
+  maxLength: number;
+  rows: number;
+  save: (body: string) => Promise<FeedItem>;
+  onDone: () => void;
+}) {
+  const { changed } = useFeedChange(leagueId);
+  const [draft, setDraft] = useState(body);
+  const edit = useMutation({
+    mutationFn: () => save(draft),
+    onSuccess: (updated) => {
+      changed(updated);
+      onDone();
+    },
+  });
+
+  function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    if (draft === body) onDone();
+    else if (draft.trim()) edit.mutate();
+  }
+
+  return (
+    <form className="edit-form" onSubmit={onSubmit}>
+      <textarea
+        aria-label={label}
+        rows={rows}
+        // biome-ignore lint/a11y/noAutofocus: the box opens because the person asked to write in it.
+        autoFocus
+        value={draft}
+        maxLength={maxLength}
+        onChange={(event) => setDraft(event.target.value)}
+      />
+      <ErrorNote error={edit.error} />
+      <div className="actions">
+        <button className="button primary" type="submit" disabled={!draft.trim() || edit.isPending}>
+          Save
+        </button>
+        <button className="button" type="button" onClick={onDone}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/** What someone wrote, with the members it names standing out. */
+function Said({ body, mentions }: { body: string; mentions: readonly FeedMention[] }) {
+  const parts: ReactNode[] = [];
+  let at = 0;
+  for (const mention of mentions) {
+    parts.push(body.slice(at, mention.start));
+    parts.push(
+      <strong className="mention" key={mention.start}>
+        {body.slice(mention.start, mention.end)}
+      </strong>,
+    );
+    at = mention.end;
+  }
+  parts.push(body.slice(at));
+  return <>{parts}</>;
+}
+
+/** A small word after something that was changed since it was written. */
+function Edited({ at }: { at: string | null }) {
+  return at ? (
+    <span className="muted" title={`Changed ${moment.format(new Date(at))}`}>
+      {" "}
+      (edited)
+    </span>
+  ) : null;
+}
+
 function Comment({
   leagueId,
   comment,
   canWrite,
+  onReply,
 }: {
   leagueId: number;
   comment: FeedComment;
   canWrite: boolean;
+  /** Asks to answer this comment in the box under the item. */
+  onReply: () => void;
 }) {
   const { changed } = useFeedChange(leagueId);
+  // What someone else wrote is the commissioner's to remove only in commissioner mode.
+  const me = useMe().data;
+  const acting = useActing(leagueId);
+  const [editing, setEditing] = useState(false);
   const remove = useMutation({
     mutationFn: () => api.removeComment(leagueId, comment.id),
     onSuccess: changed,
@@ -200,17 +298,53 @@ function Comment({
         <strong>{comment.author.name}</strong>{" "}
         <span className="muted">
           {comment.author.team ? `${comment.author.team.name} · ` : ""}
+          {comment.replyTo ? `to ${comment.replyTo.author.name} · ` : ""}
           <time dateTime={comment.at}>{moment.format(new Date(comment.at))}</time>
         </span>
       </p>
-      <p className="said">{comment.body}</p>
+      {editing ? (
+        <EditForm
+          leagueId={leagueId}
+          label="Change your comment"
+          body={comment.body}
+          maxLength={MAX_COMMENT_LENGTH}
+          rows={2}
+          save={(body) => api.editComment(leagueId, comment.id, body)}
+          onDone={() => setEditing(false)}
+        />
+      ) : (
+        <p className="said">
+          <Said body={comment.body} mentions={comment.mentions} />
+          <Edited at={comment.editedAt} />
+        </p>
+      )}
       <Reactions
         leagueId={leagueId}
         target={{ commentId: comment.id }}
         reactions={comment.reactions}
         canWrite={canWrite}
       >
-        {comment.canRemove ? (
+        {canWrite ? (
+          <button
+            type="button"
+            className="reaction"
+            aria-label={`Reply to the comment by ${comment.author.name}`}
+            onClick={onReply}
+          >
+            Reply
+          </button>
+        ) : null}
+        {comment.canEdit && !editing ? (
+          <button
+            type="button"
+            className="reaction"
+            aria-label="Edit your comment"
+            onClick={() => setEditing(true)}
+          >
+            Edit
+          </button>
+        ) : null}
+        {comment.canRemove && (comment.author.id === me?.id || acting) ? (
           <button
             type="button"
             className="reaction danger"
@@ -337,7 +471,17 @@ function WrapUpLines({ leagueId, wrapUp }: { leagueId: number; wrapUp: WrapUp })
 }
 
 /** What the item is about: the post itself, or what happened in words. */
-function Subject({ leagueId, item }: { leagueId: number; item: FeedItem }) {
+function Subject({
+  leagueId,
+  item,
+  editing,
+  onEdited,
+}: {
+  leagueId: number;
+  item: FeedItem;
+  editing: boolean;
+  onEdited: () => void;
+}) {
   const league = `/leagues/${leagueId}`;
   switch (item.kind) {
     case "post":
@@ -347,7 +491,22 @@ function Subject({ leagueId, item }: { leagueId: number; item: FeedItem }) {
             <strong>{item.post.author.name}</strong>{" "}
             <span className="muted">{item.post.author.team?.name}</span>
           </p>
-          <p className="said">{item.post.body}</p>
+          {editing ? (
+            <EditForm
+              leagueId={leagueId}
+              label="Change your post"
+              body={item.post.body}
+              maxLength={MAX_POST_LENGTH}
+              rows={3}
+              save={(body) => api.editPost(leagueId, item.id, body)}
+              onDone={onEdited}
+            />
+          ) : (
+            <p className="said">
+              <Said body={item.post.body} mentions={item.post.mentions} />
+              <Edited at={item.post.editedAt} />
+            </p>
+          )}
         </>
       );
     case "move": {
@@ -491,8 +650,14 @@ function FeedEntry({
   canWrite: boolean;
 }) {
   const { changed, removed } = useFeedChange(leagueId);
+  const me = useMe().data;
+  const acting = useActing(leagueId);
   const [expanded, setExpanded] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
+  // The comment the one being written answers, if it answers one.
+  const [replyingTo, setReplyingTo] = useState<FeedComment | null>(null);
+  const box = useRef<HTMLInputElement>(null);
   // The box to comment in is there once someone has commented, or asks for it.
   const [writing, setWriting] = useState(false);
   // The feed has an item's latest comments; all of them are asked for when wanted.
@@ -507,10 +672,11 @@ function FeedEntry({
   const more = shown.commentCount - comments.length;
 
   const comment = useMutation({
-    mutationFn: () => api.writeComment(leagueId, item.id, draft),
+    mutationFn: () => api.writeComment(leagueId, item.id, draft, replyingTo?.id),
     onSuccess: (updated) => {
       changed(updated);
       setDraft("");
+      setReplyingTo(null);
       setExpanded(true);
     },
   });
@@ -526,7 +692,12 @@ function FeedEntry({
 
   return (
     <li aria-label={nameOf(item)}>
-      <Subject leagueId={leagueId} item={shown} />
+      <Subject
+        leagueId={leagueId}
+        item={shown}
+        editing={editing}
+        onEdited={() => setEditing(false)}
+      />
       <Reactions
         leagueId={leagueId}
         target={{ itemId: item.id }}
@@ -541,7 +712,19 @@ function FeedEntry({
         <time className="muted" dateTime={shown.at}>
           {moment.format(new Date(shown.at))}
         </time>
-        {shown.kind === "post" && shown.post.canRemove ? (
+        {shown.kind === "post" && shown.post.canEdit && !editing ? (
+          <button
+            type="button"
+            className="reaction"
+            aria-label="Edit your post"
+            onClick={() => setEditing(true)}
+          >
+            Edit
+          </button>
+        ) : null}
+        {shown.kind === "post" &&
+        shown.post.canRemove &&
+        (shown.post.author.id === me?.id || acting) ? (
           <button
             type="button"
             className="reaction danger"
@@ -568,15 +751,33 @@ function FeedEntry({
       {comments.length > 0 ? (
         <ul className="comments" aria-label={`Comments on ${nameOf(item)}`}>
           {comments.map((one) => (
-            <Comment key={one.id} leagueId={leagueId} comment={one} canWrite={canWrite} />
+            <Comment
+              key={one.id}
+              leagueId={leagueId}
+              comment={one}
+              canWrite={canWrite}
+              onReply={() => {
+                setReplyingTo(one);
+                box.current?.focus();
+              }}
+            />
           ))}
         </ul>
+      ) : null}
+      {canWrite && replyingTo ? (
+        <p className="muted replying">
+          Replying to {replyingTo.author.name}{" "}
+          <button type="button" className="reaction" onClick={() => setReplyingTo(null)}>
+            Stop replying
+          </button>
+        </p>
       ) : null}
       {canWrite && (writing || shown.commentCount > 0) ? (
         <form className="comment-form" onSubmit={onSubmit}>
           <input
+            ref={box}
             aria-label={`Comment on ${nameOf(item)}`}
-            placeholder="Write a comment"
+            placeholder={replyingTo ? "Write a reply" : "Write a comment, @name to tell someone"}
             // biome-ignore lint/a11y/noAutofocus: the box opens because the person asked to write in it.
             autoFocus={writing && shown.commentCount === 0}
             value={draft}
@@ -613,7 +814,7 @@ function PostForm({ leagueId }: { leagueId: number }) {
     <form className="post-form" onSubmit={onSubmit}>
       <textarea
         aria-label="Write to the league"
-        placeholder="Write something for the league"
+        placeholder="Write something for the league, @name to tell someone"
         rows={2}
         value={body}
         maxLength={MAX_POST_LENGTH}

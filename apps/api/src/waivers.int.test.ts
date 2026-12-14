@@ -1,5 +1,6 @@
 // Waivers: the real app and Postgres, a small made-up NBA, and a clock the
-// tests move by hand. Claims are settled at 8 in the morning Eastern, which
+// tests move by hand. Claims are settled at 8 in the morning Eastern unless
+// a league says otherwise, which
 // is 13:00 UTC in these winter weeks.
 import type { StatLine } from "@tmmaculate/scoring";
 import { sql } from "drizzle-orm";
@@ -25,11 +26,13 @@ import { createLineupService } from "./leagues/lineups.ts";
 import { createMatchupService } from "./leagues/matchups.ts";
 import { createRosterService } from "./leagues/rosters.ts";
 import { createLeagueService } from "./leagues/service.ts";
+import { settleDueLeagues } from "./leagues/sweep.ts";
 import { createTradeService } from "./leagues/trades.ts";
 import { createWaiverService } from "./leagues/waivers.ts";
 import { createLiveService } from "./live/index.ts";
+import { createEmailSettingsService } from "./notices/settings.ts";
 import { MIGRATIONS_DIR } from "./paths.ts";
-import { TEST_ORIGIN, testBrowser } from "./testing.ts";
+import { noticesOf, TEST_ORIGIN, testBrowser } from "./testing.ts";
 import { createTokenService } from "./tokens.ts";
 
 const database = createDb(loadEnv().DATABASE_URL);
@@ -64,6 +67,7 @@ const app = createApp({
   waivers: createWaiverService(db, now),
   feed: createFeedService(db, now),
   tokens: createTokenService(db, now),
+  emails: createEmailSettingsService(db),
   live: createLiveService(db),
 });
 
@@ -263,6 +267,7 @@ describe("a league's waiver settings", () => {
       waivers: "rolling",
       freeAgents: "open",
       waiverDays: 2,
+      waiverHour: 8,
       faabBudget: 100,
     });
     expect(await waiversOf(ben, base)).toMatchObject({
@@ -671,6 +676,100 @@ describe("waivers and the draft", () => {
   });
 });
 
+describe("the commissioner's hand", () => {
+  it("puts the teams in an order, after the claims that were due", async () => {
+    const { ana, ben, cat, base, anaTeam, benTeam, catTeam, claim } = await made({
+      freeAgents: "claims",
+    });
+    const order = (user: Browser, teamIds: number[]) =>
+      user.put(`${base}/waivers/order`, { teamIds });
+    expect((await order(ben, [benTeam, anaTeam, catTeam])).status).toBe(403);
+    expect(await messageOf(await order(ana, [benTeam, anaTeam]), 409)).toBe(
+      "Name each of the league's teams once.",
+    );
+    expect(await messageOf(await order(ana, [benTeam, anaTeam, anaTeam]), 409)).toBe(
+      "Name each of the league's teams once.",
+    );
+    const set = await done(order(ana, [catTeam, benTeam, anaTeam]));
+    expect(set.teams.map((row) => [row.team.name, row.priority])).toEqual([
+      ["Team Cat", 1],
+      ["Team Ben", 2],
+      ["Team Ana", 3],
+    ]);
+
+    // Both want Ace; the run goes by the order as it stood then.
+    await done(claim(ben, "Ace Guard"), 201);
+    await done(claim(cat, "Ace Guard"), 201);
+    at("2026-11-30T14:00:00Z");
+    await done(order(ana, [benTeam, anaTeam, catTeam]));
+    expect(await rosterOf(ana, base, catTeam)).toEqual(["Ace Guard"]);
+    expect(await orderOf(ben, base)).toEqual(["Team Ben", "Team Ana", "Team Cat"]);
+  });
+
+  it("says what a team has left to bid with", async () => {
+    const { ana, ben, base, benTeam, claim } = await made({
+      waivers: "faab",
+      faabBudget: 100,
+      freeAgents: "claims",
+    });
+    const budget = (user: Browser, teamId: number, faabLeft: number) =>
+      user.put(`${base}/waivers/teams/${teamId}/budget`, { faabLeft });
+    expect((await budget(ben, benTeam, 100)).status).toBe(403);
+    expect((await budget(ana, 999, 10)).status).toBe(404);
+    expect((await budget(ana, benTeam, -1)).status).toBe(400);
+    expect(await messageOf(await budget(ana, benTeam, 101), 409)).toBe(
+      "The league's budget is $100. Raise it in the settings to give a team more.",
+    );
+    await done(budget(ana, benTeam, 40));
+    expect(await budgetsOf(ben, base)).toEqual(["Team Ana $100", "Team Ben $40", "Team Cat $100"]);
+    expect(await messageOf(await claim(ben, "Ace Guard", { bid: 41 }), 409)).toMatch(/\$40/);
+    await done(claim(ben, "Ace Guard", { bid: 40 }), 201);
+    at("2026-11-30T14:00:00Z");
+    expect(await budgetsOf(ben, base)).toEqual(["Team Ana $100", "Team Cat $100", "Team Ben $0"]);
+
+    expect((await ana.patch(base, { waivers: "rolling" })).status).toBe(200);
+    expect(await messageOf(await budget(ana, benTeam, 10), 409)).toBe(
+      "This league does not settle claims by bids.",
+    );
+    expect((await ana.patch(base, { waivers: "none" })).status).toBe(200);
+    expect((await ana.put(`${base}/waivers/order`, { teamIds: [1, 2, 3] })).status).toBe(409);
+  });
+});
+
+describe("the hour of the daily run", () => {
+  it("is the league's to choose, and the sweep keeps to it", async () => {
+    const { ana, ben, cat, base, benTeam, claim } = await made({
+      freeAgents: "claims",
+      waiverHour: 20,
+    });
+    expect((await ana.patch(base, { waiverHour: 24 })).status).toBe(400);
+    // Sunday afternoon: tonight at 8, which is 01:00 UTC on Monday.
+    expect((await waiversOf(ben, base)).nextRunAt).toBe("2026-11-30T01:00:00.000Z");
+    expect(await claimRunsAt(ben, base, "Ace Guard")).toBe("2026-11-30T01:00:00.000Z");
+    await done(claim(ben, "Ace Guard"), 201);
+
+    at("2026-11-30T00:59:00Z");
+    expect(await settleDueLeagues(db, now())).toBe(0);
+    at("2026-11-30T01:02:00Z");
+    expect(await settleDueLeagues(db, now())).toBe(1);
+    expect(await rosterOf(ana, base, benTeam)).toEqual(["Ace Guard"]);
+    expect((await movesOf(ana, base))[0]).toBe(
+      "Ace Guard: claim Team Ben at 2026-11-30T01:00:00.000Z",
+    );
+
+    // A claim that waits is settled at the hour the league has by then.
+    await done(claim(cat, "Bo Forward"), 201);
+    expect(pending(await waiversOf(cat, base))).toEqual(["Bo Forward"]);
+    const changed = await ana.patch(base, { waiverHour: 6 });
+    expect(await changed.json()).toMatchObject({ waiverHour: 6 });
+    expect((await waiversOf(cat, base)).claims).toMatchObject([
+      { runsAt: "2026-11-30T11:00:00.000Z" },
+    ]);
+    at("2026-11-30T11:30:00Z");
+    expect(results(await waiversOf(cat, base))).toEqual(["Bo Forward: won"]);
+  });
+});
+
 describe("turning waivers off", () => {
   it("ends the claims that are waiting and takes everyone off waivers", async () => {
     const { ana, ben, base, anaTeam, benTeam, claim, drop, add } = await made({}, [
@@ -751,5 +850,27 @@ describe("waivers and the next season", () => {
     const old = await waiversOf(cat, `/api/v1/leagues/${league.id}`);
     expect(old).toMatchObject({ closed: "This season is over.", nextRunAt: null, claims: [] });
     expect(results(old)).toEqual(["Bo Forward: lost, The season ended before it was settled."]);
+  });
+});
+
+describe("word of a waiver run", () => {
+  it("tells each team whom it got and whom it did not, with nobody there", async () => {
+    const { ana, ben, cat, claim } = await made({ freeAgents: "claims" });
+    await done(claim(ana, "Ace Guard"), 201);
+    await done(claim(ana, "Bo Forward"), 201);
+    await done(claim(ben, "Ace Guard"), 201);
+    await done(claim(cat, "Bo Forward"), 201);
+    expect(await settleDueLeagues(db, now())).toBe(0);
+    expect(await noticesOf(db)).toEqual([]);
+
+    at("2026-11-30T13:05:00Z");
+    expect(await settleDueLeagues(db, now())).toBe(1);
+    const ran = "2026-11-30T13:00:00.000Z";
+    expect((await noticesOf(db)).sort()).toEqual([
+      `Ana: claims_settled claims:1:${ran} {"won":["Ace Guard"],"lost":["Bo Forward"]}`,
+      `Ben: claims_settled claims:2:${ran} {"won":[],"lost":["Ace Guard"]}`,
+      `Cat: claims_settled claims:3:${ran} {"won":["Bo Forward"],"lost":[]}`,
+    ]);
+    expect(await settleDueLeagues(db, now())).toBe(0);
   });
 });

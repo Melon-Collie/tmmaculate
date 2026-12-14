@@ -23,11 +23,13 @@ import { createLineupService } from "./leagues/lineups.ts";
 import { createMatchupService } from "./leagues/matchups.ts";
 import { createRosterService } from "./leagues/rosters.ts";
 import { createLeagueService } from "./leagues/service.ts";
+import { settleDueLeagues } from "./leagues/sweep.ts";
 import { createTradeService } from "./leagues/trades.ts";
 import { createWaiverService } from "./leagues/waivers.ts";
 import { createLiveService } from "./live/index.ts";
+import { createEmailSettingsService } from "./notices/settings.ts";
 import { MIGRATIONS_DIR } from "./paths.ts";
-import { TEST_ORIGIN, testBrowser } from "./testing.ts";
+import { noticesOf, TEST_ORIGIN, testBrowser } from "./testing.ts";
 import { createTokenService } from "./tokens.ts";
 
 const database = createDb(loadEnv().DATABASE_URL);
@@ -64,6 +66,7 @@ const app = createApp({
   waivers: createWaiverService(db, now),
   feed: createFeedService(db, now),
   tokens: createTokenService(db, now),
+  emails: createEmailSettingsService(db),
   live: createLiveService(db),
 });
 
@@ -1084,5 +1087,57 @@ describe("the league while it drafts", () => {
       "Ed Forward",
     ]);
     expect(list.total).toBe(9);
+  });
+});
+
+describe("word that it is your pick", () => {
+  it("goes to the owner of the team on the clock in a slow draft, once a pick", async () => {
+    const { ana, ben, base, league, pick } = await started({ pickSeconds: 3600 });
+    // Ana started the draft and is up first: she is here and needs no telling.
+    expect(await noticesOf(db)).toEqual([]);
+
+    clock = new Date("2026-11-29T20:10:00Z");
+    expect((await pick(ana, "Ace Guard", 1)).status).toBe(200);
+    const forBen = `Ben: on_the_clock clock:${league.id}:2 {"seconds":3600}`;
+    expect(await noticesOf(db)).toEqual([forBen]);
+
+    // Pausing and starting again is still the same pick.
+    await draftOf(ana.post(`${base}/draft/pause`));
+    await draftOf(ana.post(`${base}/draft/resume`));
+    await draftOf(ben.get(`${base}/draft`));
+    expect(await noticesOf(db)).toEqual([forBen]);
+  });
+
+  it("is not sent in a draft played with everyone in the room", async () => {
+    const { ana, pick } = await started({ pickSeconds: 599 });
+    expect((await pick(ana, "Ace Guard", 1)).status).toBe(200);
+    expect(await noticesOf(db)).toEqual([]);
+  });
+
+  it("is not sent to someone whose own request put them on the clock", async () => {
+    // Two teams in a snake: Ben has picks 2 and 3.
+    const { ana, ben, pick } = await started({ pickSeconds: 3600 }, 2);
+    expect((await pick(ana, "Ace Guard", 1)).status).toBe(200);
+    expect((await pick(ben, "Bo Forward", 2)).status).toBe(200);
+    expect((await noticesOf(db)).map((line) => line.split(" ")[2])).toEqual(["clock:1:2"]);
+  });
+
+  it("goes out when a pick is made for a team with nobody there", async () => {
+    const { ana, base, league, pick } = await started({ pickSeconds: 3600 });
+    expect((await pick(ana, "Ace Guard", 1)).status).toBe(200);
+    // An hour on Ben has not picked, and nobody has opened the league.
+    clock = new Date("2026-11-29T21:30:00Z");
+    expect(await settleDueLeagues(db, clock)).toBe(1);
+    expect(await noticesOf(db)).toEqual([
+      `Ben: on_the_clock clock:${league.id}:2 {"seconds":3600}`,
+      // Cat has what is left of the hour that began when Ben's ran out.
+      `Cat: on_the_clock clock:${league.id}:3 {"seconds":1800}`,
+    ]);
+    expect(board(await draftOf(ana.get(`${base}/draft`)))).toEqual([
+      "1 Team Ana: Ace Guard",
+      "2 Team Ben: Bo Forward",
+    ]);
+    // Nothing more is due, so the next sweep passes the league by.
+    expect(await settleDueLeagues(db, clock)).toBe(0);
   });
 });

@@ -12,6 +12,7 @@ import {
   type Position,
   type StatLine,
 } from "../api.ts";
+import { ActAsCommissioner, useActing } from "../commissioner.tsx";
 import { describeDay, describeTime, formatPoints, monthDay } from "../lineups.ts";
 import { INJURY_LABELS, ordinal, positionLabel } from "../players.tsx";
 import { seasonName } from "../seasons.ts";
@@ -255,6 +256,7 @@ export function PlayerPage() {
   const playerId = Number(useParams().playerId);
   const league = useLeague(leagueId);
   const me = useMe().data;
+  const acting = useActing(leagueId);
   const [editing, setEditing] = useState(false);
   // The season whose games are listed. The latest one until another is chosen.
   const [season, setSeason] = useState<number>();
@@ -300,7 +302,7 @@ export function PlayerPage() {
   const canGet = league.data.endedAt === null && (draftStatus === null || draftStatus === "done");
   const mine = league.data.teams.find((team) => team.owner.id === me?.id);
   // A commissioner with no team of their own fills the others' from the list.
-  const canFill = canGet && league.data.commissionerId === me?.id;
+  const canFill = canGet && league.data.commissionerId === me?.id && acting;
 
   return (
     <>
@@ -343,6 +345,9 @@ export function PlayerPage() {
           </>
         )}
       </p>
+      {canGet && !player.fantasyTeam && !mine ? (
+        <ActAsCommissioner leagueId={leagueId} label="Add players to any team" />
+      ) : null}
       {mine && canGet && !player.fantasyTeam ? (
         <GetHim league={league.data} team={mine} player={player} />
       ) : null}

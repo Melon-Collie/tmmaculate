@@ -18,7 +18,7 @@ import {
   draftTeams,
   fantasyTeams,
   leaguePlayerPositions,
-  type leagues,
+  leagues,
   teams as nbaTeams,
   players,
   rosterPlayers,
@@ -47,6 +47,7 @@ import {
 import { MAX_PICK_SECONDS, MIN_PICK_SECONDS, roundOfPick } from "./draftpicks.ts";
 import { ownPositions, positionLabel } from "./eligibility.ts";
 import { pickTakenBack } from "./feeditems.ts";
+import { finishOf } from "./finish.ts";
 import { allPlayers } from "./players.ts";
 import { toPositions } from "./positions.ts";
 import { voidBrokenTrades, voidOpenTrades } from "./trading.ts";
@@ -381,15 +382,44 @@ export function createDraftService(db: Db, now: () => Date = () => new Date()) {
     /**
      * Commissioner only, before the draft starts. Puts the teams in this
      * order for the first round, or draws a new order when none is given.
+     * By "last_season" it is the reverse of how last season ended: the team
+     * that finished last picks first and the champion last. A team that was
+     * not there last season picks after the ones that were.
      */
     async setOrder(
       viewer: Viewer,
       leagueId: number,
       teamIds: readonly number[] | undefined,
+      by?: "last_season" | undefined,
     ): Promise<LeagueDraft> {
-      return change(viewer, leagueId, "commissioner", async (tx, { teams }) => {
+      return change(viewer, leagueId, "commissioner", async (tx, { league, teams }) => {
         await draftIn(tx, leagueId, "setup");
         const all = teams.map((team) => team.id).sort((a, b) => a - b);
+        if (by === "last_season") {
+          const [last] =
+            league.previousLeagueId === null
+              ? []
+              : await tx.select().from(leagues).where(eq(leagues.id, league.previousLeagueId));
+          const finish = last ? await finishOf(tx, last) : null;
+          if (!finish?.played) {
+            throw new LeagueError(
+              "conflict",
+              "There is no last season to go by: this league has none, or no week of it was played.",
+            );
+          }
+          const placeOf = new Map(finish.teams.map((row) => [row.team.id, row.place]));
+          const place = (team: (typeof teams)[number]) =>
+            team.previousTeamId === null ? undefined : placeOf.get(team.previousTeamId);
+          const back = teams
+            .filter((team) => place(team) !== undefined)
+            .sort((a, b) => (place(b) ?? 0) - (place(a) ?? 0));
+          const fresh = teams.filter((team) => place(team) === undefined);
+          return writeOrder(
+            tx,
+            leagueId,
+            [...back, ...fresh].map((team) => team.id),
+          );
+        }
         if (teamIds === undefined) return writeOrder(tx, leagueId, shuffled(all));
         const given = [...teamIds].sort((a, b) => a - b);
         if (given.length !== all.length || given.some((id, index) => id !== all[index])) {
@@ -426,7 +456,7 @@ export function createDraftService(db: Db, now: () => Date = () => new Date()) {
           .update(drafts)
           .set({ status: "active", startedAt: at, deadline: afterSeconds(at, draft.pickSeconds) })
           .where(eq(drafts.leagueId, leagueId));
-        await makeDuePicks(tx, league, at, at);
+        await makeDuePicks(tx, league, at, at, viewer.id);
       });
     },
 
@@ -458,7 +488,7 @@ export function createDraftService(db: Db, now: () => Date = () => new Date()) {
             pausedSecondsLeft: null,
           })
           .where(eq(drafts.leagueId, leagueId));
-        await makeDuePicks(tx, league, at);
+        await makeDuePicks(tx, league, at, undefined, viewer.id);
       });
     },
 
@@ -540,7 +570,7 @@ export function createDraftService(db: Db, now: () => Date = () => new Date()) {
             .update(drafts)
             .set({ deadline: afterSeconds(at, draft.pickSeconds) })
             .where(eq(drafts.leagueId, leagueId));
-          await makeDuePicks(tx, league, at, at);
+          await makeDuePicks(tx, league, at, at, viewer.id);
         },
       );
     },
@@ -603,7 +633,7 @@ export function createDraftService(db: Db, now: () => Date = () => new Date()) {
           .update(draftTeams)
           .set({ autopick: on })
           .where(and(eq(draftTeams.leagueId, leagueId), eq(draftTeams.teamId, teamId)));
-        await makeDuePicks(tx, league, at);
+        await makeDuePicks(tx, league, at, undefined, viewer.id);
         const { myTeamId, isCommissioner } = await requireMember(tx, leagueId, viewer);
         return view(tx, league, myTeamId, isCommissioner);
       });

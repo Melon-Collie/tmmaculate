@@ -48,15 +48,8 @@ export async function hasWeeksLeft(tx: Db | Tx, leagueId: number): Promise<boole
   return !closed?.week || closed.week < lastWeekOf(schedule);
 }
 
-/**
- * Every season of the league this one belongs to that the viewer has a team
- * in, earliest first.
- */
-export async function seasonsOf(
-  tx: Db | Tx,
-  leagueId: number,
-  viewerId: string,
-): Promise<LeagueSeason[]> {
+/** The ids of every season of the league this one belongs to, itself included. */
+export async function chainOf(tx: Db | Tx, leagueId: number): Promise<number[]> {
   const chain = await tx.execute<{ id: number }>(sql`
     with recursive back as (
       select id, previous_league_id from leagues where id = ${leagueId}
@@ -69,7 +62,19 @@ export async function seasonsOf(
     )
     select id from back union select id from forth
   `);
-  const ids = [...chain].map((row) => row.id);
+  return [...chain].map((row) => row.id);
+}
+
+/**
+ * Every season of the league this one belongs to that the viewer has a team
+ * in, earliest first.
+ */
+export async function seasonsOf(
+  tx: Db | Tx,
+  leagueId: number,
+  viewerId: string,
+): Promise<LeagueSeason[]> {
+  const ids = await chainOf(tx, leagueId);
   if (ids.length === 0) return [];
   const mine = await tx
     .select({ leagueId: leagues.id, season: leagues.season, ownerId: fantasyTeams.ownerId })

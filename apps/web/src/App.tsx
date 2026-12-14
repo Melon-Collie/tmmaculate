@@ -7,6 +7,8 @@ import { Account } from "./pages/Account.tsx";
 import { DraftPage } from "./pages/DraftPage.tsx";
 import { FeedPage } from "./pages/FeedPage.tsx";
 import { ForgotPassword } from "./pages/ForgotPassword.tsx";
+import { Guide } from "./pages/Guide.tsx";
+import { HistoryPage } from "./pages/HistoryPage.tsx";
 import { Home } from "./pages/Home.tsx";
 import { Join } from "./pages/Join.tsx";
 import { LeaguePage } from "./pages/LeaguePage.tsx";
@@ -17,9 +19,11 @@ import { NewLeague } from "./pages/NewLeague.tsx";
 import { NewTrade } from "./pages/NewTrade.tsx";
 import { PlayerPage } from "./pages/PlayerPage.tsx";
 import { Players } from "./pages/Players.tsx";
+import { Reference } from "./pages/Reference.tsx";
 import { ResetPassword } from "./pages/ResetPassword.tsx";
 import { SchedulePage } from "./pages/SchedulePage.tsx";
 import { SignIn } from "./pages/SignIn.tsx";
+import { TakeOver } from "./pages/TakeOver.tsx";
 import { TeamPage } from "./pages/TeamPage.tsx";
 import { TradesPage } from "./pages/TradesPage.tsx";
 import { VerifyEmail } from "./pages/VerifyEmail.tsx";
@@ -126,7 +130,7 @@ function Layout() {
       <footer className="colophon">
         <p>
           Open source under the GNU AGPL · <a href={SOURCE_URL}>Source</a> ·{" "}
-          <a href="/api/openapi.json">API</a>
+          <Link to="/reference">API</Link>
         </p>
       </footer>
     </>
@@ -169,6 +173,9 @@ export function App() {
         <Route path="reset-password" element={<ResetPassword />} />
         <Route path="verify-email" element={<VerifyEmail />} />
         <Route path="join/:inviteCode" element={<Join />} />
+        <Route path="take-over/:handoverCode" element={<TakeOver />} />
+        <Route path="reference" element={<Reference />} />
+        <Route path="guide" element={<Guide />} />
         <Route element={<SignedIn />}>
           <Route path="account" element={<Account />} />
           <Route path="leagues/new" element={<NewLeague />} />
@@ -178,6 +185,7 @@ export function App() {
             <Route path="players" element={<Players />} />
             <Route path="players/:playerId" element={<PlayerPage />} />
             <Route path="schedule" element={<SchedulePage />} />
+            <Route path="history" element={<HistoryPage />} />
             <Route path="draft" element={<DraftPage />} />
             <Route path="trades" element={<TradesPage />} />
             <Route path="trades/new" element={<NewTrade />} />

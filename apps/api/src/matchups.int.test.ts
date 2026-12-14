@@ -6,7 +6,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "./app.ts";
 import { createAuth } from "./auth.ts";
 import type {
+  ForecastRecord,
   League,
+  LeagueHistory,
   LeagueSchedule,
   LeagueStandings,
   MatchupDetail,
@@ -25,6 +27,7 @@ import { createLeagueService } from "./leagues/service.ts";
 import { createTradeService } from "./leagues/trades.ts";
 import { createWaiverService } from "./leagues/waivers.ts";
 import { createLiveService } from "./live/index.ts";
+import { createEmailSettingsService } from "./notices/settings.ts";
 import { MIGRATIONS_DIR } from "./paths.ts";
 import { TEST_ORIGIN, testBrowser } from "./testing.ts";
 import { createTokenService } from "./tokens.ts";
@@ -67,6 +70,7 @@ const app = createApp({
   waivers: createWaiverService(db, now),
   feed: createFeedService(db, now),
   tokens: createTokenService(db, now),
+  emails: createEmailSettingsService(db),
   live: createLiveService(db),
 });
 
@@ -534,6 +538,43 @@ describe("standings", () => {
     expect(standings.teams[0]?.rank).toBe(1);
   });
 
+  it("put head to head before points when the league says so", async () => {
+    const { ana, base } = await leagueOf(4);
+    const schedule = (await (await start(ana, base, WEEK_1, 3)).json()) as LeagueSchedule;
+    // Ana beats Ben and Dee, Ben beats Cat and Dee by a lot, Cat beats Ana, Dee beats Cat.
+    const names = ["Team Ana", "Team Ben", "Team Cat", "Team Dee"];
+    const beats: Record<string, string[]> = {
+      "Team Ana": ["Team Ben", "Team Dee"],
+      "Team Ben": ["Team Cat", "Team Dee"],
+      "Team Cat": ["Team Ana"],
+      "Team Dee": ["Team Cat"],
+    };
+    for (const [index, week] of [WEEK_1, WEEK_2, WEEK_3].entries()) {
+      const scores = names.map((name) => {
+        const pair = schedule.weeks[index]?.matchups.find(
+          (m) => m.home.team.name === name || m.away.team.name === name,
+        );
+        const other = pair?.home.team.name === name ? pair.away.team.name : pair?.home.team.name;
+        if (!other) throw new Error("no opponent");
+        return beats[name]?.includes(other) ? (name === "Team Ben" ? 60 : 20) : 10;
+      });
+      await play(week, scores);
+    }
+    at("2026-12-21T17:00:00Z");
+    // Ana and Ben are both 2-1, and Ben scored more.
+    expect(table(await standingsOf(ana, base)).slice(0, 2)).toEqual([
+      "Team Ben 2-1-0",
+      "Team Ana 2-1-0",
+    ]);
+    const changed = await ana.patch(base, { tiebreaker: "head_to_head" });
+    expect(await changed.json()).toMatchObject({ tiebreaker: "head_to_head" });
+    expect(table(await standingsOf(ana, base)).slice(0, 2)).toEqual([
+      "Team Ana 2-1-0",
+      "Team Ben 2-1-0",
+    ]);
+    expect((await ana.patch(base, { tiebreaker: "coin" })).status).toBe(400);
+  });
+
   it("leave a bye week out of a team's record", async () => {
     const { ana, base } = await leagueOf(3);
     const schedule = (await (await start(ana, base, WEEK_1, 1)).json()) as LeagueSchedule;
@@ -713,6 +754,23 @@ describe("playoffs", () => {
       const done = await scheduleOf(ana, base);
       expect(done.playoffs?.champion).toEqual(seeds[1]?.team);
       expect(done.weeks.map((week) => week.state)).toEqual(Array(4).fill("final"));
+
+      // The final and the game for third decide the top four places; the two
+      // that went out in the first round follow in the table's order.
+      const history = (await (await ana.get(`${base}/history`)).json()) as LeagueHistory;
+      expect(history.seasons).toHaveLength(1);
+      const [season] = history.seasons;
+      expect(season).toMatchObject({ season: 2027, over: false });
+      expect(season?.teams.map((row) => seedOf.get(row.team.name))).toEqual([2, 1, 6, 5, 3, 4]);
+      expect(season?.teams.map((row) => row.place)).toEqual([1, 2, 3, 4, 5, 6]);
+      expect(season?.teams.map((row) => row.champion)).toEqual([true, ...Array(5).fill(false)]);
+      expect(history.owners).toHaveLength(6);
+      expect(history.owners[0]).toMatchObject({
+        owner: { name: seeds[1]?.team.name.replace("Team ", "") },
+        seasons: 1,
+        championships: 1,
+      });
+      expect(history.bestWeek).toMatchObject({ season: 2027, week: WEEK_2, points: 99 });
     },
   );
 
@@ -930,6 +988,51 @@ describe("the forecast", () => {
     expect(forecast.teams[0]?.projected).toBe(0);
     const [hers] = chances(forecast, await scheduleOf(ana, base), teamIds[0] as number);
     expect(hers).toBeLessThan(0.05);
+  });
+
+  it("is written down when a week begins and held against how the week ended", async () => {
+    const { ana, users, base } = await leagueOf(2);
+    await start(ana, base, WEEK_1, 4);
+    for (let game = 0; game < 3; game++) await past([30, 10]);
+    const recordOf = async (user: Browser) =>
+      (await (await user.get(`${base}/forecast/record`)).json()) as ForecastRecord;
+    const nothing = {
+      matchups: 0,
+      favorites: { matchups: 0, won: 0 },
+      bands: [],
+      scoreError: null,
+    };
+
+    // The week the schedule was made in began with nobody there to forecast it.
+    at(CLOSE[0]);
+    expect(await recordOf(ana)).toEqual(nothing);
+    // Week 2 went as forecast: about 28.5 against 9.5 it said, and 30 against 10 it was.
+    await play(WEEK_2, [30, 10]);
+    at(CLOSE[1]);
+    const first = await recordOf(users[1] as Browser);
+    expect(first).toMatchObject({
+      matchups: 1,
+      favorites: { matchups: 1, won: 1 },
+      bands: [{ from: 0.9, to: 1, matchups: 1, won: 1 }],
+    });
+    expect(first.scoreError).toBeGreaterThan(0.5);
+    expect(first.scoreError).toBeLessThan(1.5);
+
+    // Week 3 was an upset. Its close came hours late, so week 4 began unseen and is never counted.
+    await play(WEEK_3, [5, 40]);
+    at("2026-12-21T19:30:00Z");
+    const second = await recordOf(ana);
+    expect(second).toMatchObject({
+      matchups: 2,
+      favorites: { matchups: 2, won: 1 },
+      bands: [{ from: 0.9, to: 1, matchups: 2, won: 1 }],
+    });
+    await play(WEEK_4, [30, 10]);
+    at(CLOSE[3]);
+    expect(await recordOf(ana)).toEqual(second);
+
+    const stranger = await signedUp("Zed");
+    expect((await stranger.get(`${base}/forecast/record`)).status).toBe(404);
   });
 
   it("has no chances without a schedule, and is only for the league's members", async () => {

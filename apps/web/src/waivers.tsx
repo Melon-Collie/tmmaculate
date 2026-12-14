@@ -16,7 +16,7 @@ export const WAIVER_OPTIONS: Record<WaiverType, Option> = {
 
 export const FREE_AGENT_OPTIONS: Record<FreeAgentRule, Option> = {
   open: ["At once", "The first team to add him gets him."],
-  claims: ["By claim", "Settled with the rest each morning."],
+  claims: ["By claim", "Settled with the rest at the daily run."],
 };
 
 const runFormat = new Intl.DateTimeFormat("en-US", {
@@ -30,7 +30,19 @@ const runFormat = new Intl.DateTimeFormat("en-US", {
 /** "Wed, Dec 2, 8:00 AM": the moment of a run, in the reader's own time. */
 export const runTime = (iso: string) => runFormat.format(new Date(iso));
 
-type WaiverRules = Pick<League, "waivers" | "freeAgents" | "waiverDays" | "faabBudget">;
+type WaiverRules = Pick<
+  League,
+  "waivers" | "freeAgents" | "waiverDays" | "waiverHour" | "faabBudget"
+>;
+
+/** "8 in the morning", "noon", "11 at night": an hour of the day in words. */
+export function hourName(hour: number): string {
+  if (hour === 0) return "midnight";
+  if (hour === 12) return "noon";
+  if (hour < 12) return `${hour} in the morning`;
+  if (hour < 18) return `${hour - 12} in the afternoon`;
+  return `${hour - 12} at night`;
+}
 
 /** How the league shares out the players nobody has, in a few sentences. */
 export function waiverRules(league: WaiverRules): string[] {
@@ -45,10 +57,11 @@ export function waiverRules(league: WaiverRules): string[] {
     league.freeAgents === "claims"
       ? "Every other free agent has to be claimed too."
       : "Any other free agent goes to the first team that adds him.";
+  const daily = `Claims are settled every day at ${hourName(league.waiverHour)} Eastern.`;
   const settled =
     league.waivers === "faab"
-      ? `Claims are settled every morning at 8 Eastern. The highest bid gets the player and pays it; equal bids go by the waiver order, and whoever wins goes to the back of it. Every team has $${league.faabBudget} for the season, and nobody sees a bid until it is settled.`
-      : "Claims are settled every morning at 8 Eastern. The team highest in the waiver order gets the player, and then goes to the back of it.";
+      ? `${daily} The highest bid gets the player and pays it; equal bids go by the waiver order, and whoever wins goes to the back of it. Every team has $${league.faabBudget} for the season, and nobody sees a bid until it is settled.`
+      : `${daily} The team highest in the waiver order gets the player, and then goes to the back of it.`;
   return [`${waiting} ${others}`, settled];
 }
 

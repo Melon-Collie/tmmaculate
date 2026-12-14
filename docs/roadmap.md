@@ -20,10 +20,13 @@ database migrations, generated OpenAPI document.
 - Done: a visual design ("Box Score": the app set like a newspaper's sports
   page), in light and dark, with a league's sections as tabs on every page.
 
-Left for when they are needed:
+- Done: commissioner mode. The commissioner's powers over other teams are
+  put away until asked for, so the app is the same for them as for anyone.
 
-- Changing the email address of an account.
-- Handing a league to another commissioner.
+- Done: handing a league to another commissioner, and a team to a new
+  owner by a link, at any point in the season.
+
+- Done: changing the email address of an account, with the password.
 
 ## 2. NBA data (done, on ESPN and balldontlie)
 
@@ -63,10 +66,10 @@ Left for when they are needed:
 - Bonus tests for shooting percentages and for minutes played.
 - Flagrant and technical fouls. They need play-by-play, which takes a higher
   balldontlie plan and one more request for every game.
-- Standings tiebreakers beyond points scored (head-to-head, divisions).
+- Done: head to head as the standings tiebreaker, where a league wants it.
+- Divisions.
 - Two-week playoff rounds and a consolation bracket.
-- Handing a team to a new owner mid-season, and changing a schedule once
-  the season has started.
+- Changing a schedule once the season has started.
 - Category and rotisserie formats.
 
 ## 4. Rosters (started)
@@ -100,7 +103,9 @@ Left for when they are needed:
   his game is heading for.
 - Done: following a game while it is played: the score and the clock, and
   each player's line, on the lineup and on the league's front page.
-- Left: checking the forecast against how weeks really ended.
+- Done: checking the forecast against how weeks really ended. What it says
+  of each matchup when a week begins is written down, and the schedule page
+  says how often its favorite has won and how far the scores ended from it.
 - Not planned: telling a manager which game to lock. When to lock is the
   game, and the app stays out of it. Playoff chances are not planned for
   now either.
@@ -110,10 +115,13 @@ Left for when they are needed:
   or blind bids out of a season's budget, with dropped and undrafted players
   held for a number of days and other free agents either added at once or
   claimed. Claims are settled once a day.
-- Left: a waiver run time the league chooses, the commissioner setting the
-  order or a budget by hand, and an email when a claim is settled.
-- Left: a trade deadline, counter-offers, and an email when a team gets an
-  offer.
+- Done: an email when a waiver run settles your claims, saying whom you got.
+- Done: the hour of the daily run is the league's to choose.
+- Done: the commissioner setting the waiver order or a team's budget by hand.
+- Done: an email when your team gets a trade offer, and when a trade of
+  yours is answered, goes through or is stopped.
+- Done: a trade deadline, a day the league sets.
+- Done: counter-offers, which decline the offer they answer.
 
 ## 5. Draft (started)
 
@@ -128,7 +136,8 @@ Left for when they are needed:
   the draft and after it. A pick shows the moment it is made.
 - Done: a rookie is ranked by where he went in the NBA draft, going by what
   the last two classes scored as rookies, until he has games of his own.
-- Left: an email when you are on the clock, for slow drafts.
+- Done: an email when you are on the clock, in a draft that gives ten
+  minutes or more for a pick.
 - Done: traded picks. The team that owns a pick makes it, in the place of
   the team it started with.
 - Left: a keeper costing the round he was drafted in, auction drafts.
@@ -139,7 +148,9 @@ Left for when they are needed:
   settings, teams and owners; the old one stays as read-only history.
 - Done: picks of next season's draft can be traded ahead of time and follow
   the league into it.
-- Left: records across seasons, and a draft order from last season's finish.
+- Done: a draft order from last season's finish, worst first.
+- Done: the league's history: each season's places and champion, everyone's
+  record over all of them, and the best week anyone has had.
 
 ## 5b. League feed (started)
 
@@ -151,24 +162,36 @@ Left for when they are needed:
   and the best and worst managed team, by the points each left on the table.
 - Done: the wrap-up also has the game of the week and the closest matchup,
   and the standings add up the points each team has left on the table.
-- Left: replies to a comment, editing, mentions and pictures.
-- Left: an email or a notification when someone comments on your move or
-  answers you.
+- Done: whoever wrote a post or a comment can change it, and it says that it
+  was changed.
+- Done: a comment can answer another, and "@" with a member's name mentions
+  them in a post or a comment.
+- Left: pictures.
+- Done: an email when someone comments on your post, answers your comment
+  or mentions you.
+- Left: word of a comment on your move, or of an answer to your comment.
 
 ## 5c. Live updates (started)
 
 - Done: every page of a league updates by itself when something in it
   changes: the draft room, rosters, trades, waivers, the feed, and scores
   while games are on.
-- Left: who else is in the draft room, and telling people who have no page
-  open (see Launch: notifications).
+- Done: what is due is settled within a minute with nobody there (a pick
+  whose time ran out, a waiver run, a week's close), and word of it goes
+  out by email. Each kind can be turned off on the account page.
+- Left: who else is in the draft room, and notifications on a phone (see
+  Launch).
 
 ## 6. Public API
 
 - Done: personal API tokens, made on the account page, read-only or
   read-and-write, with a limit on how fast one may ask.
-- Left: tokens for one league only, and a guide with examples.
-- Browsable API reference.
+- Done: a reference to read in the app (`/reference`), drawn from the
+  server's own OpenAPI document, with how a script signs in and two
+  examples.
+- Done: a token can be made for one league only.
+- Done: a guide to read in the app (`/guide`): signing in, what answers
+  look like, and the usual things a script does, with examples.
 - Versioning and deprecation policy; webhooks.
 
 ## 7. Launch (started)
@@ -180,8 +203,8 @@ Left for when they are needed:
 - Left: copies of the database off the server, error reporting.
 - Left: opening sign-up to everyone, which waits on the NBA data source.
 - Done: the web app installs on a phone's home screen, with its own icon.
-- Left: notifications, which need a service worker and somewhere to keep
-  each device's subscription.
+- Left: notifications on a phone, which need a service worker and somewhere
+  to keep each device's subscription. Email is done.
 
 ## Later
 

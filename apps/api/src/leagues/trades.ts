@@ -23,6 +23,7 @@ import {
   tradeVetoes,
 } from "../db/schema.ts";
 import { leagueChanged } from "../live/signal.ts";
+import { tradeNews, tradeOffered } from "../notices/notices.ts";
 import {
   LeagueError,
   lockAsCommissioner,
@@ -58,6 +59,8 @@ export {
   MIN_REVIEW_HOURS,
 } from "./trading.ts";
 
+import { easternDay } from "./weeks.ts";
+
 type LeagueRow = typeof leagues.$inferSelect;
 type Locked = Awaited<ReturnType<typeof lockAsMember>>;
 
@@ -67,6 +70,15 @@ export const MAX_OPEN_OFFERS = 20;
 export const MAX_TRADE_ITEMS = 30;
 /** How many trades that have ended a league's list goes back. */
 const ENDED_SHOWN = 30;
+
+const PAST_DEADLINE = "The league's trade deadline has passed.";
+
+/**
+ * Whether the league's deadline is behind us. Its day counts, to midnight
+ * US Eastern. A trade agreed on before then still goes through its review.
+ */
+const pastDeadline = (league: { tradeDeadline: string | null }, at: Date) =>
+  league.tradeDeadline !== null && easternDay(at) > league.tradeDeadline;
 
 const noSuchTrade = () => new LeagueError("not_found", "No such trade.");
 
@@ -161,6 +173,7 @@ export function createTradeService(db: Db, now: () => Date = () => new Date()) {
         reviewEndsAt: row.reviewEndsAt?.toISOString() ?? null,
         closedAt: row.closedAt?.toISOString() ?? null,
         reason: row.reason,
+        counterTo: row.counterTo,
         vetoes:
           row.review === "league"
             ? {
@@ -304,11 +317,14 @@ export function createTradeService(db: Db, now: () => Date = () => new Date()) {
         myTeamId,
         tradeReview: league.tradeReview,
         tradeReviewHours: league.tradeReviewHours,
+        tradeDeadline: league.tradeDeadline,
         closed: league.endedAt
           ? "This season is over."
           : state.drafting
             ? "Trades are closed while the league's draft is under way."
-            : null,
+            : pastDeadline(league, now())
+              ? PAST_DEADLINE
+              : null,
       };
     },
 
@@ -353,6 +369,23 @@ export function createTradeService(db: Db, now: () => Date = () => new Date()) {
             "conflict",
             "Trades are closed while the league's draft is under way.",
           );
+        }
+        if (pastDeadline(league, at)) throw new LeagueError("conflict", PAST_DEADLINE);
+        if (input.counterTo !== undefined) {
+          // The answer to an offer is another offer: theirs is declined
+          // here, and stands again if this one is refused below.
+          const theirs = await find(tx, leagueId, input.counterTo, myTeamId);
+          if (theirs.status !== "proposed") {
+            throw new LeagueError("conflict", ENDED[theirs.status]);
+          }
+          if (theirs.toTeamId !== myTeamId || theirs.fromTeamId !== other.id) {
+            throw new LeagueError(
+              "conflict",
+              "A counter-offer goes to the team that made your team the offer.",
+            );
+          }
+          // The counter-offer is their news; a second email would say less.
+          await endTrade(tx, theirs.id, "declined", at, true);
         }
 
         const give = offered(myTeamId, input.give);
@@ -400,11 +433,13 @@ export function createTradeService(db: Db, now: () => Date = () => new Date()) {
             fromTeamId: myTeamId,
             toTeamId: other.id,
             proposedBy: viewer.id,
+            counterTo: input.counterTo ?? null,
             createdAt: at,
           })
           .returning({ id: trades.id });
         if (!trade) throw new Error("Insert returned no trade");
         await tx.insert(tradeItems).values(items.map((item) => ({ ...item, tradeId: trade.id })));
+        await tradeOffered(tx, { leagueId, userId: other.ownerId, tradeId: trade.id, at });
         return trade.id;
       });
     },
@@ -434,6 +469,7 @@ export function createTradeService(db: Db, now: () => Date = () => new Date()) {
             "Trades are closed while the league's draft is under way.",
           );
         }
+        if (pastDeadline(league, at)) throw new LeagueError("conflict", PAST_DEADLINE);
         const drops = offered(myTeamId, { playerIds: [...dropPlayerIds] }, "drop");
         const items: TradeItem[] = [...(await itemsOf(tx, tradeId)), ...drops];
         requireDropsApart(items);
@@ -462,6 +498,12 @@ export function createTradeService(db: Db, now: () => Date = () => new Date()) {
         await tx.update(trades).set(accepted).where(eq(trades.id, tradeId));
         await tradeAgreed(tx, leagueId, tradeId, at);
         if (review === "none") await carryOut(tx, league, { ...trade, ...accepted }, items, at);
+        else {
+          const from = teams.find((team) => team.id === trade.fromTeamId);
+          if (from) {
+            await tradeNews(tx, { leagueId, userId: from.ownerId, tradeId, what: "accepted", at });
+          }
+        }
         return tradeId;
       });
     },

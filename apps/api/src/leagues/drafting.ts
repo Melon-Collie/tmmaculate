@@ -14,9 +14,11 @@ import {
   draftQueue,
   drafts,
   draftTeams,
+  fantasyTeams,
   type leagues,
   rosterPlayers,
 } from "../db/schema.ts";
+import { onTheClock, SLOW_PICK_SECONDS } from "../notices/notices.ts";
 import {
   automaticPick,
   pickOfTurn,
@@ -265,12 +267,17 @@ async function loadBoard(tx: Tx, league: LeagueRow) {
  *
  * A team with auto-pick on picks the moment it is up: at `from` when the
  * caller has just made the pick before it, and otherwise now.
+ *
+ * In a slow draft the owner of the team this leaves on the clock is sent
+ * word, unless they are `by`, the person whose request this is: they are
+ * here.
  */
 export async function makeDuePicks(
   tx: Tx,
   league: LeagueRow,
   now: Date,
   from?: Date,
+  by?: string,
 ): Promise<void> {
   const draft = await draftOf(tx, league.id);
   if (draft?.status !== "active" || draft.deadline === null) return;
@@ -320,7 +327,22 @@ export async function makeDuePicks(
       tx,
       [...turns].reverse().map((turn) => turn.teamId),
     );
-  } else if (deadline.getTime() !== draft.deadline.getTime()) {
+    return;
+  }
+  if (deadline.getTime() !== draft.deadline.getTime()) {
     await tx.update(drafts).set({ deadline }).where(eq(drafts.leagueId, league.id));
   }
+
+  // Word goes out when a pick's clock starts: the caller has just made the
+  // pick before it or started the draft (`from`), or picks were made here.
+  // A request that only came across a clock already running tells nobody.
+  const clockStarted = from !== undefined || left < toCome.length;
+  const up = toCome[toCome.length - left];
+  if (!clockStarted || up === undefined || draft.pickSeconds < SLOW_PICK_SECONDS) return;
+  const [owner] = await tx
+    .select({ id: fantasyTeams.ownerId })
+    .from(fantasyTeams)
+    .where(eq(fantasyTeams.id, teamOf(up).teamId));
+  if (!owner || owner.id === by) return;
+  await onTheClock(tx, { leagueId: league.id, userId: owner.id, pick: up, deadline, at: now });
 }

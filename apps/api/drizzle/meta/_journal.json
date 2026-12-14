@@ -120,6 +120,76 @@
       "when": 1796687009465,
       "tag": "0016_rookies",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797103969691,
+      "tag": "0017_notices",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797116643399,
+      "tag": "0018_handover",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797117124270,
+      "tag": "0019_deadline",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1797117476474,
+      "tag": "0020_counter",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1797117824875,
+      "tag": "0021_tiebreaker",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1797118616718,
+      "tag": "0022_news",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1797119262174,
+      "tag": "0023_edited",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797119492860,
+      "tag": "0024_league_token",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1797120887845,
+      "tag": "0025_replies",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1797121181917,
+      "tag": "0026_forecast_record",
+      "breakpoints": true
     }
   ]
 }

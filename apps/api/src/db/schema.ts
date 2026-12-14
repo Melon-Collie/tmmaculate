@@ -307,6 +307,11 @@ export const apiTokens = pgTable(
     ending: text().notNull(),
     /** "read" makes no changes; "write" does whatever its owner can. */
     access: tokenAccess().notNull(),
+    /**
+     * The one league it is good for, in every season of it, or null for a
+     * token that is its owner everywhere. Any season's row may stand here.
+     */
+    leagueId: integer().references((): AnyPgColumn => leagues.id, { onDelete: "cascade" }),
     createdAt: createdAt(),
     /** Written every few minutes at most, not with every request. */
     lastUsedAt: timestamp({ withTimezone: true }),
@@ -381,6 +386,7 @@ export const sport = pgEnum("sport", ["nba"]);
  * rest of the league, which can vote it down.
  */
 export const tradeReview = pgEnum("trade_review", ["none", "commissioner", "league"]);
+export const tiebreaker = pgEnum("tiebreaker", ["points", "head_to_head"]);
 
 /**
  * How players nobody has are shared out when more than one team wants them:
@@ -427,13 +433,22 @@ export const leagues = pgTable("leagues", {
   endedAt: timestamp({ withTimezone: true }),
   /** How many players a team may keep going into a draft. 0 for a fresh draft every time. */
   keepers: integer().notNull().default(0),
+  /** What separates teams with the same record in the standings, before points. */
+  tiebreaker: tiebreaker().notNull().default("points"),
   tradeReview: tradeReview().notNull().default("none"),
   /** How long the league has to vote an accepted trade down, when it reviews them. */
   tradeReviewHours: integer().notNull().default(24),
+  /**
+   * The last day, US Eastern, on which a trade can be offered or accepted.
+   * Null for no deadline. It belongs to this season: the next starts without.
+   */
+  tradeDeadline: date(),
   waivers: waiverType().notNull().default("none"),
   freeAgents: freeAgentRule().notNull().default("open"),
   /** How long a dropped player, and everyone left over by a draft, stays on waivers. */
   waiverDays: integer().notNull().default(2),
+  /** The hour of the day, US Eastern, at which claims are settled. */
+  waiverHour: integer().notNull().default(8),
   /** What each team has to bid with over a season, when waivers go by bids. */
   faabBudget: integer().notNull().default(100),
   createdAt: createdAt(),
@@ -463,6 +478,11 @@ export const fantasyTeams = pgTable(
     waiverPriority: integer().notNull().default(0),
     /** How much of the league's bidding budget the team has spent this season. */
     faabSpent: integer().notNull().default(0),
+    /**
+     * Set while the commissioner is handing the team to someone new: whoever
+     * opens the link with this code, and has no team in the league, takes it.
+     */
+    handoverCode: text().unique(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -715,6 +735,15 @@ export const matchups = pgTable(
     /** Playoff seeds. Null in the regular season. */
     homeSeed: integer(),
     awaySeed: integer(),
+    /**
+     * What the forecast said when the week began, before a game of it was
+     * played: the home side's chance of winning in thousandths, and the
+     * score each side was on course for in hundredths of a point. Null when
+     * nothing was written down then (`rememberForecast`).
+     */
+    forecastHome: integer(),
+    forecastHomePoints: integer(),
+    forecastAwayPoints: integer(),
     createdAt: createdAt(),
   },
   (t) => [
@@ -950,6 +979,8 @@ export const trades = pgTable(
     closedAt: timestamp({ withTimezone: true }),
     /** Why it is void, for the two teams to read. */
     reason: text(),
+    /** The offer this one was made in answer to, which it declined. */
+    counterTo: integer().references((): AnyPgColumn => trades.id, { onDelete: "set null" }),
     createdAt: createdAt(),
   },
   (t) => [
@@ -1109,6 +1140,8 @@ export const feedItems = pgTable(
     /** For a post: who wrote it, and what. */
     authorId: text().references(() => users.id),
     body: text(),
+    /** For a post: when its author last changed what it says. */
+    editedAt: timestamp({ withTimezone: true }),
     /** For a trade, from the moment two teams agree on it. */
     tradeId: integer().references(() => trades.id, { onDelete: "cascade" }),
     /** For a matchup's result, once its week has closed. */
@@ -1141,7 +1174,13 @@ export const feedComments = pgTable(
       .notNull()
       .references(() => users.id),
     body: text().notNull(),
+    /** The comment under the same item that this one answers, while that one is there. */
+    replyToId: integer().references((): AnyPgColumn => feedComments.id, {
+      onDelete: "set null",
+    }),
     createdAt: createdAt(),
+    /** When its author last changed what it says. */
+    editedAt: timestamp({ withTimezone: true }),
   },
   (t) => [index().on(t.itemId, t.id)],
 );
@@ -1174,3 +1213,81 @@ export const feedReactions = pgTable(
     uniqueIndex("feed_reactions_comment_unique").on(t.commentId, t.userId, t.emoji),
   ],
 );
+
+// Telling people what happened while they were away (see ../notices/).
+
+export const noticeKind = pgEnum("notice_kind", [
+  "on_the_clock",
+  "trade_offer",
+  "claims_settled",
+  "trade_news",
+  "comment",
+]);
+
+/** What a notice says beyond its kind. Nothing in it is something a user typed. */
+export type NoticeData =
+  /** How long the team has to pick. */
+  | { seconds: number }
+  /** The players a team's claims got, and the ones they did not, by name. */
+  | { won: string[]; lost: string[] }
+  /** What became of a trade: the state it is in now. */
+  | { what: TradeNews }
+  /** For a comment: that it answers one of theirs, or that something written names them. */
+  | { about: "reply" | "mention" }
+  | Record<string, never>;
+
+/** The turns of a trade its teams are told of. */
+export type TradeNews = "accepted" | "completed" | "declined" | "rejected" | "vetoed" | "void";
+
+/**
+ * Something to tell one person about one league, by email. It is written in
+ * the transaction that makes the thing happen, so it exists exactly when the
+ * thing did, and is sent afterwards (`notices/delivery.ts`).
+ */
+export const notices = pgTable(
+  "notices",
+  {
+    id: integer().primaryKey().generatedAlwaysAsIdentity(),
+    kind: noticeKind().notNull(),
+    userId: text()
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    leagueId: integer()
+      .notNull()
+      .references(() => leagues.id, { onDelete: "cascade" }),
+    /** What it is about. The same thing is told once, however often it is noticed. */
+    key: text().notNull().unique(),
+    data: jsonb().$type<NoticeData>().notNull().default({}),
+    /** After this it is no longer worth telling. */
+    expiresAt: timestamp({ withTimezone: true }).notNull(),
+    createdAt: createdAt(),
+    /** How many times sending it has failed. */
+    attempts: integer().notNull().default(0),
+    /** When to try next. */
+    nextTryAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+    /** When it was sent or given up on. Null while it waits. */
+    doneAt: timestamp({ withTimezone: true }),
+    /** "sent", or why it was not: "expired", "off", "unverified", "throttled", "failed", "no_email". */
+    outcome: text(),
+  },
+  (t) => [
+    index("notices_waiting").on(t.nextTryAt).where(sql`${t.doneAt} is null`),
+    index().on(t.userId, t.doneAt),
+  ],
+);
+
+/**
+ * Which emails a person has turned off. No row means all of them are on.
+ * Kept apart from `users`, which is Better Auth's.
+ */
+export const emailSettings = pgTable("email_settings", {
+  userId: text()
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  onTheClock: boolean().notNull().default(true),
+  tradeOffer: boolean().notNull().default(true),
+  claimsSettled: boolean().notNull().default(true),
+  tradeNews: boolean().notNull().default(true),
+  comments: boolean().notNull().default(true),
+  updatedAt: updatedAt(),
+});

@@ -15,6 +15,7 @@ import type {
   League,
   LeagueDraft,
   LeagueFeed,
+  LeagueHistory,
   LeaguePlayer,
   LeagueSchedule,
   LeagueScores,
@@ -54,11 +55,14 @@ const LEAGUE: League = {
   endedAt: null,
   seasons: [{ leagueId: 7, season: 2027 }],
   keepers: 0,
+  tiebreaker: "points",
   tradeReview: "none",
   tradeReviewHours: 24,
+  tradeDeadline: null,
   waivers: "none",
   freeAgents: "open",
   waiverDays: 2,
+  waiverHour: 8,
   faabBudget: 100,
   maxTeams: 10,
   rosterSize: 2,
@@ -80,8 +84,20 @@ const LEAGUE: League = {
   hasSchedule: false,
   draftStatus: null,
   teams: [
-    { id: 1, name: "Bricklayers", owner: { id: ANA.id, name: "Ana" }, playerCount: 1 },
-    { id: 2, name: "Airballs", owner: { id: BEN.id, name: "Ben" }, playerCount: 0 },
+    {
+      id: 1,
+      name: "Bricklayers",
+      owner: { id: ANA.id, name: "Ana" },
+      playerCount: 1,
+      handoverCode: null,
+    },
+    {
+      id: 2,
+      name: "Airballs",
+      owner: { id: BEN.id, name: "Ben" },
+      playerCount: 0,
+      handoverCode: null,
+    },
   ],
 };
 
@@ -121,6 +137,7 @@ const NO_TRADES: Omit<LeagueTrades, "myTeamId"> = {
   trades: [],
   tradeReview: "none",
   tradeReviewHours: 24,
+  tradeDeadline: null,
   closed: null,
 };
 
@@ -190,16 +207,28 @@ const POSTED: FeedItem = {
   post: {
     author: { id: BEN.id, name: "Ben", team: { id: 2, name: "Airballs" } },
     body: "Who wants my bench?",
+    mentions: [],
+    editedAt: null,
     canRemove: false,
+    canEdit: false,
   },
 };
-const commentBy = (id: number, me: Me, body: string, more: Partial<FeedComment> = {}) => ({
+const commentBy = (
+  id: number,
+  me: Me,
+  body: string,
+  more: Partial<FeedComment> = {},
+): FeedComment => ({
   id,
   author: { id: me.id, name: me.name, team: null },
   body,
+  mentions: [],
+  replyTo: null,
   at: "2026-12-05T20:00:00.000Z",
+  editedAt: null,
   reactions: [],
   canRemove: false,
+  canEdit: false,
   ...more,
 });
 
@@ -231,6 +260,9 @@ function open(path: string, given: Record<string, Answer>) {
   const answers: Record<string, Answer> = {
     "GET /api/v1/instance": () => Response.json({ emailEnabled: true }),
     "GET /api/v1/me/tokens": () => Response.json([]),
+    "GET /api/v1/leagues": () => Response.json({ leagues: [] }),
+    "GET /api/v1/me/emails": () =>
+      Response.json({ onTheClock: true, tradeOffer: true, claimsSettled: true }),
     "GET /api/v1/leagues/7/scores": () => Response.json(SCORES),
     "GET /api/v1/leagues/7/schedule": () => Response.json(NO_SCHEDULE),
     ...given,
@@ -248,9 +280,17 @@ function open(path: string, given: Record<string, Answer>) {
         ? () => Response.json({ ...NO_TRADES, myTeamId: 1 })
         : /^GET \/api\/v1\/leagues\/\d+\/feed$/.test(request)
           ? () => Response.json(feedOf([]))
-          : /^GET \/api\/v1\/leagues\/\d+\/forecast$/.test(request)
-            ? () => Response.json({ week: "", teams: [], matchups: [] })
-            : undefined);
+          : /^GET \/api\/v1\/leagues\/\d+\/forecast\/record$/.test(request)
+            ? () =>
+                Response.json({
+                  matchups: 0,
+                  favorites: { matchups: 0, won: 0 },
+                  bands: [],
+                  scoreError: null,
+                })
+            : /^GET \/api\/v1\/leagues\/\d+\/forecast$/.test(request)
+              ? () => Response.json({ week: "", teams: [], matchups: [] })
+              : undefined);
     if (!answer) throw new Error(`The test has no answer for ${request}`);
     return answer(body, (init.headers ?? {}) as Record<string, string>);
   });
@@ -266,8 +306,14 @@ function open(path: string, given: Record<string, Answer>) {
   return { sent, user: userEvent.setup() };
 }
 
+/** Turns commissioner mode on, by the button the page on screen offers for it. */
+const actAsCommissioner = async (user: ReturnType<typeof userEvent.setup>, label: string) =>
+  user.click(await screen.findByRole("button", { name: label }));
+
 afterEach(() => {
   cleanup();
+  // Commissioner mode is kept for the tab.
+  window.sessionStorage.clear();
   vi.unstubAllGlobals();
   vi.useRealTimers();
   FakeStream.made.length = 0;
@@ -516,12 +562,60 @@ describe("an invite link", () => {
     expect(signUp.getAttribute("href")).toBe("/sign-up?next=%2Fjoin%2FpZ3kq0Vt8sXw");
   });
 
+  it("hands a team to whoever opens its link, once they are signed in", async () => {
+    const offer = {
+      leagueId: 7,
+      leagueName: "Friday Night Hoops",
+      team: { id: 2, name: "Airballs" },
+      ownerName: "Ben",
+      isMember: false,
+    };
+    open("/take-over/h4nd0v3r", {
+      "GET /api/v1/me": unauthenticated,
+      "GET /api/v1/handovers/h4nd0v3r": () => Response.json(offer),
+    });
+    expect(await screen.findByRole("heading", { name: "Take over Airballs" })).toBeDefined();
+    expect(screen.getByText(/which is Ben's now/)).toBeDefined();
+    // Signing up from here carries the code, where accounts are by invitation.
+    expect(screen.getByRole("link", { name: "Create an account" }).getAttribute("href")).toBe(
+      "/sign-up?next=%2Ftake-over%2Fh4nd0v3r",
+    );
+    cleanup();
+
+    const cy: Me = { id: "u-cy", name: "Cy", email: "cy@example.com", emailVerified: true };
+    const taken: League = {
+      ...LEAGUE,
+      teams: LEAGUE.teams.map((team) =>
+        team.id === 2 ? { ...team, owner: { id: cy.id, name: "Cy" } } : team,
+      ),
+    };
+    let accepted = 0;
+    const { user } = open("/take-over/h4nd0v3r", {
+      "GET /api/v1/me": () => Response.json(cy),
+      "GET /api/v1/handovers/h4nd0v3r": () => Response.json(offer),
+      "POST /api/v1/handovers/h4nd0v3r/accept": () => {
+        accepted += 1;
+        return Response.json(taken);
+      },
+      "GET /api/v1/leagues/7": () => Response.json(taken),
+    });
+    await user.click(await screen.findByRole("button", { name: "Take the team" }));
+    await waitFor(() => expect(address()).toBe("/leagues/7"));
+    expect(accepted).toBe(1);
+  });
+
   it("lets a signed-in visitor name a team and join", async () => {
     const joined: League = {
       ...LEAGUE,
       teams: [
         ...LEAGUE.teams,
-        { id: 3, name: "Latecomers", owner: { id: "u-cy", name: "Cy" }, playerCount: 0 },
+        {
+          id: 3,
+          name: "Latecomers",
+          owner: { id: "u-cy", name: "Cy" },
+          playerCount: 0,
+          handoverCode: null,
+        },
       ],
     };
     const { sent, user } = open("/join/pZ3kq0Vt8sXw", {
@@ -599,11 +693,18 @@ describe("a league's page", () => {
   });
 
   it("gives the commissioner settings and the power to remove teams", async () => {
-    open("/leagues/7", answers(ANA));
+    const { user } = open("/leagues/7", answers(ANA));
     await screen.findByRole("heading", { name: "Friday Night Hoops" });
 
     expect(screen.getByRole("link", { name: "League settings" })).toBeDefined();
+    // Removing someone's team is not offered until she says she is acting as commissioner.
+    expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+    await actAsCommissioner(user, "Turn on commissioner mode");
     expect(screen.getByRole("button", { name: "Remove" })).toBeDefined();
+    expect(screen.getByRole("status").textContent).toContain("Commissioner mode is on.");
+    await user.click(screen.getByRole("button", { name: "Leave commissioner mode" }));
+    expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Turn on commissioner mode" })).toBeDefined();
     expect(screen.getByRole("button", { name: "Make a new link" })).toBeDefined();
     expect(screen.queryByRole("button", { name: "Leave league" })).toBeNull();
   });
@@ -638,6 +739,52 @@ describe("a league's page", () => {
 });
 
 describe("league settings", () => {
+  it("hands the league to another member, and a team to a new owner by a link", async () => {
+    let league: League = LEAGUE;
+    vi.stubGlobal("confirm", () => true);
+    const { sent, user } = open("/leagues/7/settings", {
+      "GET /api/v1/me": () => Response.json(ANA),
+      "GET /api/v1/leagues/7": () => Response.json(league),
+      "POST /api/v1/leagues/7/teams/2/handover": () => {
+        league = {
+          ...LEAGUE,
+          teams: LEAGUE.teams.map((team) =>
+            team.id === 2 ? { ...team, handoverCode: "h4nd0v3r" } : team,
+          ),
+        };
+        return Response.json(league);
+      },
+      "DELETE /api/v1/leagues/7/teams/2/handover": () => {
+        league = LEAGUE;
+        return Response.json(league);
+      },
+      "PUT /api/v1/leagues/7/commissioner": () => {
+        league = { ...LEAGUE, commissionerId: BEN.id };
+        return Response.json(league);
+      },
+    });
+
+    // Her own team is not one to hand on.
+    const teams = await screen.findByRole("list", { name: "Teams to hand over" });
+    expect(within(teams).getAllByRole("listitem")).toHaveLength(1);
+    await user.click(screen.getByRole("button", { name: "Make a link for Airballs" }));
+    const link = (await screen.findByLabelText("Link for Airballs")) as HTMLInputElement;
+    expect(link.value).toBe(`${window.location.origin}/take-over/h4nd0v3r`);
+    await user.click(screen.getByRole("button", { name: "Take back the link for Airballs" }));
+    await waitFor(() => expect(screen.queryByLabelText("Link for Airballs")).toBeNull());
+
+    const hand = screen.getByRole("button", { name: "Hand the league over" });
+    expect((hand as HTMLButtonElement).disabled).toBe(true);
+    await user.selectOptions(screen.getByLabelText("New commissioner"), "Ben (Airballs)");
+    await user.click(hand);
+    // The settings are Ben's now, so she is back on the league's page.
+    await waitFor(() => expect(address()).toBe("/leagues/7"));
+    expect(sent.at(-1)).toEqual({
+      request: "PUT /api/v1/leagues/7/commissioner",
+      body: { userId: BEN.id },
+    });
+  });
+
   it("saves the name, size and scoring, leaving out categories made blank", async () => {
     const { sent, user } = open("/leagues/7/settings", {
       "GET /api/v1/me": () => Response.json(ANA),
@@ -659,7 +806,9 @@ describe("league settings", () => {
           maxTeams: 10,
           rosterSize: 2,
           keepers: 0,
+          tiebreaker: "points",
           tradeReview: "none",
+          tradeDeadline: null,
           waivers: "none",
           lineupSlots: { G: 1, F: 0, C: 1, UTIL: 0 },
           scoringRules: {
@@ -1134,6 +1283,7 @@ describe("your account", () => {
       id: 1,
       name: "Standings script",
       access: "read",
+      league: null,
       ending: "x7Qa",
       createdAt: "2026-12-01T12:00:00.000Z",
       lastUsedAt: "2026-12-06T12:00:00.000Z",
@@ -1142,6 +1292,7 @@ describe("your account", () => {
       id: 2,
       name: "Discord bot",
       access: "write",
+      league: { id: 7, name: "Sunday League" },
       ending: "9fZk",
       createdAt: "2026-12-07T12:00:00.000Z",
       lastUsedAt: null,
@@ -1151,6 +1302,7 @@ describe("your account", () => {
     const { sent, user } = open("/account", {
       "GET /api/v1/me": () => Response.json(ANA),
       "GET /api/v1/me/tokens": () => Response.json(tokens),
+      "GET /api/v1/leagues": () => Response.json({ leagues: [SUMMARY] }),
       "POST /api/v1/me/tokens": () => {
         tokens = [kept, fresh];
         return Response.json({ ...fresh, token: "tmm_made-up-token-9fZk" }, { status: 201 });
@@ -1163,28 +1315,108 @@ describe("your account", () => {
 
     const list = await screen.findByRole("list", { name: "Your API tokens" });
     expect(within(list).getAllByRole("listitem")[0]?.textContent).toContain(
-      "Standings scriptRead only · ends in x7Qa · made Dec 1, 2026 · last used Dec 6, 2026",
+      "Standings scriptRead only · every league · ends in x7Qa · made Dec 1, 2026 · last used Dec 6, 2026",
     );
     expect(screen.queryByText(/^tmm_/)).toBeNull();
 
     await user.type(screen.getByLabelText(/Name for a new token/), "Discord bot");
     await user.selectOptions(screen.getByLabelText("What it can do"), "write");
+    await user.selectOptions(await screen.findByLabelText("Where it works"), "7");
     await user.click(screen.getByRole("button", { name: "Make a token" }));
 
     expect(await screen.findByText("tmm_made-up-token-9fZk")).toBeDefined();
     expect(screen.getByRole("status").textContent).toContain("it is not shown again");
     expect(sent).toEqual([
-      { request: "POST /api/v1/me/tokens", body: { name: "Discord bot", access: "write" } },
+      {
+        request: "POST /api/v1/me/tokens",
+        body: { name: "Discord bot", access: "write", leagueId: 7 },
+      },
     ]);
     await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(2));
     expect(within(list).getAllByRole("listitem")[1]?.textContent).toContain(
-      "Discord botRead and write · ends in 9fZk · made Dec 7, 2026 · never used",
+      "Discord botRead and write · Sunday League only · ends in 9fZk · made Dec 7, 2026 · never used",
     );
 
     await user.click(screen.getByRole("button", { name: "Revoke Standings script" }));
     await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(1));
     // The new token stays on the page until it is left.
     expect(screen.getByText("tmm_made-up-token-9fZk")).toBeDefined();
+  });
+
+  it("changes the email at once for an address nobody confirmed, and by a link otherwise", async () => {
+    let me: Me = NEW_ANA;
+    const first = open("/account", {
+      "GET /api/v1/me": () => Response.json(me),
+      "POST /api/auth/change-email": () => {
+        me = { ...NEW_ANA, email: "new@example.com" };
+        return Response.json({ status: true });
+      },
+    });
+    await first.user.type(await screen.findByLabelText(/New email address/), "New@example.com");
+    await first.user.type(screen.getByLabelText("Your password"), "correct horse");
+    await first.user.click(screen.getByRole("button", { name: "Change email" }));
+    expect(await screen.findByText("Your email is now new@example.com.")).toBeDefined();
+    expect(first.sent).toEqual([
+      {
+        request: "POST /api/auth/change-email",
+        body: { newEmail: "New@example.com", password: "correct horse" },
+      },
+    ]);
+    cleanup();
+
+    // Ana's address is confirmed, so hers waits for the link.
+    const { user } = open("/account", {
+      "GET /api/v1/me": () => Response.json(ANA),
+      "POST /api/auth/change-email": (body) =>
+        (body as { password: string }).password === "wrong"
+          ? authError("INVALID_PASSWORD", "Invalid password")
+          : Response.json({ status: true }),
+    });
+    await user.type(await screen.findByLabelText(/New email address/), "new@example.com");
+    await user.type(screen.getByLabelText("Your password"), "wrong");
+    await user.click(screen.getByRole("button", { name: "Change email" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("That is not your password.");
+    await user.clear(screen.getByLabelText("Your password"));
+    await user.type(screen.getByLabelText("Your password"), "correct horse");
+    await user.click(screen.getByRole("button", { name: "Change email" }));
+    expect(
+      await screen.findByText(/We sent a link to new@example.com\. Your email changes when/),
+    ).toBeDefined();
+  });
+
+  it("chooses which emails about your leagues you get", async () => {
+    let choices = { onTheClock: true, tradeOffer: false, claimsSettled: true };
+    const { sent, user } = open("/account", {
+      "GET /api/v1/me": () => Response.json(ANA),
+      "GET /api/v1/me/emails": () => Response.json(choices),
+      "PUT /api/v1/me/emails": () => {
+        choices = { ...choices, tradeOffer: true };
+        return Response.json(choices);
+      },
+    });
+    const offers = (await screen.findByLabelText(
+      "When another team offers mine a trade",
+    )) as HTMLInputElement;
+    expect(offers.checked).toBe(false);
+    expect(
+      (screen.getByLabelText("When my waiver claims are settled") as HTMLInputElement).checked,
+    ).toBe(true);
+    // Ana has confirmed her address, so nothing stands in the way.
+    expect(screen.queryByText(/once you have confirmed your address/)).toBeNull();
+
+    await user.click(offers);
+    await waitFor(() => expect(offers.checked).toBe(true));
+    expect(sent).toEqual([{ request: "PUT /api/v1/me/emails", body: { tradeOffer: true } }]);
+  });
+
+  it("says the emails wait for a confirmed address, and hides them where none are sent", async () => {
+    open("/account", { "GET /api/v1/me": () => Response.json(NEW_ANA) });
+    expect(await screen.findByText(/once you have confirmed your address/)).toBeDefined();
+    cleanup();
+
+    open("/account", { ...noEmail, "GET /api/v1/me": () => Response.json(NEW_ANA) });
+    await screen.findByRole("heading", { name: "API tokens" });
+    expect(screen.queryByRole("heading", { name: "Emails" })).toBeNull();
   });
 });
 
@@ -1260,7 +1492,7 @@ describe("the players page", () => {
     const league = (): League => ({
       ...LEAGUE,
       teams: LEAGUE.teams.map((team) =>
-        team.id === 2 && added ? { ...team, playerCount: 1 } : team,
+        team.id === 2 && added ? { ...team, playerCount: 1, handoverCode: null } : team,
       ),
     });
     const { sent, user } = open("/leagues/7/players", {
@@ -1287,7 +1519,7 @@ describe("the players page", () => {
     const everyone = "GET /api/v1/leagues/7/players?availability=all&sort=points&limit=50&offset=0";
     const full: League = {
       ...LEAGUE,
-      teams: LEAGUE.teams.map((team) => ({ ...team, playerCount: 2 })),
+      teams: LEAGUE.teams.map((team) => ({ ...team, playerCount: 2, handoverCode: null })),
     };
     const { user } = open("/leagues/7/players", {
       "GET /api/v1/me": () => Response.json(BEN),
@@ -1344,6 +1576,10 @@ describe("the players page", () => {
       "POST /api/v1/leagues/7/teams/2/players": () => Response.json({}, { status: 201 }),
     });
 
+    // Until she asks, the list adds to her own team like anyone's.
+    expect(await screen.findByRole("link", { name: "Bricklayers" })).toBeDefined();
+    expect(screen.queryByLabelText("Team to add players to")).toBeNull();
+    await actAsCommissioner(user, "Add players to any team");
     const teamChoice = await screen.findByLabelText("Team to add players to");
     expect((teamChoice as HTMLSelectElement).value).toBe("1");
     await user.selectOptions(teamChoice, "Airballs");
@@ -1565,7 +1801,7 @@ describe("a player's page", () => {
       "GET /api/v1/leagues/7": () =>
         Response.json({
           ...LEAGUE,
-          teams: LEAGUE.teams.map((team) => ({ ...team, playerCount: 2 })),
+          teams: LEAGUE.teams.map((team) => ({ ...team, playerCount: 2, handoverCode: null })),
         }),
     });
     const add = await screen.findByRole("button", { name: "Add him to Airballs" });
@@ -1593,6 +1829,7 @@ describe("a player's page", () => {
       "GET /api/v1/leagues/7/players?availability=available&sort=points&limit=50&offset=0&search=Sam+Fixture":
         () => Response.json({ players: [SAM], total: 1 }),
     });
+    await actAsCommissioner(user, "Add players to any team");
     // The list of players opens with him searched for.
     await user.click(
       await screen.findByRole("link", { name: "Add him to a team from the players list" }),
@@ -1785,8 +2022,13 @@ describe("a team's page", () => {
     expect(screen.queryByRole("link", { name: "Add players" })).toBeNull();
     cleanup();
 
-    open("/leagues/7/teams/2", answers(ANA, [SAM]));
+    // The commissioner sees what the member saw, until she asks for more.
+    const { user } = open("/leagues/7/teams/2", answers(ANA, [SAM]));
+    expect(await screen.findByText("Ben · 1 of 2 players")).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Drop Sam Fixture" })).toBeNull();
+    await actAsCommissioner(user, "Manage this team");
     expect(await screen.findByRole("button", { name: "Drop Sam Fixture" })).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Manage this team" })).toBeNull();
   });
 
   it("says so when the team has nobody yet", async () => {
@@ -2404,7 +2646,13 @@ describe("a league with a schedule", () => {
           hasSchedule: true,
           teams: [
             ...LEAGUE.teams,
-            { id: 3, name: "Cherry Pickers", owner: { id: cy.id, name: "Cy" }, playerCount: 0 },
+            {
+              id: 3,
+              name: "Cherry Pickers",
+              owner: { id: cy.id, name: "Cy" },
+              playerCount: 0,
+              handoverCode: null,
+            },
           ],
         }),
       "GET /api/v1/leagues/7/matchups/52": () => Response.json(MATCHUP),
@@ -2502,6 +2750,33 @@ describe("a league with a schedule", () => {
     await screen.findByRole("link", { name: /^Your matchup/ });
     expect(screen.queryByRole("button", { name: "Leave league" })).toBeNull();
     expect(screen.getByRole("button", { name: "Rename" })).toBeDefined();
+  });
+
+  it("says on the schedule page how the forecast has done, once a week it forecast has closed", async () => {
+    open("/leagues/7/schedule", {
+      ...answers(BEN),
+      "GET /api/v1/leagues/7/forecast/record": () =>
+        Response.json({
+          matchups: 9,
+          favorites: { matchups: 8, won: 6 },
+          bands: [
+            { from: 0.5, to: 0.6, matchups: 5, won: 3 },
+            { from: 0.9, to: 1, matchups: 3, won: 3 },
+          ],
+          scoreError: 21.4,
+        }),
+    });
+
+    const section = within(
+      (await screen.findByRole("heading", { name: "How the forecast has done" }))
+        .parentElement as HTMLElement,
+    );
+    expect(section.getByText(/its favorite has won 6 of 8\./)).toBeDefined();
+    expect(section.getByText(/has ended 21\.4 from the one forecast/)).toBeDefined();
+    const rows = within(section.getByRole("table", { name: "The forecast's favorites" }))
+      .getAllByRole("row")
+      .map((row) => row.textContent);
+    expect(rows).toEqual(["Chance it gaveMatchupsFavorite won", "50% to 60%53", "90% to 100%33"]);
   });
 
   it("lists every week on the schedule page, with results and what is to come", async () => {
@@ -2898,6 +3173,7 @@ describe("playoffs", () => {
         name: `Team ${index + 1}`,
         owner: { id: index === 0 ? ANA.id : `u-${index}`, name: `Owner ${index + 1}` },
         playerCount: 0,
+        handoverCode: null,
       })),
     };
     let made = false;
@@ -3207,7 +3483,11 @@ describe("the draft", () => {
         /1\. Bricklayers.*2\. Airballs/,
       ),
     );
+    // A league in its first season has no finish to order by.
+    expect(screen.queryByRole("button", { name: "Order by last season's finish" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Draw the order again" }));
+    expect(screen.queryByRole("button", { name: "Auto-pick for Airballs" })).toBeNull();
+    await actAsCommissioner(user, "Pick and set auto-pick for other teams");
     await user.click(screen.getByRole("button", { name: "Auto-pick for Airballs" }));
     expect(
       (await screen.findByRole("button", { name: "Auto-pick for Airballs" })).textContent,
@@ -3439,6 +3719,10 @@ describe("the draft", () => {
     });
 
     expect((await screen.findByRole("status")).textContent).toBe("Airballs is on the clock");
+    // It is not her pick, so there is nothing to press by mistake.
+    await screen.findByRole("link", { name: "Sam Fixture" });
+    expect(screen.queryByRole("button", { name: "Draft Sam Fixture for Airballs" })).toBeNull();
+    await actAsCommissioner(user, "Pick and set auto-pick for other teams");
     await user.click(await screen.findByRole("button", { name: "Draft Sam Fixture for Airballs" }));
     expect(asked).toEqual(["Draft Sam Fixture for Airballs?"]);
     expect(sent[0]?.body).toEqual({ playerId: 11, pick: 1 });
@@ -3874,6 +4158,7 @@ describe("trades", () => {
     reviewEndsAt: null,
     closedAt: null,
     reason: null,
+    counterTo: null,
     vetoes: null,
     can: NOTHING,
     ...changes,
@@ -3956,7 +4241,7 @@ describe("trades", () => {
     // Rosters hold two and Ana has two; the offer is two players for one.
     const league: League = {
       ...LEAGUE,
-      teams: LEAGUE.teams.map((team) => ({ ...team, playerCount: 2 })),
+      teams: LEAGUE.teams.map((team) => ({ ...team, playerCount: 2, handoverCode: null })),
     };
     const offer = tradeOf({
       from: { team: { id: 2, name: "Airballs" }, players: [KIT_T, RORY_T], picks: [], drops: [] },
@@ -4220,6 +4505,89 @@ describe("trades", () => {
     }
   });
 
+  it("answer an offer with another, which starts as the one made", async () => {
+    const offer = tradeOf({ can: { ...NOTHING, accept: true, decline: true } });
+    const mine = rosterOf(1, "Bricklayers", [
+      player(11, "Sam Fixture", { fantasyTeam: { id: 1, name: "Bricklayers" } }),
+    ]);
+    const theirs = rosterOf(2, "Airballs", [
+      player(13, "Kit Unreal", { fantasyTeam: { id: 2, name: "Airballs" } }),
+      player(12, "Rory Mock", { fantasyTeam: { id: 2, name: "Airballs" } }),
+    ]);
+    const airballs = { id: 2, name: "Airballs" };
+    const { sent, user } = open("/leagues/7/trades", {
+      ...answers(ANA, () => listOf([offer])),
+      "GET /api/v1/leagues/7/teams/1": () => Response.json(mine),
+      "GET /api/v1/leagues/7/teams/2": () => Response.json(theirs),
+      "GET /api/v1/leagues/7/picks": () =>
+        Response.json({
+          seasons: [
+            {
+              season: 2028,
+              rounds: 1,
+              picks: [{ round: 1, originalTeam: airballs, owner: airballs }],
+            },
+          ],
+        }),
+      "POST /api/v1/leagues/7/trades": () =>
+        Response.json(tradeOf({ id: 6, counterTo: 5 }), { status: 201 }),
+    });
+    await user.click(await screen.findByRole("link", { name: "Counter" }));
+    expect(await screen.findByRole("heading", { name: "Make a counter-offer" })).toBeDefined();
+    expect(screen.queryByRole("combobox", { name: "Trade with" })).toBeNull();
+    const give = within(await screen.findByRole("group", { name: "You give" }));
+    const get = within(screen.getByRole("group", { name: "Airballs gives" }));
+    // What they offered is ticked already.
+    expect(give.getByRole("checkbox", { name: /Sam Fixture/ })).toHaveProperty("checked", true);
+    expect(get.getByRole("checkbox", { name: /Kit Unreal/ })).toHaveProperty("checked", true);
+    expect(get.getByRole("checkbox", { name: /Rory Mock/ })).toHaveProperty("checked", false);
+    expect(screen.getByText(/Sending it declines the offer they made you\./)).toBeDefined();
+
+    // Ana would rather have Rory than Kit.
+    await user.click(get.getByRole("checkbox", { name: /Kit Unreal/ }));
+    await user.click(get.getByRole("checkbox", { name: /Rory Mock/ }));
+    await user.click(screen.getByRole("button", { name: "Send the counter-offer" }));
+    await waitFor(() => expect(address()).toBe("/leagues/7/trades"));
+    expect(sent).toEqual([
+      {
+        request: "POST /api/v1/leagues/7/trades",
+        body: {
+          toTeamId: 2,
+          give: { playerIds: [11], picks: [] },
+          get: { playerIds: [12], picks: [{ season: 2028, round: 1, originalTeamId: 2 }] },
+          dropPlayerIds: [],
+          counterTo: 5,
+        },
+      },
+    ]);
+    cleanup();
+
+    // The team that got it sees what it is.
+    open(
+      "/leagues/7/trades",
+      answers(ANA, () =>
+        listOf([
+          tradeOf({ id: 6, counterTo: 4, can: { ...NOTHING, accept: true, decline: true } }),
+        ]),
+      ),
+    );
+    expect(await screen.findByText("A counter-offer to you")).toBeDefined();
+  });
+
+  it("lets the commissioner choose what breaks a tie in the standings", async () => {
+    const { sent, user } = open("/leagues/7/settings", {
+      ...answers(ANA, () => listOf([])),
+      "PATCH /api/v1/leagues/7": () => Response.json({ ...LEAGUE, tiebreaker: "head_to_head" }),
+    });
+    const choice = await screen.findByRole("combobox", { name: "Standings tiebreaker" });
+    expect((choice as HTMLSelectElement).value).toBe("points");
+    await user.selectOptions(choice, "head_to_head");
+    expect(screen.getByText(/did better in their own games is ahead/)).toBeDefined();
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(address()).toBe("/leagues/7"));
+    expect(sent[0]?.body).toMatchObject({ tiebreaker: "head_to_head" });
+  });
+
   it("have their review set by the commissioner", async () => {
     const { sent, user } = open("/leagues/7/settings", {
       ...answers(ANA, () => listOf([])),
@@ -4236,6 +4604,29 @@ describe("trades", () => {
     await user.click(screen.getByRole("button", { name: "Save settings" }));
     await waitFor(() => expect(address()).toBe("/leagues/7"));
     expect(sent[0]?.body).toMatchObject({ tradeReview: "league", tradeReviewHours: 48 });
+  });
+
+  it("have a deadline the commissioner sets, which the trades page tells", async () => {
+    const { sent, user } = open("/leagues/7/settings", {
+      ...answers(ANA, () => listOf([])),
+      "PATCH /api/v1/leagues/7": () => Response.json({ ...LEAGUE, tradeDeadline: "2027-02-11" }),
+    });
+    const deadline = await screen.findByLabelText("Trade deadline");
+    expect((deadline as HTMLInputElement).value).toBe("");
+    await user.type(deadline, "2027-02-11");
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(address()).toBe("/leagues/7"));
+    expect(sent[0]?.body).toMatchObject({ tradeDeadline: "2027-02-11" });
+    cleanup();
+
+    open("/leagues/7/trades", {
+      ...answers(ANA, () => listOf([])),
+      "GET /api/v1/leagues/7/trades": () =>
+        Response.json({ ...NO_TRADES, myTeamId: 1, tradeDeadline: "2027-02-11" }),
+    });
+    expect(
+      await screen.findByText(/The last day to trade is Thu, Feb 11, Eastern time\./),
+    ).toBeTruthy();
   });
 });
 
@@ -4265,6 +4656,7 @@ describe("waivers", () => {
     type: "faab",
     freeAgents: "open",
     waiverDays: 2,
+    waiverHour: 8,
     faabBudget: 50,
     nextRunAt: "2026-12-08T13:00:00.000Z",
     myTeamId: 2,
@@ -4380,7 +4772,7 @@ describe("waivers", () => {
     let claims: WaiverClaim[] = [];
     const full: League = {
       ...BIDS,
-      teams: BIDS.teams.map((team) => ({ ...team, playerCount: 2 })),
+      teams: BIDS.teams.map((team) => ({ ...team, playerCount: 2, handoverCode: null })),
     };
     const { sent, user } = open("/leagues/7/players", {
       ...answers(BEN, full, () => waiversOf({ claims })),
@@ -4450,6 +4842,7 @@ describe("waivers", () => {
       [FREE_AGENTS]: () => Response.json({ players: [ON_WAIVERS], total: 1 }),
       "POST /api/v1/leagues/7/teams/2/players": () => Response.json({}, { status: 201 }),
     });
+    await actAsCommissioner(user, "Add players to any team");
     await user.click(await screen.findByRole("button", { name: "Add Sam Fixture" }));
     expect(sent[0]?.request).toBe("POST /api/v1/leagues/7/teams/2/players");
     // For her own team she claims like everyone else.
@@ -4540,6 +4933,55 @@ describe("waivers", () => {
     ]);
   });
 
+  it("let the commissioner move a team in the order and set its budget, in commissioner mode", async () => {
+    let waivers = waiversOf({ myTeamId: 1 });
+    const swapped = () =>
+      waiversOf({
+        myTeamId: 1,
+        teams: [
+          { team: { id: 2, name: "Airballs" }, priority: 1, faabLeft: 30 },
+          { team: { id: 1, name: "Bricklayers" }, priority: 2, faabLeft: 50 },
+        ],
+      });
+    const { sent, user } = open("/leagues/7/waivers", {
+      ...answers(ANA, BIDS, () => waivers),
+      "PUT /api/v1/leagues/7/waivers/order": () => {
+        waivers = swapped();
+        return Response.json(waivers);
+      },
+      "PUT /api/v1/leagues/7/waivers/teams/2/budget": () => Response.json(waivers),
+    });
+    const order = within(await screen.findByRole("region", { name: "Waiver order" }));
+    expect(order.queryByRole("button", { name: "Move Airballs up" })).toBeNull();
+    await actAsCommissioner(user, "Change the order or a budget");
+    expect(order.getByRole("button", { name: "Move Bricklayers up" })).toHaveProperty(
+      "disabled",
+      true,
+    );
+    await user.click(order.getByRole("button", { name: "Move Airballs up" }));
+    await waitFor(() =>
+      expect(order.getAllByRole("listitem")[0]?.textContent).toContain("Airballs"),
+    );
+    const left = order.getByRole("spinbutton", { name: "Dollars Airballs has left" });
+    await user.clear(left);
+    await user.type(left, "45");
+    await user.click(order.getAllByRole("button", { name: "Set" })[0] as HTMLElement);
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent).toEqual([
+      { request: "PUT /api/v1/leagues/7/waivers/order", body: { teamIds: [2, 1] } },
+      { request: "PUT /api/v1/leagues/7/waivers/teams/2/budget", body: { faabLeft: 45 } },
+    ]);
+    cleanup();
+
+    // Someone who is not the commissioner is offered nothing.
+    open(
+      "/leagues/7/waivers",
+      answers(BEN, BIDS, () => waiversOf()),
+    );
+    await screen.findByRole("region", { name: "Waiver order" });
+    expect(screen.queryByRole("button", { name: "Change the order or a budget" })).toBeNull();
+  });
+
   it("say so when the league has none, or when claims are closed", async () => {
     open(
       "/leagues/7/waivers",
@@ -4593,6 +5035,11 @@ describe("waivers", () => {
     const days = screen.getByRole("spinbutton", { name: "Days on waivers" });
     await user.clear(days);
     await user.type(days, "3");
+    const hour = screen.getByRole("spinbutton", { name: "Hour claims are settled" });
+    expect(screen.getByText(/Now 8 in the morning\./)).toBeDefined();
+    await user.clear(hour);
+    await user.type(hour, "21");
+    expect(screen.getByText(/Now 9 at night\./)).toBeDefined();
     await user.selectOptions(
       screen.getByRole("combobox", { name: "Other free agents are picked up" }),
       "claims",
@@ -4606,8 +5053,201 @@ describe("waivers", () => {
       waivers: "faab",
       freeAgents: "claims",
       waiverDays: 3,
+      waiverHour: 21,
       faabBudget: 50,
     });
+  });
+});
+
+describe("the API guide", () => {
+  it("is open to anyone, and gives its examples with this site's own address", async () => {
+    open("/guide", { "GET /api/v1/me": unauthenticated });
+    expect(await screen.findByRole("heading", { level: 1, name: "API guide" })).toBeDefined();
+    expect(screen.getByRole("heading", { name: "Signing in" })).toBeDefined();
+    expect(
+      screen.getByText(
+        `curl -N -H "Authorization: Bearer $TMM_TOKEN" ${window.location.origin}/api/v1/leagues/1/events`,
+      ),
+    ).toBeDefined();
+    expect(screen.getAllByRole("link", { name: "reference" })[0]?.getAttribute("href")).toBe(
+      "/reference",
+    );
+  });
+});
+
+describe("the API reference", () => {
+  const DOCUMENT = {
+    paths: {
+      "/api/v1/leagues": {
+        get: {
+          tags: ["leagues"],
+          summary: "Your leagues",
+          security: [{ token: [] }],
+          responses: {
+            200: {
+              description: "The leagues you have a team in.",
+              content: {
+                "application/json": {
+                  schema: { type: "array", items: { $ref: "#/components/schemas/LeagueSummary" } },
+                },
+              },
+            },
+          },
+        },
+        post: {
+          tags: ["leagues"],
+          summary: "Make a league",
+          security: [{ token: [] }],
+          requestBody: {
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  required: ["name"],
+                  properties: {
+                    name: { type: "string" },
+                    waivers: { enum: ["none", "rolling"] },
+                    keepers: { type: ["integer", "null"] },
+                    review: {
+                      allOf: [{ $ref: "#/components/schemas/Review" }, { nullable: true }],
+                    },
+                  },
+                },
+              },
+            },
+          },
+          responses: { 201: { description: "The league." } },
+        },
+      },
+      "/api/v1/health": {
+        get: { tags: ["server"], summary: "Whether the server is up", responses: {} },
+      },
+    },
+    components: {
+      schemas: {
+        LeagueSummary: {
+          type: "object",
+          required: ["id"],
+          properties: { id: { type: "integer" } },
+        },
+      },
+    },
+  };
+
+  it("lists what the server offers, by section, and can be searched", async () => {
+    const { user } = open("/reference", {
+      "GET /api/v1/me": unauthenticated,
+      "GET /api/openapi.json": () => Response.json(DOCUMENT),
+    });
+    expect(await screen.findByRole("heading", { level: 1, name: "API reference" })).toBeDefined();
+    const leagues = within(screen.getByRole("region", { name: "leagues" }));
+    expect(leagues.getByText("GET /api/v1/leagues")).toBeDefined();
+    expect(leagues.getByText("LeagueSummary[]")).toBeDefined();
+    expect(leagues.getByText(/name: string;/).textContent).toBe(
+      '{\n  name: string;\n  waivers?: "none" | "rolling";\n  keepers?: number | null;\n  review?: Review | null;\n}',
+    );
+    expect(leagues.getAllByText("Needs a token, or a signed-in browser.")).toHaveLength(2);
+    expect(
+      within(screen.getByRole("region", { name: "server" })).getByText("Open to anyone."),
+    ).toBeDefined();
+    expect(screen.getByRole("region", { name: "Shapes" })).toBeDefined();
+
+    await user.type(screen.getByRole("searchbox", { name: "Find an endpoint" }), "health");
+    expect(screen.queryByRole("region", { name: "leagues" })).toBeNull();
+    expect(screen.getByText("GET /api/v1/health")).toBeDefined();
+    expect(screen.queryByRole("region", { name: "Shapes" })).toBeNull();
+  });
+});
+
+describe("a league's history", () => {
+  const owned = (id: number, name: string, owner: string) => ({
+    id,
+    name,
+    owner: { id: `u${id}`, name: owner },
+  });
+  const HISTORY: LeagueHistory = {
+    seasons: [
+      { leagueId: 7, season: 2027, over: false, teams: [] },
+      {
+        leagueId: 3,
+        season: 2026,
+        over: true,
+        teams: [
+          {
+            place: 1,
+            champion: true,
+            team: owned(31, "Airballs", "Ben"),
+            wins: 5,
+            losses: 2,
+            ties: 0,
+            pointsFor: 812.5,
+          },
+          {
+            place: 2,
+            champion: false,
+            team: owned(32, "Bricklayers", "Ana"),
+            wins: 6,
+            losses: 1,
+            ties: 0,
+            pointsFor: 790,
+          },
+        ],
+      },
+    ],
+    owners: [
+      {
+        owner: { id: "u31", name: "Ben" },
+        seasons: 1,
+        championships: 1,
+        wins: 5,
+        losses: 2,
+        ties: 0,
+        pointsFor: 812.5,
+      },
+      {
+        owner: { id: "u32", name: "Ana" },
+        seasons: 1,
+        championships: 0,
+        wins: 6,
+        losses: 1,
+        ties: 0,
+        pointsFor: 790,
+      },
+    ],
+    bestWeek: {
+      season: 2026,
+      week: "2025-12-01",
+      team: owned(31, "Airballs", "Ben"),
+      points: 201.5,
+    },
+  };
+
+  it("names each season's champion and adds up what everyone has done", async () => {
+    const { user } = open("/leagues/7", {
+      "GET /api/v1/me": () => Response.json(ANA),
+      "GET /api/v1/leagues/7": () => Response.json(LEAGUE),
+      "GET /api/v1/leagues/7/history": () => Response.json(HISTORY),
+    });
+    await user.click(await screen.findByRole("link", { name: "History" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "History" })).toBeDefined();
+    const all = within(screen.getByRole("table", { name: "All time" }));
+    expect(all.getAllByRole("row").map((row) => row.textContent)).toEqual([
+      "OwnerSeasonsTitlesW-L-TPF",
+      "Ben115-2-0812.5",
+      "Ana106-1-0790.0",
+    ]);
+    expect(screen.getByText(/The most anyone has scored in a week is/).textContent).toContain(
+      "201.5, by Airballs (Ben) in the week of Dec 1 – Dec 7, 2025-26.",
+    );
+    const last = within(screen.getByRole("region", { name: "2025-26 season" }));
+    expect(last.getByText("Champion: Airballs")).toBeDefined();
+    // Ana had no team in that season's league as far as the app knows, so it is not a link.
+    expect(last.queryByRole("link", { name: "2025-26 season" })).toBeNull();
+    const now = within(screen.getByRole("region", { name: "2026-27 season" }));
+    expect(now.getByText("No week of it has been played.")).toBeDefined();
+    expect(now.getByRole("link", { name: "2026-27 season" }).getAttribute("href")).toBe(
+      "/leagues/7",
+    );
   });
 });
 
@@ -4816,7 +5456,14 @@ describe("the league feed", () => {
     const mine: FeedItem = {
       ...POSTED,
       id: 9,
-      post: { author: { id: ANA.id, name: "Ana", team: null }, body: "Trade me", canRemove: true },
+      post: {
+        author: { id: ANA.id, name: "Ana", team: null },
+        body: "Trade me",
+        mentions: [],
+        editedAt: null,
+        canRemove: true,
+        canEdit: true,
+      },
     };
     const { sent, user } = open("/leagues/7", {
       ...base,
@@ -4854,6 +5501,9 @@ describe("the league feed", () => {
     });
     const confirm = vi.fn(() => false);
     vi.stubGlobal("confirm", confirm);
+    await screen.findByText("Ben");
+    expect(screen.queryByRole("button", { name: "Remove the post by Ben" })).toBeNull();
+    await actAsCommissioner(user, "Turn on commissioner mode");
     const remove = await screen.findByRole("button", { name: "Remove the post by Ben" });
     await user.click(remove);
     expect(removed).toBe(0);
@@ -4912,6 +5562,94 @@ describe("the league feed", () => {
     expect(box).toHaveProperty("value", "");
     // Only her own comment is hers to remove.
     expect(screen.getAllByRole("button", { name: /^Remove the comment/ })).toHaveLength(1);
+  });
+
+  it("lets whoever wrote a post or a comment change it, and says it was changed", async () => {
+    const hers = commentBy(1, ANA, "Regret this", { canRemove: true, canEdit: true });
+    const mine: FeedItem = {
+      ...POSTED,
+      post: {
+        author: { id: ANA.id, name: "Ana", team: null },
+        body: "Trade me",
+        mentions: [],
+        editedAt: null,
+        canRemove: true,
+        canEdit: true,
+      },
+      commentCount: 2,
+      comments: [hers, commentBy(2, BEN, "No")],
+    };
+    const edited = "2026-12-05T21:00:00.000Z";
+    const { sent, user } = open("/leagues/7", {
+      ...base,
+      "GET /api/v1/leagues/7/feed": () => Response.json(feedOf([mine])),
+      "PATCH /api/v1/leagues/7/feed/items/3": () =>
+        Response.json({
+          ...mine,
+          post: { ...mine.post, body: "Trade with me", editedAt: edited },
+        }),
+      "PATCH /api/v1/leagues/7/feed/comments/1": () =>
+        Response.json({
+          ...mine,
+          comments: [{ ...hers, body: "Stand by this", editedAt: edited }, mine.comments[1]],
+        }),
+    });
+
+    // Only her own words have the button.
+    await user.click(await screen.findByRole("button", { name: "Edit your post" }));
+    expect(screen.getAllByRole("button", { name: /^Edit your/ })).toHaveLength(1);
+    const box = screen.getByRole("textbox", { name: "Change your post" });
+    expect(box).toHaveProperty("value", "Trade me");
+    await user.clear(box);
+    await user.type(box, "Trade with me");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Trade with me")).toBeDefined();
+    expect(screen.getByText("(edited)")).toBeDefined();
+    expect(sent[0]?.body).toEqual({ body: "Trade with me" });
+
+    // Saving a comment as it was asks the server nothing.
+    await user.click(screen.getByRole("button", { name: "Edit your comment" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(screen.queryByRole("textbox", { name: "Change your comment" })).toBeNull();
+    expect(sent).toHaveLength(1);
+
+    await user.click(screen.getByRole("button", { name: "Edit your comment" }));
+    const comment = screen.getByRole("textbox", { name: "Change your comment" });
+    await user.clear(comment);
+    await user.type(comment, "Stand by this");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Stand by this")).toBeDefined();
+    expect(sent[1]?.body).toEqual({ body: "Stand by this" });
+  });
+
+  it("answers a comment, and shows who a comment answers and who is mentioned", async () => {
+    const his = commentBy(1, BEN, "Anyone?");
+    const inFeed: FeedItem = { ...POSTED, commentCount: 1, comments: [his] };
+    const body = "Yes @Ben, me";
+    const hers = commentBy(2, ANA, body, {
+      replyTo: { id: 1, author: { id: BEN.id, name: "Ben" } },
+      mentions: [{ start: 4, end: 8, id: BEN.id, name: "Ben" }],
+    });
+    const { sent, user } = open("/leagues/7", {
+      ...base,
+      "GET /api/v1/leagues/7/feed": () => Response.json(feedOf([inFeed])),
+      "POST /api/v1/leagues/7/feed/items/3/comments": () =>
+        Response.json({ ...inFeed, commentCount: 2, comments: [his, hers] }, { status: 201 }),
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Reply to the comment by Ben" }));
+    expect(screen.getByText(/Replying to Ben/)).toBeDefined();
+    // Changing her mind makes it a plain comment again.
+    await user.click(screen.getByRole("button", { name: "Stop replying" }));
+    expect(screen.queryByText(/Replying to Ben/)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Reply to the comment by Ben" }));
+
+    await user.type(screen.getByRole("textbox", { name: "Comment on the post by Ben" }), body);
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect((await screen.findByText("@Ben")).className).toBe("mention");
+    expect(sent[0]?.body).toEqual({ body, replyTo: 1 });
+    expect(screen.getByText(/to Ben ·/)).toBeDefined();
+    expect(screen.queryByText(/Replying to Ben/)).toBeNull();
   });
 
   it("removes a comment for whoever may", async () => {
@@ -5445,7 +6183,7 @@ describe("what is around every page", () => {
     expect(foot.getByRole("link", { name: "Source" }).getAttribute("href")).toBe(
       "https://github.com/Melon-Collie/tmmaculate",
     );
-    expect(foot.getByRole("link", { name: "API" }).getAttribute("href")).toBe("/api/openapi.json");
+    expect(foot.getByRole("link", { name: "API" }).getAttribute("href")).toBe("/reference");
   });
 });
 

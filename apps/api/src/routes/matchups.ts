@@ -207,6 +207,41 @@ const StandingsSchema = z
 
 const chance = z.number().min(0).max(1);
 
+const counted = {
+  matchups: z.number().int(),
+  won: z.number().int().openapi({ description: "How many of them the favorite won." }),
+};
+
+const ForecastRecordSchema = z
+  .object({
+    matchups: z.number().int().openapi({
+      description: "The closed matchups whose forecast was written down when their week began.",
+    }),
+    favorites: z.object(counted).openapi({
+      description:
+        "Of those, the ones with a favorite and a winner: an even forecast and a tie are left out.",
+    }),
+    bands: z
+      .array(
+        z.object({
+          from: z
+            .number()
+            .openapi({ description: "The favorite's chance, from this.", example: 0.6 }),
+          to: z.number().openapi({ description: "Up to this.", example: 0.7 }),
+          ...counted,
+        }),
+      )
+      .openapi({
+        description:
+          "The same by how sure the forecast was of its favorite. Bands with no matchups are left out.",
+      }),
+    scoreError: z.number().nullable().openapi({
+      description:
+        "How far a team's score ended from the one forecast, on average, in points. Null with no matchups.",
+    }),
+  })
+  .openapi("ForecastRecord");
+
 const ForecastSchema = z
   .object({
     week: z.string().openapi({
@@ -235,6 +270,62 @@ const ForecastSchema = z
       .openapi({ description: "The week's matchups. Empty when the week has none." }),
   })
   .openapi("WeekForecast");
+
+const OwnedTeam = z.object({
+  id: z.number().int(),
+  name: z.string(),
+  owner: z.object({ id: z.string(), name: z.string() }),
+});
+
+const HistorySchema = z
+  .object({
+    seasons: z.array(
+      z.object({
+        leagueId: z.number().int(),
+        season: z.number().int().openapi({ example: 2027 }),
+        over: z.boolean().openapi({
+          description:
+            "Whether the next season has started, so that this one can no longer change.",
+        }),
+        teams: z
+          .array(
+            z.object({
+              place: z.number().int(),
+              champion: z.boolean(),
+              team: OwnedTeam,
+              wins: z.number().int(),
+              losses: z.number().int(),
+              ties: z.number().int(),
+              pointsFor: z.number(),
+            }),
+          )
+          .openapi({ description: "From first to last. Empty when no week of it has closed." }),
+      }),
+    ),
+    owners: z
+      .array(
+        z.object({
+          owner: z.object({ id: z.string(), name: z.string() }),
+          seasons: z.number().int(),
+          championships: z.number().int(),
+          wins: z.number().int(),
+          losses: z.number().int(),
+          ties: z.number().int(),
+          pointsFor: z.number(),
+        }),
+      )
+      .openapi({ description: "Most titles first, then most games won." }),
+    bestWeek: z
+      .object({
+        season: z.number().int(),
+        week: z.string().openapi({ format: "date" }),
+        team: OwnedTeam,
+        points: z.number(),
+      })
+      .nullable()
+      .openapi({ description: "The most a team has scored in one week." }),
+  })
+  .openapi("LeagueHistory");
 
 export function registerMatchupRoutes(
   app: OpenAPIHono<AppEnv>,
@@ -394,6 +485,27 @@ export function registerMatchupRoutes(
   app.openapi(
     createRoute({
       method: "get",
+      path: "/api/v1/leagues/{leagueId}/forecast/record",
+      tags: ["matchups"],
+      summary: "How the forecast has done",
+      description:
+        "When a week begins, before a game of it is played, the forecast of every matchup is written down. This holds those against how the weeks ended: how often the side it favored won, the same by how sure it was, and how far the scores ended from the ones forecast. A week whose start nobody was there for (a server that was off) has no forecast written down and is left out, as is the week a schedule is made in.",
+      security: signedIn,
+      middleware: [requireUser] as const,
+      request: { params: z.object({ leagueId }) },
+      responses: {
+        200: { description: "The record.", content: json(ForecastRecordSchema) },
+        401: unauthenticated,
+        404: noLeague,
+      },
+    }),
+    async (c) =>
+      c.json(await matchups.forecastRecord(c.get("user"), c.req.valid("param").leagueId), 200),
+  );
+
+  app.openapi(
+    createRoute({
+      method: "get",
       path: "/api/v1/leagues/{leagueId}/standings",
       tags: ["matchups"],
       summary: "The standings",
@@ -410,5 +522,25 @@ export function registerMatchupRoutes(
     }),
     async (c) =>
       c.json(await matchups.standings(c.get("user"), c.req.valid("param").leagueId), 200),
+  );
+
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/api/v1/leagues/{leagueId}/history",
+      tags: ["matchups"],
+      summary: "The league over all of its seasons",
+      description:
+        "How each season of the league ended, the one being played included as it stands; what each person has done over all of them; and the most a team has scored in a week. A season's places come from its playoffs first (the final, the game for third place, then how far a team got) and its regular season table after that. Any season of the league gives the same answer.",
+      security: signedIn,
+      middleware: [requireUser] as const,
+      request: { params: z.object({ leagueId }) },
+      responses: {
+        200: { description: "The seasons, newest first.", content: json(HistorySchema) },
+        401: unauthenticated,
+        404: noLeague,
+      },
+    }),
+    async (c) => c.json(await matchups.history(c.get("user"), c.req.valid("param").leagueId), 200),
   );
 }

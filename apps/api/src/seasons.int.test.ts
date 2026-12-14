@@ -9,6 +9,7 @@ import type {
   Draft,
   League,
   LeagueDraft,
+  LeagueHistory,
   LeagueSummary,
   PlayerDetail,
   TeamRoster,
@@ -25,6 +26,7 @@ import { createLeagueService } from "./leagues/service.ts";
 import { createTradeService } from "./leagues/trades.ts";
 import { createWaiverService } from "./leagues/waivers.ts";
 import { createLiveService } from "./live/index.ts";
+import { createEmailSettingsService } from "./notices/settings.ts";
 import { MIGRATIONS_DIR } from "./paths.ts";
 import { TEST_ORIGIN, testBrowser } from "./testing.ts";
 import { createTokenService } from "./tokens.ts";
@@ -61,6 +63,7 @@ const app = createApp({
   waivers: createWaiverService(db, now),
   feed: createFeedService(db, now),
   tokens: createTokenService(db, now),
+  emails: createEmailSettingsService(db),
   live: createLiveService(db),
 });
 
@@ -678,5 +681,64 @@ describe("a draft with keepers", () => {
       "Ed Forward",
     ]);
     expect(namesOf(await rosterOf(ana, league.id, teamIds[2]))).toEqual(["Cy Center"]);
+  });
+});
+
+describe("the draft order from last season", () => {
+  it("is the reverse of how it ended, with a new team after the rest", async () => {
+    const { ana, ben, league, base } = await made();
+    await draftOf(ana.put(`${base}/draft`, {}));
+    const none = await ana.put(`${base}/draft/order`, { by: "last_season" });
+    expect(none.status).toBe(409);
+    expect((await errorOf(none)).message).toBe(
+      "There is no last season to go by: this league has none, or no week of it was played.",
+    );
+    expect((await ana.delete(`${base}/draft`)).status).toBe(200);
+
+    // Nobody scores, so every game is level: the table goes by name, and
+    // the final between Ana and Ben goes to Ana as the better seed.
+    const scheduled = await ana.post(`${base}/schedule`, {
+      firstWeek: "2026-11-30",
+      weeks: 2,
+      playoffTeams: 2,
+    });
+    expect(scheduled.status).toBe(201);
+    at("2026-12-21T17:00:00Z");
+    const next = await nextSeason(ana, league.id);
+    const dee = await signedUp("Dee");
+    const joined = await dee.post(`/api/v1/invites/${next.league.inviteCode}/join`, {
+      teamName: "Team Dee",
+    });
+    expect(joined.status).toBe(201);
+
+    await draftOf(ana.put(`${next.base}/draft`, {}));
+    expect((await ben.put(`${next.base}/draft/order`, { by: "last_season" })).status).toBe(403);
+    const ordered = await draftOf(ana.put(`${next.base}/draft/order`, { by: "last_season" }));
+    expect(ordered.teams.map((entry) => entry.team.name)).toEqual([
+      "Team Cat",
+      "Team Ben",
+      "Team Ana",
+      "Team Dee",
+    ]);
+
+    // The league's history has both seasons, asked of either.
+    for (const from of [base, next.base]) {
+      const history = (await (await ana.get(`${from}/history`)).json()) as LeagueHistory;
+      expect(history.seasons.map((one) => [one.season, one.over, one.teams.length])).toEqual([
+        [2028, false, 0],
+        [2027, true, 3],
+      ]);
+      expect(
+        history.seasons[1]?.teams.map((row) => `${row.place} ${row.team.name} ${row.champion}`),
+      ).toEqual(["1 Team Ana true", "2 Team Ben false", "3 Team Cat false"]);
+      expect(
+        history.owners.map((row) => `${row.owner.name} ${row.seasons} ${row.championships}`).sort(),
+      ).toEqual(["Ana 1 1", "Ben 1 0", "Cat 1 0"]);
+      expect(history.owners[0]?.owner.name).toBe("Ana");
+      expect(history.bestWeek).toBeNull();
+    }
+    // Dee was not in the first season, and can read of it all the same.
+    expect((await dee.get(`${next.base}/history`)).status).toBe(200);
+    expect((await dee.get(`${base}/history`)).status).toBe(404);
   });
 });

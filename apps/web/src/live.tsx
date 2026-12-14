@@ -6,6 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useState } from "react";
 import { Outlet, useParams } from "react-router";
 import { api, type LiveEvent } from "./api.ts";
+import { CommissionerBar } from "./commissioner.tsx";
 import { LeagueTabs } from "./tabs.tsx";
 
 /**
@@ -138,6 +139,7 @@ export function LeagueLive() {
   return (
     <LiveContext value={live}>
       <LeagueTabs leagueId={leagueId} />
+      <CommissionerBar leagueId={leagueId} />
       <Outlet />
     </LiveContext>
   );

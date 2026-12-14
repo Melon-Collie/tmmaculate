@@ -7,7 +7,7 @@ import { createApp } from "./app.ts";
 import { createAuth, resolveAuthSecret } from "./auth.ts";
 import type { ApiToken, League, LeagueFeed, Me, NewApiToken, TokenAccess } from "./contract.ts";
 import { createDb } from "./db/client.ts";
-import { instanceSecrets, leagues, users } from "./db/schema.ts";
+import { fantasyTeams, instanceSecrets, leagues, users } from "./db/schema.ts";
 import type { EmailMessage } from "./email/mailer.ts";
 import { loadEnv } from "./env.ts";
 import type { ApiError } from "./http.ts";
@@ -21,6 +21,7 @@ import { createLeagueService } from "./leagues/service.ts";
 import { createTradeService } from "./leagues/trades.ts";
 import { createWaiverService } from "./leagues/waivers.ts";
 import { createLiveService } from "./live/index.ts";
+import { createEmailSettingsService } from "./notices/settings.ts";
 import { MIGRATIONS_DIR } from "./paths.ts";
 import { TEST_ORIGIN, testBrowser } from "./testing.ts";
 import { createTokenService } from "./tokens.ts";
@@ -55,6 +56,7 @@ const deps = {
   waivers: createWaiverService(db),
   feed: createFeedService(db),
   tokens: createTokenService(db),
+  emails: createEmailSettingsService(db),
   live: createLiveService(db),
 };
 const app = createApp(deps);
@@ -81,6 +83,7 @@ const appWithoutEmail = createApp({
   waivers: createWaiverService(db),
   feed: createFeedService(db),
   tokens: createTokenService(db),
+  emails: createEmailSettingsService(db),
   live: createLiveService(db),
 });
 
@@ -108,6 +111,7 @@ const appByInvite = createApp({
   waivers: createWaiverService(db),
   feed: createFeedService(db),
   tokens: createTokenService(db),
+  emails: createEmailSettingsService(db),
   live: createLiveService(db),
 });
 
@@ -520,6 +524,72 @@ describe("changing your password while signed in", () => {
   });
 });
 
+describe("changing your email address", () => {
+  const change = (user: Browser, newEmail: string, password = PASSWORD) =>
+    user.post("/api/auth/change-email", { newEmail, password });
+  const emailOf = async (user: Browser) =>
+    ((await (await user.get("/api/v1/me")).json()) as { email: string; emailVerified: boolean })
+      .email;
+
+  it("needs the password, and someone signed in", async () => {
+    const ana = await signedUp("Ana");
+    const wrong = await change(ana, "new@example.com", "not my password");
+    expect(wrong.status).toBe(400);
+    expect(await wrong.json()).toMatchObject({ code: "INVALID_PASSWORD" });
+    expect((await ana.post("/api/auth/change-email", { newEmail: "new@example.com" })).status).toBe(
+      400,
+    );
+    expect((await change(browser(), "new@example.com")).status).toBe(401);
+    expect(await emailOf(ana)).toBe("ana@example.com");
+  });
+
+  it("changes a confirmed address when the link sent to the new one is opened", async () => {
+    const ana = await signedUp("Ana");
+    await ana.get(`/api/auth/verify-email?token=${linkIn(sent.at(-1)).token}`);
+    sent.length = 0;
+
+    expect((await change(ana, "new@example.com")).status).toBe(200);
+    expect(sent.map((email) => email.to)).toEqual(["new@example.com"]);
+    // Nothing has changed until the new inbox is shown to be hers.
+    expect(await emailOf(ana)).toBe("ana@example.com");
+
+    expect(
+      (await ana.get(`/api/auth/verify-email?token=${linkIn(sent.at(-1)).token}`)).status,
+    ).toBe(200);
+    expect(await (await ana.get("/api/v1/me")).json()).toMatchObject({
+      email: "new@example.com",
+      emailVerified: true,
+    });
+    // She signs in with the new address from now on.
+    const again = browser();
+    expect(
+      (
+        await again.post("/api/auth/sign-in/email", {
+          email: "new@example.com",
+          password: PASSWORD,
+        })
+      ).status,
+    ).toBe(200);
+  });
+
+  it("changes an address nobody confirmed at once, and asks to confirm the new one", async () => {
+    const ana = await signedUp("Ana");
+    sent.length = 0;
+    expect((await change(ana, "new@example.com")).status).toBe(200);
+    expect(await emailOf(ana)).toBe("new@example.com");
+    expect(sent.map((email) => email.to)).toEqual(["new@example.com"]);
+  });
+
+  it("does not take an address another account has, and does not say so", async () => {
+    const ana = await signedUp("Ana");
+    await signedUp("Ben");
+    sent.length = 0;
+    expect((await change(ana, "ben@example.com")).status).toBe(200);
+    expect(sent).toEqual([]);
+    expect(await emailOf(ana)).toBe("ana@example.com");
+  });
+});
+
 describe("an installation with no mail server", () => {
   it("says so, sends nothing, and cannot reset passwords", async () => {
     const instance = async (target: typeof app) =>
@@ -613,6 +683,25 @@ describe("an installation where sign-up is by invitation", () => {
     expect((await signUp("Ben", league.inviteCode)).status).toBe(200);
 
     expect(await accounts()).toBe(2);
+  });
+
+  it("lets in someone who signs up from a link that hands them a team", async () => {
+    const ana = browser(appByInvite);
+    await ana.post("/api/auth/sign-up/email", {
+      name: "Ana",
+      email: "ana@example.com",
+      password: PASSWORD,
+    });
+    const league = await leagueOf({ ...ana, id: "" });
+    expect((await signUp("Ben", league.inviteCode)).status).toBe(200);
+    const [team] = await db
+      .update(fantasyTeams)
+      .set({ handoverCode: "take-this-team" })
+      .where(eq(fantasyTeams.leagueId, league.id))
+      .returning({ id: fantasyTeams.id });
+    expect(team).toBeDefined();
+
+    expect((await signUp("Cy", "take-this-team")).status).toBe(200);
   });
 
   it("still holds a name to the rule before it looks at the invite", async () => {
@@ -925,6 +1014,83 @@ describe("running a league", () => {
     expect(after.teams.map((t) => t.owner.name)).toEqual(["Ana"]);
   });
 
+  it("hands the league to another member, who then runs it", async () => {
+    const ana = await signedUp("Ana");
+    const league = await leagueOf(ana);
+    const ben = await joined("Ben", league);
+    const cy = await signedUp("Cy");
+    const path = `/api/v1/leagues/${league.id}`;
+
+    expect((await ben.put(`${path}/commissioner`, { userId: ben.id })).status).toBe(403);
+    // Someone with no team in the league cannot run it.
+    expect(await errorCode(await ana.put(`${path}/commissioner`, { userId: cy.id }))).toBe(
+      "conflict",
+    );
+
+    const handed = await ana.put(`${path}/commissioner`, { userId: ben.id });
+    expect(handed.status).toBe(200);
+    expect(((await handed.json()) as League).commissionerId).toBe(ben.id);
+    // Ana is a member like any other now, and Ben has the settings.
+    expect((await ana.patch(path, { name: "Mine again" })).status).toBe(403);
+    expect((await ben.patch(path, { name: "Ben's league" })).status).toBe(200);
+    // So she can leave, which a commissioner cannot.
+    expect((await ana.delete(`${path}/teams/${league.teams[0]?.id}`)).status).toBe(204);
+  });
+
+  it("hands a team to a new owner by a link that works once", async () => {
+    const ana = await signedUp("Ana");
+    const league = await leagueOf(ana);
+    const ben = await joined("Ben", league, "Airballs");
+    const cy = await signedUp("Cy");
+    const dee = await signedUp("Dee");
+    const path = `/api/v1/leagues/${league.id}`;
+    const handover = `${path}/teams/${ben.teamId}/handover`;
+    const codeOf = (body: League) =>
+      body.teams.find((team) => team.id === ben.teamId)?.handoverCode ?? null;
+
+    expect((await ben.post(handover)).status).toBe(403);
+    // Her own team goes with the league, not by a link.
+    expect(await errorCode(await ana.post(`${path}/teams/${league.teams[0]?.id}/handover`))).toBe(
+      "conflict",
+    );
+
+    const first = codeOf((await (await ana.post(handover)).json()) as League);
+    const code = codeOf((await (await ana.post(handover)).json()) as League);
+    expect(code).not.toBeNull();
+    expect(code).not.toBe(first);
+    // Only the commissioner sees it.
+    expect(codeOf((await (await ben.get(path)).json()) as League)).toBeNull();
+    // A new link replaced the first.
+    expect((await cy.get(`/api/v1/handovers/${first}`)).status).toBe(404);
+
+    expect(await (await app.request(`/api/v1/handovers/${code}`)).json()).toEqual({
+      leagueId: league.id,
+      leagueName: "Friday Night Hoops",
+      team: { id: ben.teamId, name: "Airballs" },
+      ownerName: "Ben",
+      isMember: false,
+    });
+    // Someone who has a team in the league cannot take a second.
+    expect(await errorCode(await ana.post(`/api/v1/handovers/${code}/accept`))).toBe("conflict");
+
+    const taken = await cy.post(`/api/v1/handovers/${code}/accept`);
+    expect(taken.status).toBe(200);
+    const after = (await taken.json()) as League;
+    expect(after.teams.map((team) => [team.name, team.owner.name])).toEqual([
+      ["Bricklayers", "Ana"],
+      ["Airballs", "Cy"],
+    ]);
+    // The team is the same team; Ben is out, and the link is spent.
+    expect(after.teams[1]?.id).toBe(ben.teamId);
+    expect((await ben.get(path)).status).toBe(404);
+    expect((await dee.post(`/api/v1/handovers/${code}/accept`)).status).toBe(404);
+
+    // A link that was taken back leads nowhere.
+    const again = codeOf((await (await ana.post(handover)).json()) as League);
+    expect(codeOf((await (await ana.delete(handover)).json()) as League)).toBeNull();
+    expect((await dee.post(`/api/v1/handovers/${again}/accept`)).status).toBe(404);
+  });
+
   it("lets only the commissioner delete the league", async () => {
     const ana = await signedUp("Ana");
     const league = await leagueOf(ana);
@@ -1060,11 +1226,69 @@ describe("API tokens", () => {
     expect((await ana.post("/api/v1/me/tokens", { name: "Bot", access: "all" })).status).toBe(400);
   });
 
+  it("can be made for one league, and then reach nothing outside it", async () => {
+    const ana = await signedUp("Ana");
+    const ben = await signedUp("Ben");
+    const league = await leagueOf(ana);
+    const other = await leagueOf(ana, { name: "Another" });
+    const later = await leagueOf(ana, { name: "Next year" });
+    const bens = await leagueOf(ben);
+    const path = (id: number) => `/api/v1/leagues/${id}`;
+
+    // Only for a league its owner is in.
+    const refused = await ana.post("/api/v1/me/tokens", {
+      name: "Bot",
+      access: "write",
+      leagueId: bens.id,
+    });
+    expect(refused.status).toBe(404);
+
+    const res = await ana.post("/api/v1/me/tokens", {
+      name: "Bot",
+      access: "write",
+      leagueId: league.id,
+    });
+    expect(res.status).toBe(201);
+    const token = (await res.json()) as NewApiToken;
+    expect(token.league).toEqual({ id: league.id, name: "Friday Night Hoops" });
+    expect(await listed(ana)).toMatchObject([{ league: { id: league.id } }]);
+    expect((await made(ana, "Everywhere", "read")).league).toBeNull();
+
+    const bot = script(token.token);
+    expect((await bot.get(path(league.id))).status).toBe(200);
+    expect((await bot.get(`${path(league.id)}/feed`)).status).toBe(200);
+    expect((await bot.post(`${path(league.id)}/feed/posts`, { body: "Hello" })).status).toBe(201);
+    expect((await bot.get("/api/v1/me")).status).toBe(200);
+    for (const outside of [
+      await bot.get(path(other.id)),
+      await bot.get(`${path(other.id)}/feed`),
+      await bot.get("/api/v1/leagues"),
+      await bot.post("/api/v1/leagues", { name: "Mine", teamName: "Bots" }),
+      await bot.get("/api/v1/me/emails"),
+    ]) {
+      expect(outside.status).toBe(403);
+      expect(await errorCode(outside)).toBe("forbidden");
+    }
+
+    // The league's other seasons are the same league.
+    expect((await bot.get(path(later.id))).status).toBe(403);
+    await db.execute(
+      sql`update leagues set previous_league_id = ${league.id} where id = ${later.id}`,
+    );
+    expect((await bot.get(path(later.id))).status).toBe(200);
+
+    // It goes with the league.
+    expect((await ana.delete(path(later.id))).status).toBe(204);
+    expect((await ana.delete(path(league.id))).status).toBe(204);
+    expect((await bot.get("/api/v1/me")).status).toBe(401);
+  });
+
   it("go when the account does, and are slowed down after 120 requests in a minute", async () => {
     let clock = new Date("2026-12-07T12:00:00Z");
     const timed = createApp({
       ...deps,
       tokens: createTokenService(db, () => clock),
+      emails: createEmailSettingsService(db),
     });
     const ana = await signedUp("Ana");
     const token = await made(ana, "Bot", "read");

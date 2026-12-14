@@ -1651,6 +1651,29 @@ label.check input {
   padding-left: 1.5rem;
 }
 
+/* The commissioner's hand on a team's place in the order and its budget. */
+.order-controls,
+.order-controls form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.5rem;
+}
+
+.order-controls {
+  margin: 0.25rem 0 0.5rem;
+}
+
+.order-controls label {
+  display: grid;
+  gap: 0.15rem;
+  font-size: 0.85rem;
+}
+
+.order-controls input {
+  width: 6rem;
+}
+
 /* The league's feed: an item, the reactions under it, then its comments. */
 .post-form {
   max-width: none;
@@ -1690,6 +1713,30 @@ label.check input {
 .feed time {
   font-family: var(--mono);
   font-size: 0.68rem;
+}
+
+/* The API reference: an endpoint opens to what it takes and gives. */
+.operation {
+  border-top: 1px solid var(--rule);
+  padding: 0.4rem 0;
+}
+
+.operation summary {
+  cursor: pointer;
+}
+
+.operation h4 {
+  margin: 0.75rem 0 0.25rem;
+}
+
+.schema {
+  background: var(--tint);
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  margin: 0.35rem 0;
+  overflow-x: auto;
+  padding: 0.6rem 0.75rem;
+  white-space: pre;
 }
 
 /* What someone wrote keeps its line breaks. */
@@ -1777,8 +1824,18 @@ label.check input {
 }
 
 .emoji-tray,
-.comment-form {
+.comment-form,
+.edit-form {
   max-width: none;
+}
+
+.replying {
+  margin: 0;
+}
+
+.edit-form {
+  display: grid;
+  gap: 0.4rem;
 }
 
 .emoji-input {
@@ -1806,4 +1863,19 @@ label.check input {
 .comment-form {
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 0.5rem;
+}
+
+/* Commissioner mode: the way in is a quiet line, the bar while it is on is not. */
+.commissioner-offer .button {
+  margin-left: 0.5rem;
+}
+
+.commissioner-bar {
+  background: var(--accent);
+  color: var(--paper);
+}
+
+.commissioner-bar .button {
+  border-color: var(--paper);
+  color: var(--paper);
 }

@@ -46,4 +46,57 @@ describe("rankTeams", () => {
       "4 Ben 0-1-0",
     ]);
   });
+
+  describe("with head to head as the tiebreaker", () => {
+    const byMeetings = (results: ReturnType<typeof game>[]) =>
+      rankTeams(teams, results, "head_to_head").map((row) => `${row.rank} ${row.team.name}`);
+
+    it("puts the team that won their game ahead of one that scored more", () => {
+      // Ana and Ben are both 1-1. Ben scored far more, and lost to Ana.
+      const results = [game(1, 100, 2, 90), game(2, 500, 3, 50), game(4, 120, 1, 110)];
+      expect(
+        rankTeams(teams, results)
+          .map((row) => row.team.name)
+          .slice(0, 3),
+      ).toEqual(["Dee", "Ben", "Ana"]);
+      expect(byMeetings(results)).toEqual(["1 Dee", "2 Ana", "3 Ben", "4 Cat"]);
+    });
+
+    it("looks at all the level teams at once, and then at points", () => {
+      // Ana, Ben and Cat each beat one of the others and Dee; Dee beat nobody.
+      const circle = [
+        game(1, 100, 2, 95),
+        game(2, 100, 3, 90),
+        game(3, 200, 1, 90),
+        game(1, 100, 4, 10),
+        game(2, 100, 4, 10),
+        game(3, 100, 4, 10),
+      ];
+      expect(byMeetings(circle)).toEqual(["1 Cat", "2 Ben", "3 Ana", "4 Dee"]);
+    });
+
+    it("puts a level team that met neither of two others between them", () => {
+      // Ana, Ben and Cat are each 2-1. Ana beat Ben; Cat played only Dee.
+      const results = [
+        game(1, 100, 2, 90),
+        game(1, 100, 4, 90),
+        game(4, 100, 1, 90),
+        game(2, 900, 4, 90),
+        game(2, 900, 4, 90),
+        game(3, 100, 4, 90),
+        game(3, 100, 4, 90),
+        game(4, 100, 3, 90),
+      ];
+      expect(byMeetings(results)).toEqual(["1 Ana", "2 Cat", "3 Ben", "4 Dee"]);
+    });
+
+    it("leaves teams that are level on everything sharing a rank", () => {
+      expect(byMeetings([game(1, 100, 2, 100), game(3, 100, 4, 100)])).toEqual([
+        "1 Ana",
+        "1 Ben",
+        "1 Cat",
+        "1 Dee",
+      ]);
+    });
+  });
 });

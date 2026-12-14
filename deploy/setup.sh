@@ -110,8 +110,8 @@ SIGNUPS=invite
 STATS_PROVIDER=none
 # BALLDONTLIE_API_KEY=
 
-# Email, for confirming addresses and resetting forgotten passwords. Without
-# it nobody can reset a password. These are the settings for Resend; the
+# Email, for confirming addresses, resetting forgotten passwords and telling
+# people it is their pick. Without it nobody can reset a password. These are the settings for Resend; the
 # password is an API key from resend.com, and the address must be at a domain
 # you have verified there.
 # SMTP_HOST=smtp.resend.com

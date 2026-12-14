@@ -1,7 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
-import { api, type League, type LeaguePicks, type PickRef, type TeamRoster } from "../api.ts";
+import {
+  api,
+  type League,
+  type LeaguePicks,
+  type PickRef,
+  type TeamRoster,
+  type Trade,
+  type TradeSide,
+} from "../api.ts";
 import { positionLabel } from "../players.tsx";
 import { pickLabel, plural, reviewRule } from "../trades.tsx";
 import { Choice, ErrorNote, LoadFailed, Loading } from "../ui.tsx";
@@ -98,23 +106,35 @@ function Offer({
   );
 }
 
+/** What a side of an offer gives, as the boxes that are ticked for it. */
+const playersOf = (side: TradeSide | undefined) => side?.players.map((player) => player.id) ?? [];
+const refsOf = (side: TradeSide | undefined): PickRef[] =>
+  side?.picks.map((pick) => ({
+    season: pick.season,
+    round: pick.round,
+    originalTeamId: pick.originalTeam.id,
+  })) ?? [];
+
 function Builder({
   league,
   mine,
   theirs,
   seasons,
+  answering,
 }: {
   league: League;
   mine: TeamRoster;
   theirs: TeamRoster;
   seasons: Seasons;
+  /** The offer this one answers: it starts as that offer, to be changed. */
+  answering?: Trade | undefined;
 }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [givePlayers, setGivePlayers] = useState<number[]>([]);
-  const [givePicks, setGivePicks] = useState<PickRef[]>([]);
-  const [getPlayers, setGetPlayers] = useState<number[]>([]);
-  const [getPicks, setGetPicks] = useState<PickRef[]>([]);
+  const [givePlayers, setGivePlayers] = useState(() => playersOf(answering?.to));
+  const [givePicks, setGivePicks] = useState(() => refsOf(answering?.to));
+  const [getPlayers, setGetPlayers] = useState(() => playersOf(answering?.from));
+  const [getPicks, setGetPicks] = useState(() => refsOf(answering?.from));
   const [drops, setDrops] = useState<number[]>([]);
 
   // A player being traded away is not one to drop.
@@ -131,6 +151,7 @@ function Builder({
         give: { playerIds: givePlayers, picks: givePicks },
         get: { playerIds: getPlayers, picks: getPicks },
         dropPlayerIds: over > 0 ? dropping : [],
+        ...(answering ? { counterTo: answering.id } : {}),
       }),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["league", league.id, "trades"] });
@@ -193,7 +214,7 @@ function Builder({
       <p className="muted">
         {gives === 0 || gets === 0
           ? "Both teams have to give something: a player or a draft pick."
-          : `You give ${plural(gives, "thing")} and get ${gets}. ${theirs.name} can accept or decline; you can withdraw the offer until then.`}
+          : `You give ${plural(gives, "thing")} and get ${gets}. ${theirs.name} can accept or decline; you can withdraw the offer until then.${answering ? " Sending it declines the offer they made you." : ""}`}
       </p>
       <ErrorNote error={propose.error} />
       <p className="actions">
@@ -202,7 +223,7 @@ function Builder({
           type="submit"
           disabled={propose.isPending || gives === 0 || gets === 0 || dropping.length < over}
         >
-          Send the offer
+          {answering ? "Send the counter-offer" : "Send the offer"}
         </button>
         <Link className="button" to={`/leagues/${league.id}/trades`}>
           Cancel
@@ -224,7 +245,12 @@ export function NewTrade() {
   });
   const myTeamId = trades.data?.myTeamId;
   const others = league.data?.teams.filter((team) => team.id !== myTeamId) ?? [];
-  const asked = Number(search.get("with"));
+  // An offer made to this team that is still open can be answered with another.
+  const countered = Number(search.get("counter"));
+  const answering = trades.data?.trades.find(
+    (trade) => trade.id === countered && trade.can.decline && trade.to.team.id === myTeamId,
+  );
+  const asked = answering ? answering.from.team.id : Number(search.get("with"));
   const withId = others.find((team) => team.id === asked)?.id ?? others[0]?.id;
 
   const seasons = useQuery({
@@ -264,18 +290,26 @@ export function NewTrade() {
   return (
     <>
       {back}
-      <h1>Propose a trade</h1>
+      <h1>{answering ? "Make a counter-offer" : "Propose a trade"}</h1>
       <p className="muted">{reviewRule(trades.data.tradeReview, trades.data.tradeReviewHours)}</p>
-      <Choice
-        label="Trade with"
-        value={String(withId)}
-        options={Object.fromEntries(others.map((team) => [String(team.id), team.name]))}
-        onChange={(id) => setSearch({ with: id }, { replace: true })}
-      />
+      {answering ? (
+        <p>
+          This starts as the offer {answering.from.team.name} made you. Change it to what you would
+          agree to.
+        </p>
+      ) : (
+        <Choice
+          label="Trade with"
+          value={String(withId)}
+          options={Object.fromEntries(others.map((team) => [String(team.id), team.name]))}
+          onChange={(id) => setSearch({ with: id }, { replace: true })}
+        />
+      )}
       {mine.data && theirs.data && seasons.data ? (
         // A different team is a different offer: start it from nothing.
         <Builder
           key={withId}
+          answering={answering}
           league={league.data}
           mine={mine.data}
           theirs={theirs.data}

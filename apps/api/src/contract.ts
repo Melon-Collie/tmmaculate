@@ -41,6 +41,11 @@ export interface ApiToken {
   /** What its owner calls it. */
   name: string;
   access: TokenAccess;
+  /**
+   * The one league it is good for, through all its seasons, or null for a
+   * token that is its owner in every league.
+   */
+  league: { id: number; name: string } | null;
   /** The token's last four characters, to tell one from another. */
   ending: string;
   createdAt: string;
@@ -51,6 +56,23 @@ export interface ApiToken {
 /** A token as the request that made it answers: the only time the token itself is given. */
 export interface NewApiToken extends ApiToken {
   token: string;
+}
+
+/**
+ * The emails a person gets about their leagues. All are on until turned
+ * off. They go only to an address that has been confirmed.
+ */
+export interface EmailChoices {
+  /** When it is their pick in a draft that gives ten minutes or more for one. */
+  onTheClock: boolean;
+  /** When another team offers theirs a trade. */
+  tradeOffer: boolean;
+  /** When a waiver run settles claims of theirs. */
+  claimsSettled: boolean;
+  /** When a trade of theirs is answered, goes through or is stopped. */
+  tradeNews: boolean;
+  /** When someone comments on a post of theirs. */
+  comments: boolean;
 }
 
 /** The signed-in person. */
@@ -82,6 +104,22 @@ export interface LeagueTeam {
   owner: { id: string; name: string };
   /** How many players are on its roster. */
   playerCount: number;
+  /**
+   * The code of the link that hands the team to whoever opens it, while the
+   * commissioner has one out. Null otherwise, and always for anyone else.
+   */
+  handoverCode: string | null;
+}
+
+/** What a link that hands a team over leads to. */
+export interface Handover {
+  leagueId: number;
+  leagueName: string;
+  team: { id: number; name: string };
+  /** Who has the team now. */
+  ownerName: string;
+  /** Whether the person asking already has a team in the league. */
+  isMember: boolean;
 }
 
 /** One season of a league. Every season is a league of its own, linked to the one before. */
@@ -109,16 +147,25 @@ export interface League {
   seasons: LeagueSeason[];
   /** How many players a team may keep going into a draft. 0 for a fresh draft. */
   keepers: number;
+  /** What separates teams with the same record in the standings. */
+  tiebreaker: Tiebreaker;
   /** Who has to let a trade two teams agreed on through. */
   tradeReview: TradeReview;
   /** How long the league has to vote a trade down, when `tradeReview` is "league". */
   tradeReviewHours: number;
+  /**
+   * The last day (YYYY-MM-DD, US Eastern) a trade can be offered or accepted.
+   * Null when there is no deadline.
+   */
+  tradeDeadline: string | null;
   /** How players nobody has are shared out when more than one team wants them. */
   waivers: WaiverType;
   /** How a player who is not on waivers is picked up. */
   freeAgents: FreeAgentRule;
   /** How many days a dropped player, and everyone a draft leaves over, stays on waivers. */
   waiverDays: number;
+  /** The hour of the day, 0 to 23 US Eastern, at which claims are settled. */
+  waiverHour: number;
   /** What each team has to bid with over the season, when `waivers` is "faab". */
   faabBudget: number;
   maxTeams: number;
@@ -172,16 +219,22 @@ export interface NewLeague {
   rosterSize?: number | undefined;
   /** At most the roster size. Defaults to 0. */
   keepers?: number | undefined;
+  /** Defaults to "points". */
+  tiebreaker?: Tiebreaker | undefined;
   /** Defaults to "none". */
   tradeReview?: TradeReview | undefined;
   /** 1 to 168. Defaults to 24. */
   tradeReviewHours?: number | undefined;
+  /** A day, YYYY-MM-DD. Defaults to none. */
+  tradeDeadline?: string | null | undefined;
   /** Defaults to "rolling". */
   waivers?: WaiverType | undefined;
   /** Defaults to "open". */
   freeAgents?: FreeAgentRule | undefined;
   /** 0 to 7. Defaults to 2. */
   waiverDays?: number | undefined;
+  /** 0 to 23, US Eastern. Defaults to 8. */
+  waiverHour?: number | undefined;
   /** 0 to 10000. Defaults to 100. */
   faabBudget?: number | undefined;
   lineupSlots?: LineupSlots | undefined;
@@ -197,10 +250,16 @@ export interface LeagueChanges {
   scoringRules?: ScoringRules | undefined;
   tradeReview?: TradeReview | undefined;
   tradeReviewHours?: number | undefined;
+  /** The standings follow at once; playoff seeds already made stay. */
+  tiebreaker?: Tiebreaker | undefined;
+  /** Null takes the deadline away. */
+  tradeDeadline?: string | null | undefined;
   /** Turning waivers off ends the claims that are waiting. */
   waivers?: WaiverType | undefined;
   freeAgents?: FreeAgentRule | undefined;
   waiverDays?: number | undefined;
+  /** Claims that are waiting are settled at the new hour. */
+  waiverHour?: number | undefined;
   faabBudget?: number | undefined;
 }
 
@@ -672,6 +731,24 @@ export interface WeekForecast {
   matchups: { id: number; home: number; away: number }[];
 }
 
+/**
+ * How the forecast has done in a league's season: what it said of each
+ * matchup when the week began, against how the week ended.
+ */
+export interface ForecastRecord {
+  /** The closed matchups whose forecast was written down when their week began. */
+  matchups: number;
+  /** Of those, the ones with a favorite and a winner, and how many the favorite won. */
+  favorites: { matchups: number; won: number };
+  /**
+   * The same by how sure the forecast was of its favorite: a chance from
+   * `from` up to `to` (0.5 to 1). Bands with no matchups are left out.
+   */
+  bands: { from: number; to: number; matchups: number; won: number }[];
+  /** How far a team's score ended from the one forecast, on average. Null with no matchups. */
+  scoreError: number | null;
+}
+
 export interface Standing {
   /** 1 for the top team. Teams level on everything share a rank. */
   rank: number;
@@ -701,6 +778,56 @@ export interface LeagueStandings {
   playoffTeams: number;
   /** Best first: by wins with a tie as half a win, then by points scored. */
   teams: Standing[];
+}
+
+/** How one team ended a season. */
+export interface SeasonFinish {
+  /** 1 for the team that finished first: the playoffs decide, then the table. */
+  place: number;
+  /** Whether it won the final. */
+  champion: boolean;
+  team: { id: number; name: string; owner: { id: string; name: string } };
+  /** Its regular season. */
+  wins: number;
+  losses: number;
+  ties: number;
+  pointsFor: number;
+}
+
+/** What one person has done over every season of a league. */
+export interface OwnerRecord {
+  owner: { id: string; name: string };
+  /** The seasons they had a team in that had a week played. */
+  seasons: number;
+  championships: number;
+  /** Regular season games, added up. */
+  wins: number;
+  losses: number;
+  ties: number;
+  pointsFor: number;
+}
+
+/** A league over all of its seasons. */
+export interface LeagueHistory {
+  /** The newest first, the one being played included. */
+  seasons: {
+    leagueId: number;
+    season: number;
+    /** Whether the next season has started, so that this one can no longer change. */
+    over: boolean;
+    /** From first to last. Empty when no week of it has closed. */
+    teams: SeasonFinish[];
+  }[];
+  /** Most titles first, then most games won. */
+  owners: OwnerRecord[];
+  /** The most a team has scored in one week. Null when nobody has scored. */
+  bestWeek: {
+    season: number;
+    /** The Monday the week started on. */
+    week: string;
+    team: { id: number; name: string; owner: { id: string; name: string } };
+    points: number;
+  } | null;
 }
 
 /**
@@ -831,6 +958,13 @@ export interface DraftQueue {
 export type TradeReview = "none" | "commissioner" | "league";
 
 /**
+ * What separates teams with the same share of games won. "points": the
+ * points they scored. "head_to_head": first their games against each other,
+ * then points.
+ */
+export type Tiebreaker = "points" | "head_to_head";
+
+/**
  * "proposed": waiting for the other team. "accepted": agreed, and waiting
  * for the commissioner or for the league's time to vote it down.
  * "completed": the players and picks have moved. The rest ended without
@@ -903,6 +1037,8 @@ export interface Trade {
   closedAt: string | null;
   /** Why it is void. */
   reason: string | null;
+  /** The offer this one answers, for a counter-offer. Null otherwise. */
+  counterTo: number | null;
   /** For a trade the league reviews: the votes against it. */
   vetoes: {
     count: number;
@@ -929,6 +1065,8 @@ export interface LeagueTrades {
   myTeamId: number;
   tradeReview: TradeReview;
   tradeReviewHours: number;
+  /** The last day a trade can be offered or accepted. Null for none. */
+  tradeDeadline: string | null;
   /** Null when trades can be proposed; otherwise why not. */
   closed: string | null;
 }
@@ -948,6 +1086,11 @@ export interface NewTrade {
   get: TradeOffer;
   /** Players of yours to release when the trade goes through, to make room. */
   dropPlayerIds?: number[] | undefined;
+  /**
+   * An offer `toTeamId` made your team, which this one answers: it is
+   * declined as this one is made.
+   */
+  counterTo?: number | undefined;
 }
 
 /** Who owns the draft picks that can be traded now. */
@@ -1019,6 +1162,8 @@ export interface LeagueWaivers {
   type: WaiverType;
   freeAgents: FreeAgentRule;
   waiverDays: number;
+  /** The hour of the day, US Eastern, at which claims are settled. */
+  waiverHour: number;
   faabBudget: number;
   /** The next daily run. Null when the league has no waivers. */
   nextRunAt: string | null;
@@ -1055,6 +1200,15 @@ export interface FeedAuthor {
   team: { id: number; name: string } | null;
 }
 
+/** A member named in a post or a comment: "@" and their name. */
+export interface FeedMention {
+  /** Where in the body the mention is, the "@" included: from `start` up to `end`. */
+  start: number;
+  end: number;
+  id: string;
+  name: string;
+}
+
 /** One emoji on a feed item or a comment, and who put it there. */
 export interface FeedReaction {
   emoji: string;
@@ -1069,18 +1223,32 @@ export interface FeedComment {
   id: number;
   author: FeedAuthor;
   body: string;
+  /** The members the body names, in the order they stand in it. */
+  mentions: FeedMention[];
+  /** The comment this one answers, and who wrote that. Null when it answers none, or that one is gone. */
+  replyTo: { id: number; author: { id: string; name: string } } | null;
   at: string;
+  /** When its author last changed what it says, if ever. */
+  editedAt: string | null;
   reactions: FeedReaction[];
   /** Whether the person asking may remove it: they wrote it, or they are the commissioner. */
   canRemove: boolean;
+  /** Whether the person asking may change what it says: only whoever wrote it. */
+  canEdit: boolean;
 }
 
 /** Something a member wrote for the whole league. */
 export interface FeedPost {
   author: FeedAuthor;
   body: string;
+  /** The members the body names, in the order they stand in it. */
+  mentions: FeedMention[];
+  /** When its author last changed what it says, if ever. */
+  editedAt: string | null;
   /** Whether the person asking may remove it: they wrote it, or they are the commissioner. */
   canRemove: boolean;
+  /** Whether the person asking may change what it says: only whoever wrote it. */
+  canEdit: boolean;
 }
 
 /** A team adding, dropping or claiming a player. */

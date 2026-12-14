@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams, useSearchParams } from "react-router";
 import { api, type LineupCandidate, type LineupSlot } from "../api.ts";
+import { ActAsCommissioner, useActing } from "../commissioner.tsx";
 import {
   describeGame,
   describeMoment,
@@ -59,13 +60,16 @@ export function LineupPage() {
     onSettled: () => queryClient.invalidateQueries({ queryKey: ["league", leagueId] }),
   });
 
+  const acting = useActing(leagueId);
   const error = league.error ?? lineup.error;
   if (error) return <LoadFailed error={error} />;
   if (!league.data || !lineup.data || !me) return <Loading />;
 
-  const { team, canEdit, slots, total, candidates } = lineup.data;
+  const { team, slots, total, candidates } = lineup.data;
   const shown = lineup.data.week;
   const mine = team.owner.id === me.id;
+  // Another team's lineup is the commissioner's to change only in commissioner mode.
+  const canEdit = lineup.data.canEdit && (mine || acting);
   const lockable = candidates.filter((candidate) => candidate.state === "lockable");
   const playing = candidates.filter((candidate) => candidate.state === "live");
   const rest = candidates.filter(
@@ -90,6 +94,9 @@ export function LineupPage() {
       <p className="muted">
         {mine ? "Your team" : team.owner.name} · Week of {describeWeek(shown)}
       </p>
+      {mine || !lineup.data.canEdit ? null : (
+        <ActAsCommissioner leagueId={leagueId} label="Manage this lineup" />
+      )}
       <p className="week-total">
         <strong>{formatPoints(total)} points</strong>{" "}
         <span className="muted">

@@ -39,6 +39,8 @@ and `CONTRIBUTING.md` for conventions.
   `drafting.ts` (its clock: making the picks that are due),
   `draftpicks.ts` (whose turn a pick is and what an automatic pick takes),
   `seasons.ts` (which season a league is, and its other seasons),
+  `finish.ts` (how a season ended: every team's place), `history.ts` (the
+  league over all its seasons),
   `trades.ts` (offering, accepting and reviewing trades), `trading.ts`
   (what a trade needs to go through, and carrying one out), `waivers.ts`
   (making and changing claims), `waiving.ts` (settling them at a run),
@@ -48,7 +50,8 @@ and `CONTRIBUTING.md` for conventions.
   (writing down what happens for the feed; it imports nothing but the
   schema), `wrapup.ts` (a week's wrap-up: the most each team could have
   scored, written down at the close, and the four teams it names),
-  `emoji.ts` (what counts as one emoji).
+  `emoji.ts` (what counts as one emoji), `mentions.ts` (finding the members
+  a post or comment names; it imports nothing).
   Services take a `now` clock as their last argument so tests can move time.
   `src/routes/` only translates HTTP; shared route pieces are in
   `routes/shared.ts`. `src/contract.ts` has the response types the web app imports as
@@ -60,6 +63,12 @@ and `CONTRIBUTING.md` for conventions.
   (a Postgres NOTIFY from the transaction that changes it; it imports only
   the database's types), `hub.ts` passes signals on to the open streams, and
   `routes/live.ts` is the stream (server-sent events).
+- `apps/api/src/notices`: word to someone who is not looking, by email.
+  `notices.ts` writes one down in the transaction that makes the thing
+  happen (it imports nothing but the schema), `delivery.ts` sends the ones
+  that wait, `settings.ts` is which kinds a person wants, and `index.ts`
+  runs it all on timers, with the sweep (`leagues/sweep.ts`) that settles
+  what is due with nobody there.
 - `apps/api/src/email`: SMTP sending (`mailer.ts`) and the texts of the emails
   (`messages.ts`). Code sends through the `Outbox`, which never waits or
   throws. With no `SMTP_HOST`, development prints emails to the API's log and
@@ -91,7 +100,8 @@ and `CONTRIBUTING.md` for conventions.
   the league's tabs (`src/tabs.tsx`), which land in the masthead.
   `src/styles.css` is the whole look ("Box Score", in `docs/architecture.md`):
   plain classes over five colors and three typefaces. `src/theme.ts` is the
-  reader's choice of light or dark. `public/` has what makes the app
+  reader's choice of light or dark. `src/commissioner.tsx` is commissioner
+  mode: the commissioner's powers over other teams, put away until asked for. `public/` has what makes the app
   installable on a phone: the manifest and the icons.
 - `deploy/`: what a server runs (`docs/deploy.md`). `setup.sh` installs it on
   a new machine, `compose.yaml` is the app behind Caddy with its database,
@@ -137,7 +147,11 @@ and `CONTRIBUTING.md` for conventions.
   was due, as of that run. Whatever takes a player off a roster calls
   `putOnWaivers`, and whatever puts one on calls `takeOffWaivers` (a draft
   pick does not: starting a draft calls `clearWaivers`). A claim made on
-  the stroke of a run waits for the next one (`runAfter`).
+  the stroke of a run waits for the next one (`runAfter`). The hour of a
+  run is the league's (`leagues.waiver_hour`), so the run functions take it.
+- A trade ends through `close` in `trading.ts` (or `voidOpenTrades`), which
+  also decides who is emailed about it. Ending one with an update of your
+  own tells nobody, and leaves the feed behind.
 - The feed is rows, not a query over what happened. Whatever records an add,
   a drop or a claim gives the move a `moveItem` (a claim and its drop share
   one; a trade's moves have none), accepting a trade calls `tradeAgreed`,
@@ -148,6 +162,17 @@ and `CONTRIBUTING.md` for conventions.
   at the close, after `freezePoints`. It repeats what a lineup may hold (one
   game a player, only games he was on the team for); change that in
   `lineups.ts` or `closing.ts` and it has to follow.
+- An email holds nothing a user typed: no name of a person, team or league.
+  A new one says where to look and links there.
+- A notice is told once by its `key`. A new kind needs a key that names the
+  thing it is about, a time after which it is not worth telling, and a line
+  in `emailOf` and in `email_settings`.
+- The sweep settles every league that has something due, each minute. A new
+  thing with a deadline that `closeDueWeeks` settles needs a line in
+  `settleDueLeagues`, or it waits for a request as before.
+- `makeDuePicks` sends word only when a pick's clock starts (it made a pick,
+  or was given `from`). A new way to start a clock passes `from`, and `by`
+  for the person who did it.
 - Feed writes (posts, comments, reactions) take no league lock; they check
   `endedAt` themselves, so a new kind of feed write must too.
 - Open pages hear of a change because `lockAsMember` and `settle` send the
@@ -162,6 +187,11 @@ and `CONTRIBUTING.md` for conventions.
 - A web query for anything of a league has a key starting
   `["league", leagueId]`; that is how `live.tsx` finds what to load again.
   Tests get live updates only by putting `FakeStream` in (`live()`).
+- A control that lets the commissioner change someone else's team, or
+  remove what someone else wrote, is shown only in commissioner mode
+  (`useActing` in `src/commissioner.tsx`), with `ActAsCommissioner` on the
+  page as the way in. The API's `canEdit` says what the server allows, not
+  what to show. Tests turn the mode on with `actAsCommissioner`.
 - The league's tabs are in the masthead but are drawn inside `LeagueLive`
   and moved there by a portal (`TabsSlot`). Drawn from the layout they ask
   for the league a render before the page does, and it is fetched twice.
@@ -228,6 +258,10 @@ and `CONTRIBUTING.md` for conventions.
 - The forecast's draws are seeded by what goes into them, and the server
   remembers weeks played out by the same key. Anything a team's forecast
   should depend on has to be in its `SimTeam`, or the old numbers stay.
+- The forecast is checked against results from what `rememberForecast`
+  writes on the new week's matchups when the week before closes, and only
+  if that close comes within the hour. Matchups made later (a schedule made
+  mid-week) have none; playoff rounds do, since they are made at the close.
 - `simulation.ts` plays a week by the lineup rules as it knows them (one
   game a slot, the window to lock, the fill at the close). Change those in
   `lineups.ts` or `closing.ts` and it has to follow.
@@ -246,6 +280,11 @@ and `CONTRIBUTING.md` for conventions.
   tokens; the routes that look after tokens do so on purpose.
 - A read-only API token is refused by the request's method. A route that
   changes something on a GET would let one write.
+- A token made for one league is refused by the request's path
+  (`reaches` in `tokens.ts`): only `/api/v1/leagues/{id}` and below, and
+  `GET /api/v1/me`. A new route about a league that lives anywhere else is
+  closed to such a token, and one outside that says something about a
+  league must not be let through.
 - Better Auth skips its origin and CSRF checks when `NODE_ENV` is `test`
   unless `disableOriginCheck: false` is set, which `auth.ts` does. Keep it.
 - A request that changes something and carries an `Origin` header not in
@@ -271,6 +310,9 @@ and `CONTRIBUTING.md` for conventions.
   only copy; a `RUN` there breaks the published image's build.
 - `openapi-typescript` does not run on TypeScript 7; that is why the web app
   uses the hand-kept types in `contract.ts`.
+- The API guide (`apps/web/src/pages/Guide.tsx`) is written by hand, with
+  paths and request bodies in its examples. A route it shows that changes
+  has to be changed there too; nothing checks it.
 - Every API route goes through `createRoute` so it lands in the OpenAPI
   document; errors use the `ErrorSchema` shape in `apps/api/src/app.ts`.
 

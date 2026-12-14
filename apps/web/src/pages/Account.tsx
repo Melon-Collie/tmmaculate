@@ -1,14 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
+import { Link } from "react-router";
 import {
   ApiError,
   type ApiToken,
   api,
+  type EmailChoices,
   type Me,
   type NewApiToken,
   type TokenAccess,
 } from "../api.ts";
-import { useMe } from "../session.ts";
+import { useEmailEnabled, useMe } from "../session.ts";
 import { THEME_LABELS, type Theme, useTheme } from "../theme.ts";
 import { Choice, ErrorNote, Field, Loading, type Option } from "../ui.tsx";
 
@@ -46,6 +48,84 @@ function NameForm({ me }: { me: Me }) {
         {save.isSuccess ? <p role="status">Saved.</p> : null}
         <button className="button primary" type="submit" disabled={save.isPending}>
           Save name
+        </button>
+      </form>
+    </section>
+  );
+}
+
+/**
+ * A new address to sign in with. Where the old one was confirmed the change
+ * waits for the link sent to the new one; otherwise it is made at once.
+ */
+function EmailForm({ me }: { me: Me }) {
+  const queryClient = useQueryClient();
+  const emailEnabled = useEmailEnabled();
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  /** The address asked for, once the server has said yes. */
+  const [asked, setAsked] = useState<string | null>(null);
+  const change = useMutation({
+    mutationFn: () => api.changeEmail(email.trim(), password),
+    onSuccess: async () => {
+      setAsked(email.trim().toLowerCase());
+      setEmail("");
+      setPassword("");
+      await queryClient.invalidateQueries({ queryKey: ["me"] });
+    },
+  });
+
+  function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    setAsked(null);
+    change.mutate();
+  }
+
+  const wrongPassword =
+    change.error instanceof ApiError && change.error.authCode === "INVALID_PASSWORD";
+
+  return (
+    <section>
+      <h2>Change your email</h2>
+      <form onSubmit={onSubmit}>
+        <Field
+          label="New email address"
+          type="email"
+          hint="You sign in with it, and it is where we reach you."
+          value={email}
+          onChange={(event) => setEmail(event.target.value)}
+          autoComplete="email"
+          required
+        />
+        <Field
+          label="Your password"
+          type="password"
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+          autoComplete="current-password"
+          required
+        />
+        {wrongPassword ? (
+          <p role="alert" className="error">
+            That is not your password.
+          </p>
+        ) : (
+          <ErrorNote error={change.error} />
+        )}
+        {asked === null ? null : asked === me.email ? (
+          <p role="status">Your email is now {me.email}.</p>
+        ) : emailEnabled ? (
+          <p role="status">
+            We sent a link to {asked}. Your email changes when you open it; until then it stays{" "}
+            {me.email}.
+          </p>
+        ) : (
+          <p role="alert" className="error">
+            Your email was not changed. Another account may be using that address.
+          </p>
+        )}
+        <button className="button primary" type="submit" disabled={change.isPending}>
+          Change email
         </button>
       </form>
     </section>
@@ -136,6 +216,53 @@ function Appearance() {
   );
 }
 
+const EMAILS: [keyof EmailChoices, string][] = [
+  ["onTheClock", "When it is my pick in a draft that gives ten minutes or more for one"],
+  ["tradeOffer", "When another team offers mine a trade"],
+  ["claimsSettled", "When my waiver claims are settled"],
+  ["tradeNews", "When a trade of mine is answered, goes through or is stopped"],
+  ["comments", "When someone comments on a post of mine, answers my comment or mentions me"],
+];
+
+/**
+ * Which emails about their leagues this person gets. A box is saved as it
+ * is ticked. Not shown on an installation that sends no email.
+ */
+function Emails({ me }: { me: Me }) {
+  const queryClient = useQueryClient();
+  const choices = useQuery({ queryKey: ["emails"], queryFn: api.emailChoices });
+  const save = useMutation({
+    mutationFn: api.setEmailChoices,
+    onSuccess: (saved) => queryClient.setQueryData(["emails"], saved),
+  });
+  return (
+    <section>
+      <h2>Emails</h2>
+      {me.emailVerified ? null : (
+        <p className="muted">
+          These go out once you have confirmed your address, with the link we sent to {me.email}.
+        </p>
+      )}
+      <ErrorNote error={choices.error ?? save.error} />
+      {choices.data ? (
+        <fieldset className="choices" disabled={save.isPending}>
+          <legend>Email me</legend>
+          {EMAILS.map(([kind, label]) => (
+            <label className="check" key={kind}>
+              <input
+                type="checkbox"
+                checked={choices.data[kind]}
+                onChange={(event) => save.mutate({ [kind]: event.target.checked })}
+              />
+              <span>{label}</span>
+            </label>
+          ))}
+        </fieldset>
+      ) : null}
+    </section>
+  );
+}
+
 const ACCESS_LABELS: Record<TokenAccess, Option> = {
   read: ["Read only", "It can look, and change nothing."],
   write: ["Read and write", "It can do whatever you can."],
@@ -147,6 +274,7 @@ const day = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", y
 const describeToken = (token: ApiToken) =>
   [
     token.access === "read" ? "Read only" : "Read and write",
+    token.league ? `${token.league.name} only` : "every league",
     `ends in ${token.ending}`,
     `made ${day.format(new Date(token.createdAt))}`,
     token.lastUsedAt ? `last used ${day.format(new Date(token.lastUsedAt))}` : "never used",
@@ -161,10 +289,23 @@ function Tokens() {
   const tokens = useQuery({ queryKey: ["tokens"], queryFn: api.tokens });
   const [name, setName] = useState("");
   const [access, setAccess] = useState<TokenAccess>("read");
+  // Which league a new token is for: "all", or a league's id.
+  const [reach, setReach] = useState("all");
+  const leagues = useQuery({ queryKey: ["leagues"], queryFn: api.leagues });
+  const reaches: Record<string, Option> = {
+    all: ["Every league you are in", "It is you everywhere, as you are when signed in."],
+  };
+  for (const league of leagues.data ?? []) {
+    if (league.ended) continue;
+    reaches[String(league.id)] = [
+      `${league.name} only`,
+      "It reaches that league and nothing else, through all its seasons.",
+    ];
+  }
   const [made, setMade] = useState<NewApiToken | null>(null);
   const changed = () => queryClient.invalidateQueries({ queryKey: ["tokens"] });
   const create = useMutation({
-    mutationFn: () => api.createToken(name.trim(), access),
+    mutationFn: () => api.createToken(name.trim(), access, reach === "all" ? null : Number(reach)),
     onSuccess: (token) => {
       setMade(token);
       setName("");
@@ -188,9 +329,10 @@ function Tokens() {
     <section>
       <h2>API tokens</h2>
       <p className="muted">
-        For a script or a bot of your own. Whatever sends a token is you, in every league you are
-        in, so keep it like a password. <a href="/api/openapi.json">What the API offers</a>, as an
-        OpenAPI document.
+        For a script or a bot of your own. Whatever sends a token is you, in every league you are in
+        or in the one you choose, so keep it like a password.{" "}
+        <Link to="/guide">How to use the API</Link>, and{" "}
+        <Link to="/reference">everything it offers</Link>.
       </p>
       {made ? (
         <div className="banner" role="status">
@@ -249,6 +391,9 @@ function Tokens() {
           options={ACCESS_LABELS}
           onChange={setAccess}
         />
+        {Object.keys(reaches).length > 1 ? (
+          <Choice label="Where it works" value={reach} options={reaches} onChange={setReach} />
+        ) : null}
         <ErrorNote error={create.error} />
         <button className="button primary" type="submit" disabled={create.isPending}>
           Make a token
@@ -261,13 +406,16 @@ function Tokens() {
 /** The signed-in person's own settings. */
 export function Account() {
   const me = useMe().data;
+  const emailEnabled = useEmailEnabled();
   if (!me) return <Loading />;
   return (
     <>
       <h1>Your account</h1>
       <p className="muted">Signed in as {me.email}</p>
       <NameForm me={me} />
+      <EmailForm me={me} />
       <PasswordForm />
+      {emailEnabled ? <Emails me={me} /> : null}
       <Appearance />
       <Tokens />
     </>

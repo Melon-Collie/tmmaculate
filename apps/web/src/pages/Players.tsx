@@ -8,6 +8,7 @@ import {
 import { useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 import { api, type LeaguePlayer, PLAYER_PAGE_SIZE, type PlayerFilters } from "../api.ts";
+import { ActAsCommissioner, useActing } from "../commissioner.tsx";
 import { PlayerRow } from "../players.tsx";
 import { useMe } from "../session.ts";
 import { Choice, ErrorNote, Field, LoadFailed, Loading } from "../ui.tsx";
@@ -55,13 +56,15 @@ export function Players() {
     onSettled: () => queryClient.invalidateQueries({ queryKey: ["league", leagueId] }),
   });
 
+  const acting = useActing(leagueId);
   if (league.error) return <LoadFailed error={league.error} />;
   if (!league.data || !me) return <Loading />;
 
   const { teams, rosterSize, commissionerId, draftStatus } = league.data;
   // Until a draft is over, it is the only way onto a roster.
   const drafting = draftStatus !== null && draftStatus !== "done";
-  const isCommissioner = commissionerId === me.id;
+  // Filling other teams is the commissioner's only in commissioner mode.
+  const isCommissioner = commissionerId === me.id && acting;
   const mine = teams.find((team) => team.owner.id === me.id);
   // The commissioner can fill any team, picked here or by the link that led here.
   const asked = teams.find((team) => team.id === Number(params.get("team")));
@@ -114,6 +117,9 @@ export function Players() {
           {full ? " Drop one to make room." : ""}
         </p>
       ) : null}
+      {closed || teams.length < 2 ? null : (
+        <ActAsCommissioner leagueId={leagueId} label="Add players to any team" />
+      )}
       {hasWaivers && !closed ? (
         <p className="muted">
           A player marked "on waivers" or "by claim" has to be claimed.{" "}

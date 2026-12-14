@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { api, type League, type Trade } from "../api.ts";
+import { describeDay } from "../lineups.ts";
 import { plural, reviewRule, TradeSides } from "../trades.tsx";
 import { ErrorNote, LoadFailed, Loading } from "../ui.tsx";
 import { useLeague } from "./LeaguePage.tsx";
@@ -18,10 +19,12 @@ const moment = new Intl.DateTimeFormat("en-US", {
 function standing(trade: Trade, myTeamId: number): string {
   const closed = trade.closedAt ? day.format(new Date(trade.closedAt)) : "";
   switch (trade.status) {
-    case "proposed":
+    case "proposed": {
+      const what = trade.counterTo === null ? "Offered" : "A counter-offer";
       return trade.to.team.id === myTeamId
-        ? "Offered to you"
-        : `Waiting for ${trade.to.team.name} to answer`;
+        ? `${what} to you`
+        : `${trade.counterTo === null ? "Waiting" : "Your counter-offer · waiting"} for ${trade.to.team.name} to answer`;
+    }
     case "accepted":
       if (trade.review === "commissioner") return "Agreed · waiting for the commissioner";
       return trade.reviewEndsAt
@@ -190,6 +193,11 @@ function TradeCard({
               Decline
             </button>
           ) : null}
+          {can.decline ? (
+            <Link className="button" to={`/leagues/${league.id}/trades/new?counter=${trade.id}`}>
+              Counter
+            </Link>
+          ) : null}
           {can.withdraw ? (
             <button
               className="button"
@@ -258,7 +266,7 @@ export function TradesPage() {
   if (error) return <LoadFailed error={error} />;
   if (!league.data || !trades.data) return <Loading />;
 
-  const { myTeamId, tradeReview, tradeReviewHours, closed } = trades.data;
+  const { myTeamId, tradeReview, tradeReviewHours, tradeDeadline, closed } = trades.data;
   const open = trades.data.trades.filter(
     (trade) => trade.status === "proposed" || trade.status === "accepted",
   );
@@ -273,6 +281,9 @@ export function TradesPage() {
       <h1>Trades</h1>
       <p className="muted">
         Teams trade players and draft picks. {reviewRule(tradeReview, tradeReviewHours)}
+        {tradeDeadline && !closed
+          ? ` The last day to trade is ${describeDay(tradeDeadline)}, Eastern time.`
+          : null}
       </p>
       {closed ? (
         <p role="status">{closed}</p>

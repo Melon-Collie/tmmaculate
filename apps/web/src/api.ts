@@ -10,19 +10,24 @@ import type {
   DraftSettings,
   DraftStatus,
   DraftTurn,
+  EmailChoices,
   ErrorBody,
   ErrorCode,
   FeedComment,
   FeedItem,
+  FeedMention,
   FeedReaction,
+  ForecastRecord,
   FreeAgentRule,
   GameInPlay,
+  Handover,
   Instance,
   Invite,
   League,
   LeagueChanges,
   LeagueDraft,
   LeagueFeed,
+  LeagueHistory,
   LeaguePicks,
   LeaguePlayer,
   LeaguePlayerList,
@@ -59,6 +64,7 @@ import type {
   StatLine,
   TeamLineup,
   TeamRoster,
+  Tiebreaker,
   TokenAccess,
   Trade,
   TradePick,
@@ -81,17 +87,22 @@ export type {
   DraftSettings,
   DraftStatus,
   DraftTurn,
+  EmailChoices,
   FeedComment,
   FeedItem,
+  FeedMention,
   FeedReaction,
+  ForecastRecord,
   FreeAgentRule,
   GameInPlay,
+  Handover,
   Instance,
   Invite,
   League,
   LeagueChanges,
   LeagueDraft,
   LeagueFeed,
+  LeagueHistory,
   LeaguePicks,
   LeaguePlayer,
   LeaguePlayerList,
@@ -128,6 +139,7 @@ export type {
   StatLine,
   TeamLineup,
   TeamRoster,
+  Tiebreaker,
   TokenAccess,
   Trade,
   TradePick,
@@ -174,6 +186,51 @@ export interface LiveHandlers {
 }
 
 export type ReactionTarget = { itemId: number } | { commentId: number };
+
+/** A JSON schema as far as the reference page reads one. */
+export interface OpenApiSchema {
+  $ref?: string;
+  type?: string | string[];
+  nullable?: boolean;
+  description?: string;
+  enum?: unknown[];
+  items?: OpenApiSchema;
+  properties?: Record<string, OpenApiSchema>;
+  required?: string[];
+  additionalProperties?: boolean | OpenApiSchema;
+  anyOf?: OpenApiSchema[];
+  oneOf?: OpenApiSchema[];
+  allOf?: OpenApiSchema[];
+}
+
+interface OpenApiContent {
+  content?: Record<string, { schema?: OpenApiSchema }>;
+}
+
+interface OpenApiOperation {
+  tags?: string[];
+  summary?: string;
+  description?: string;
+  security?: unknown[];
+  parameters?: {
+    name: string;
+    in: string;
+    required?: boolean;
+    description?: string;
+    schema?: OpenApiSchema;
+  }[];
+  requestBody?: OpenApiContent;
+  responses?: Record<string, OpenApiContent & { description?: string }>;
+}
+
+/** The server's description of its own API, as far as the reference page reads it. */
+export interface OpenApiDocument {
+  paths: Record<
+    string,
+    Partial<Record<"get" | "post" | "put" | "patch" | "delete", OpenApiOperation>>
+  >;
+  components?: { schemas?: Record<string, OpenApiSchema> };
+}
 
 /** A request that did not succeed. `message` is fit to show to the person. */
 export class ApiError extends Error {
@@ -281,6 +338,9 @@ export const api = {
   /** Changes the display name other people see. */
   updateName: (name: string) => authRequest("POST", "/update-user", { name }),
   /** Needs the current password. Signs the account out everywhere but here. */
+  /** Asks to change the address the account signs in with. The password is checked first. */
+  changeEmail: (newEmail: string, password: string) =>
+    authRequest("POST", "/change-email", { newEmail, password }),
   changePassword: (currentPassword: string, newPassword: string) =>
     authRequest("POST", "/change-password", {
       currentPassword,
@@ -289,12 +349,22 @@ export const api = {
     }),
 
   instance: () => request<Instance>("GET", "/instance"),
+  /** The API's description of itself, which is not under /api/v1. */
+  openapi: async (): Promise<OpenApiDocument> => {
+    const res = await send("GET", "/api/openapi.json");
+    if (!res.ok) throw new ApiError(res.status, "internal_error", "Could not load the reference.");
+    return (await res.json()) as OpenApiDocument;
+  },
 
   me: () => request<Me>("GET", "/me"),
   tokens: () => request<ApiToken[]>("GET", "/me/tokens"),
-  createToken: (name: string, access: TokenAccess) =>
-    request<NewApiToken>("POST", "/me/tokens", { name, access }),
+  /** `leagueId` makes a token good for that league only; null for every league. */
+  createToken: (name: string, access: TokenAccess, leagueId: number | null) =>
+    request<NewApiToken>("POST", "/me/tokens", { name, access, leagueId }),
   revokeToken: (tokenId: number) => request<void>("DELETE", `/me/tokens/${tokenId}`),
+  emailChoices: () => request<EmailChoices>("GET", "/me/emails"),
+  setEmailChoices: (changes: Partial<EmailChoices>) =>
+    request<EmailChoices>("PUT", "/me/emails", changes),
 
   leagues: async () => (await request<{ leagues: LeagueSummary[] }>("GET", "/leagues")).leagues,
   league: (id: number) => request<League>("GET", `/leagues/${id}`),
@@ -366,8 +436,12 @@ export const api = {
     request<MatchupDetail>("GET", `/leagues/${leagueId}/matchups/${matchupId}`),
   /** How the open week is likely to end: expected scores and each matchup's chances. */
   forecast: (leagueId: number) => request<WeekForecast>("GET", `/leagues/${leagueId}/forecast`),
+  forecastRecord: (leagueId: number) =>
+    request<ForecastRecord>("GET", `/leagues/${leagueId}/forecast/record`),
   standings: (leagueId: number) =>
     request<LeagueStandings>("GET", `/leagues/${leagueId}/standings`),
+  /** How every season of the league ended, and what its people have done in them. */
+  history: (leagueId: number) => request<LeagueHistory>("GET", `/leagues/${leagueId}/history`),
 
   draft: (leagueId: number) => request<LeagueDraft>("GET", `/leagues/${leagueId}/draft`),
   /** Sets the draft up, or changes its settings before it starts. */
@@ -377,6 +451,9 @@ export const api = {
   /** The first round's order. Without one, a new order is drawn. */
   setDraftOrder: (leagueId: number, teamIds?: number[]) =>
     request<LeagueDraft>("PUT", `/leagues/${leagueId}/draft/order`, { teamIds }),
+  /** The reverse of how last season ended: whoever finished last picks first. */
+  orderDraftByLastSeason: (leagueId: number) =>
+    request<LeagueDraft>("PUT", `/leagues/${leagueId}/draft/order`, { by: "last_season" }),
   runDraft: (leagueId: number, action: "start" | "pause" | "resume") =>
     request<LeagueDraft>("POST", `/leagues/${leagueId}/draft/${action}`),
   /** Drafts a player with the pick that is up, which the caller names so a late click cannot spend a later one. */
@@ -422,6 +499,14 @@ export const api = {
   /** Puts the viewer's pending claims in this order, the one wanted most first. */
   orderClaims: (leagueId: number, claimIds: number[]) =>
     request<LeagueWaivers>("PUT", `/leagues/${leagueId}/waivers/claims/order`, { claimIds }),
+  /** The commissioner's: the league's teams in the order they are served. */
+  setWaiverOrder: (leagueId: number, teamIds: number[]) =>
+    request<LeagueWaivers>("PUT", `/leagues/${leagueId}/waivers/order`, { teamIds }),
+  /** The commissioner's: what a team has left to bid with. */
+  setWaiverBudget: (leagueId: number, teamId: number, faabLeft: number) =>
+    request<LeagueWaivers>("PUT", `/leagues/${leagueId}/waivers/teams/${teamId}/budget`, {
+      faabLeft,
+    }),
 
   /**
    * Holds a stream open on which the server says when the league changed.
@@ -462,10 +547,18 @@ export const api = {
     request<FeedItem>("GET", `/leagues/${leagueId}/feed/items/${itemId}`),
   writePost: (leagueId: number, body: string) =>
     request<FeedItem>("POST", `/leagues/${leagueId}/feed/posts`, { body }),
+  editPost: (leagueId: number, itemId: number, body: string) =>
+    request<FeedItem>("PATCH", `/leagues/${leagueId}/feed/items/${itemId}`, { body }),
+  editComment: (leagueId: number, commentId: number, body: string) =>
+    request<FeedItem>("PATCH", `/leagues/${leagueId}/feed/comments/${commentId}`, { body }),
   removePost: (leagueId: number, itemId: number) =>
     request<void>("DELETE", `/leagues/${leagueId}/feed/items/${itemId}`),
-  writeComment: (leagueId: number, itemId: number, body: string) =>
-    request<FeedItem>("POST", `/leagues/${leagueId}/feed/items/${itemId}/comments`, { body }),
+  /** `replyTo` is the comment under the same item that this one answers. */
+  writeComment: (leagueId: number, itemId: number, body: string, replyTo?: number) =>
+    request<FeedItem>("POST", `/leagues/${leagueId}/feed/items/${itemId}/comments`, {
+      body,
+      ...(replyTo === undefined ? {} : { replyTo }),
+    }),
   removeComment: (leagueId: number, commentId: number) =>
     request<FeedItem>("DELETE", `/leagues/${leagueId}/feed/comments/${commentId}`),
   /** Puts an emoji on an item or a comment, or takes the viewer's own off again. */
@@ -477,6 +570,14 @@ export const api = {
       }/reactions/${encodeURIComponent(emoji)}`,
     ),
 
+  setCommissioner: (leagueId: number, userId: string) =>
+    request<League>("PUT", `/leagues/${leagueId}/commissioner`, { userId }),
+  /** Puts out the link that hands a team over, or with `on` false takes it back. */
+  offerTeam: (leagueId: number, teamId: number, on: boolean) =>
+    request<League>(on ? "POST" : "DELETE", `/leagues/${leagueId}/teams/${teamId}/handover`),
+  handover: (code: string) => request<Handover>("GET", `/handovers/${encodeURIComponent(code)}`),
+  acceptHandover: (code: string) =>
+    request<League>("POST", `/handovers/${encodeURIComponent(code)}/accept`),
   invite: (code: string) => request<Invite>("GET", `/invites/${encodeURIComponent(code)}`),
   join: (code: string, teamName: string) =>
     request<League>("POST", `/invites/${encodeURIComponent(code)}/join`, { teamName }),

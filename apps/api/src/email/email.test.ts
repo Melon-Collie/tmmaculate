@@ -2,7 +2,16 @@ import { type AddressInfo, createServer, type Server } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import { loadEnv } from "../env.ts";
 import { chooseMailer, createOutbox, createSmtpMailer, type EmailMessage } from "./index.ts";
-import { passwordResetEmail, verificationEmail } from "./messages.ts";
+import {
+  claimsSettledEmail,
+  commentEmail,
+  onTheClockEmail,
+  passwordResetEmail,
+  roughly,
+  tradeNewsEmail,
+  tradeOfferEmail,
+  verificationEmail,
+} from "./messages.ts";
 
 const MESSAGE: EmailMessage = {
   to: "ana@example.com",
@@ -220,6 +229,62 @@ describe("the emails", () => {
   it("say how long the link works", () => {
     expect(verificationEmail(LINK).text).toContain("24 hours");
     expect(passwordResetEmail(LINK).text).toContain("one hour");
+  });
+});
+
+describe("the emails about a league", () => {
+  const settings = "https://fantasy.example.com/account";
+
+  it("say how long a pick has, roughly", () => {
+    expect(roughly(600)).toBe("about 10 minutes");
+    expect(roughly(45)).toBe("about 1 minute");
+    expect(roughly(59 * 60)).toBe("about 59 minutes");
+    expect(roughly(3600)).toBe("about 1 hour");
+    expect(roughly(8 * 3600)).toBe("about 8 hours");
+    const email = onTheClockEmail("https://fantasy.example.com/leagues/7/draft", 3600, settings);
+    expect(email.subject).toBe("You are on the clock");
+    expect(email.text).toContain(
+      "It is your pick in a draft at fantasy.example.com. You have about 1 hour; after that a player is picked for you.",
+    );
+    expect(email.html).toContain('<a href="https://fantasy.example.com/leagues/7/draft">');
+  });
+
+  it("say where to turn them off", () => {
+    const email = tradeOfferEmail("https://fantasy.example.com/leagues/7/trades", settings);
+    expect(email.text).toContain("https://fantasy.example.com/leagues/7/trades");
+    expect(email.text).toContain(`To stop these emails, open ${settings}`);
+  });
+
+  it("name the players a waiver run gave a team and the ones it did not", () => {
+    const link = "https://fantasy.example.com/leagues/7/waivers";
+    expect(
+      claimsSettledEmail(link, ["Ace Guard", "Cy Center"], ["Bo Forward"], settings).text,
+    ).toContain("Your team got Ace Guard and Cy Center. It did not get Bo Forward.");
+    const none = claimsSettledEmail(link, [], ["Bo <b>Forward</b>"], settings);
+    expect(none.text).toContain(
+      "in a league at fantasy.example.com. It did not get Bo <b>Forward</b>.",
+    );
+    expect(none.html).toContain("Bo &lt;b&gt;Forward&lt;/b&gt;");
+  });
+
+  it("say what became of a trade, and that a post was answered", () => {
+    const trades = "https://fantasy.example.com/leagues/7/trades";
+    const gone = tradeNewsEmail(trades, "completed", settings);
+    expect(gone.subject).toBe("A trade went through");
+    expect(gone.text).toContain(
+      "There is news of a trade your team is in, in a league at fantasy.example.com. The trade has gone through, and the players and picks have moved:",
+    );
+    expect(tradeNewsEmail(trades, "declined", settings).subject).toBe("A trade offer was declined");
+    expect(tradeNewsEmail(trades, "vetoed", settings).text).toContain("voted the trade down");
+    const feed = "https://fantasy.example.com/leagues/7/feed";
+    expect(commentEmail(feed, "reply", settings).subject).toBe("Someone answered your comment");
+    expect(commentEmail(feed, "mention", settings).text).toContain(
+      "Someone named you in what they wrote in a league at fantasy.example.com:",
+    );
+    const comment = commentEmail(feed, "comment", settings);
+    expect(comment.subject).toBe("Someone commented on your post");
+    expect(comment.html).toContain('<a href="https://fantasy.example.com/leagues/7/feed">');
+    expect(comment.text).toContain(`To stop these emails, open ${settings}`);
   });
 });
 

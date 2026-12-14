@@ -65,8 +65,9 @@ browser ──▶ app container ──▶ Postgres
 - **Changing a password needs the current one** and signs the account out
   everywhere except the browser that made the change.
 - **Email goes out over SMTP** (Nodemailer, `apps/api/src/email/`), so any
-  mail provider or a self-hoster's own server works. It is used for two
-  things: confirming an address and resetting a forgotten password.
+  mail provider or a self-hoster's own server works. It is used for the
+  account (confirming an address, resetting a forgotten password) and for
+  word of a league (see "Notices").
 - **Confirming an address is asked for, not required.** A new account is
   signed in at once and can create or join leagues; a banner reminds it to
   open the emailed link (good for 24 hours) and can send another. Friends
@@ -79,8 +80,11 @@ browser ──▶ app container ──▶ Postgres
 - **A script signs in with an API token** (`apps/api/src/tokens.ts`). A
   person makes one on their account page, names it, and chooses whether it
   can only read or can also write. Sent as `Authorization: Bearer tmm_...`,
-  it makes the request its owner's, in every league they are in; there are
-  no tokens for one league or one kind of thing yet. A read-only token is
+  it makes the request its owner's, in every league they are in. One can
+  instead be made for a single league: it is then refused every path but
+  that league's (`/leagues/{id}` and below, in any of the league's seasons)
+  and `GET /me`, by the path alone, before any route runs. There are no
+  tokens for one kind of thing yet. A read-only token is
   refused every request but a GET. The token is 32 random bytes, shown once;
   the database keeps its SHA-256 and its last four characters. An account
   keeps ten, and revoking one signs out whatever uses it at once.
@@ -100,9 +104,30 @@ browser ──▶ app container ──▶ Postgres
   without a list of allowed people to keep: anyone a league invites can come,
   and nobody else. `/api/v1/instance` says which it is, so the front page
   does not offer a form that would be refused.
+- **Changing the email address takes the password**, as changing the
+  password does: with the address goes the way to reset the password, so an
+  open session is not enough. Better Auth does not ask for it, so
+  `auth.ts` checks it before the request reaches Better Auth. A confirmed
+  address then changes when the link sent to the new one is opened, and
+  stays confirmed. One that was never confirmed (every address, with no
+  mail server) changes at once. An address another account has is not
+  taken, and the answer does not say so.
+- **A league can change hands.** The commissioner makes any other member
+  the commissioner and becomes a member like the rest; the settings page
+  does it. Past seasons keep the commissioner they had.
+- **A team can change owners at any time**, schedule or draft or not, which
+  is what a league needs when someone stops playing. The commissioner puts
+  out a link for the team (`fantasy_teams.handover_code`); whoever opens it
+  signed in, with no team in the league, has the team as it stands, and its
+  old owner is out. The link works once, a new one replaces it, and only the
+  commissioner sees it. The commissioner's own team does not go by a link:
+  the league is handed over first. Where sign-up is by invitation, the link
+  invites its new owner like a league's invite link does.
 - **Emails hold nothing a user typed**, so an account cannot be used to send
-  someone else its own words under our name. One address gets at most five
-  emails an hour, counted in memory.
+  someone else its own words under our name: no names of people, teams or
+  leagues, only NBA players' names, which come from the data source. One
+  address gets at most five account emails an hour, counted in memory;
+  notices have limits of their own.
 - **Without a mail server there is no email.** A production server with no
   `SMTP_HOST` verifies nothing and cannot reset passwords, and the web app
   hides both (`GET /api/v1/instance` says which). In development, emails are
@@ -144,6 +169,19 @@ browser ──▶ app container ──▶ Postgres
 - **Free agents are first come, first served**, unless the league's waivers
   say a player has to be claimed (see Waivers). A member adds any player
   nobody has and drops their own, at any time.
+- **Commissioner mode keeps those powers out of the way**
+  (`apps/web/src/commissioner.tsx`). A commissioner can change any team:
+  its players and keepers, its lineup, its draft picks and auto-pick, and
+  can remove a team or what someone else wrote in the feed. Shown always,
+  those buttons sit where the commissioner's own would be and get pressed
+  by mistake. So until the commissioner turns the mode on, every page is
+  the one any member sees, with one line offering it ("Manage this team").
+  While it is on a bar across the top of every page of the league says so
+  and turns it off. It is kept for the league and the browser tab. Running
+  the league itself (settings, the schedule, the draft's clock, reviewing
+  trades, a player's positions) is not behind it: those have places of
+  their own. The API is unchanged: the mode decides which controls are
+  shown, and the server still decides what a commissioner may do.
 - **The commissioner can add to and drop from any team**, which is how a
   league that drafted elsewhere gets its rosters in. Those moves are marked.
 - **Every add and drop is kept** in `roster_moves`, with the team's name as it
@@ -274,8 +312,11 @@ browser ──▶ app container ──▶ Postgres
   draft back if the pick was refused. Lists of players and queues are cut
   by the picks the page knows of, so a player goes the moment his pick is
   known and not when the list has been read again.
-- **Not built yet:** an email when a team is on the clock, which a slow
-  draft wants; a keeper costing the round he was drafted in; auction drafts.
+- **A slow draft sends word.** When a pick's clock starts in a draft that
+  gives ten minutes or more for one, the owner of the team is emailed (see
+  "Notices"), unless their own request is what put them there.
+- **Not built yet:** a keeper costing the round he was drafted in; auction
+  drafts.
   A rookie's number says nothing of how much he will play: a high pick on a
   deep team is ranked too high.
 
@@ -301,8 +342,21 @@ browser ──▶ app container ──▶ Postgres
   the one before it again, which is how starting a season is undone.
 - **A league's `seasons`** are the ones the person asking has a team in, so
   someone who joined this year is not shown last year's.
-- **Not built yet:** standings and records across seasons, and ordering a
-  draft by last season's finish.
+- **How a season ended** is worked out by `leagues/finish.ts`: the playoffs
+  place the teams that were in them (the final's winner and loser, the game
+  for third place, then whoever went out later before whoever went out
+  sooner) and the regular season's table places the rest. A draft's order
+  can be set from it (`by: "last_season"`): the reverse of last season's
+  places, with a team that is new after the others.
+- **A league's history** (`leagues/history.ts`, `GET .../history`) is every
+  season of the chain with its places, what each person has done over all
+  of them (titles, regular season games and points; the season being played
+  counts as it stands) and the most a team scored in a week. It is worked
+  out when asked for, from the frozen scores. Anyone in a season can read
+  it, earlier seasons included, though the league's `seasons` still link
+  only to the ones they had a team in.
+- **Not built yet:** more records than the best week (streaks, the closest
+  game, a player's best night), and a team's history against another.
 
 ## Trades
 
@@ -344,9 +398,19 @@ browser ──▶ app container ──▶ Postgres
 - **Trades stop for a draft.** Starting one ends every open trade, and none
   can be offered or accepted until it is over. Starting the next season ends
   the old season's open trades too.
-- **Not built yet:** a trade deadline, counter-offers, offers that expire,
-  picks more than one season ahead, trades among three teams, and an email
-  when a team gets an offer.
+- **A deadline is a league setting** (`leagues.trade_deadline`, a day in
+  US Eastern time, or none). Through the end of that day trades are offered
+  and accepted; after it both are refused, and an offer left open can only
+  be declined or withdrawn. A trade agreed on in time still goes through its
+  review. The day belongs to its season: the next one starts without.
+- **A counter-offer is an offer that declines another** (`trades.counter_to`).
+  The team an offer was made to answers with one of its own to the team
+  that made it, in the same transaction: if the new offer is refused, the
+  old one stands. The web app starts it from the offer it answers.
+- **Not built yet:** offers that expire,
+  picks more than one season ahead, and trades among three teams. The team
+  an offer is made to is emailed (see "Notices"); nothing else about a
+  trade is.
 
 ## Waivers
 
@@ -365,8 +429,11 @@ browser ──▶ app container ──▶ Postgres
   waivers is added at once by the first team to ask. "claims": every free
   agent has to be claimed. The player list says which it is for each player
   (`claimRunsAt`), and `rosters.add` refuses a player who has to be claimed.
-- **Claims are settled once a day**, at 8 in the morning US Eastern time
-  (`WAIVER_HOUR` in `leagues/waiverwire.ts`). A claim waits for the first run
+- **Claims are settled once a day**, at an hour of US Eastern time the
+  league chooses (`leagues.waiver_hour`, 8 in the morning unless it says
+  otherwise). When the hour changes, claims that wait are settled at the new
+  one, and a player on waivers still comes off at the run he was put there
+  until. A claim waits for the first run
   after it was made, and for the player to come off waivers. By priority,
   the team at the front of the order gets the claim it ranks highest that
   can still win, and goes to the back. By bids, the highest bid goes first,
@@ -395,9 +462,14 @@ browser ──▶ app container ──▶ Postgres
 - **Waivers stop for a draft.** Setting one up ends the claims that were
   waiting, and none can be made until it is over. Turning waivers off ends
   them too and takes everyone off waivers.
-- **Not built yet:** a run time the league chooses, the commissioner setting
-  the order or a team's budget by hand, bids in trades, and an email when a
-  claim is settled.
+- **The commissioner can set the order and a budget by hand**
+  (`waivers.setOrder`, `setBudget`), after the claims that were due have
+  been settled as things stood. A budget is at most the league's. The web
+  app keeps both behind commissioner mode.
+- **Not built yet:** bids in trades, and a line in the feed when the
+  commissioner changes the order or a budget. A team whose
+  claims a run settled is emailed whom it got and whom it did not (see
+  "Notices").
 
 ## Live updates
 
@@ -441,17 +513,80 @@ browser ──▶ app container ──▶ Postgres
 - **Stats are one signal for everyone**, sent when a sync wrote a game or a
   stat line. The hub waits a moment and tells every stream once, however
   many games a poll updated. Scores move as often as the provider is asked.
-- **Still no timers.** A pick whose clock ran out is made by the next
-  request, so the draft room asks for the draft as the clock runs out and
-  everyone is told of the pick it caused. While its stream is not working
-  the draft room asks every two seconds, as it did before there was one.
+- **Nothing waits on a timer.** A pick whose clock ran out is made by the
+  next request, so the draft room asks for the draft as the clock runs out
+  and everyone is told of the pick it caused. While its stream is not
+  working the draft room asks every two seconds, as it did before there was
+  one. The sweep (see "Notices") makes the same pick within a minute when
+  nobody asks, and the open pages hear of that the same way.
 - **A stream ends after 15 minutes** and the page opens the next, which is
   when it is checked again that the person is signed in and has a team. It
   pings every 20 seconds; a page that has heard nothing for 50 opens a new
   one, and loads everything again after any gap. One account holds 10.
 - **Not built yet:** saying who else is in the draft room, a mark on a page
-  that is not live, and anything pushed to someone who has no page open
-  (email, notifications).
+  that is not live, and notifications on a phone for someone who has no
+  page open (email is in "Notices").
+
+## Notices
+
+Word to someone who is not looking. So far it is email, about three things:
+it is your pick, your team got a trade offer, your waiver claims were
+settled.
+
+- **A notice is a row, written by what it is about** (`notices`,
+  `apps/api/src/notices/notices.ts`). Making a pick, offering a trade and
+  settling a run each write theirs in the same transaction, so a notice
+  exists exactly when the thing happened and never for one that was rolled
+  back. Each has a key naming what it is about, and a second with the same
+  key is not written: a pick is told of once however often a draft is
+  paused and started again.
+- **Sending is a separate step** (`notices/delivery.ts`). A worker takes
+  the next waiting notice with a row lock that other workers skip, sends
+  it, and marks it done in the same transaction. Two processes on one
+  database never send the same one. A process that dies between the mail
+  server's yes and the commit sends it again when it is back: twice,
+  rarely, rather than not at all. A NOTIFY wakes the worker as a notice is
+  committed, and it looks again every minute for the ones that failed.
+- **A failed send is tried again** after 1, 5, 15 and 60 minutes, and then
+  given up. Every notice also has a time after which it is no longer worth
+  telling (a pick's deadline, three days for an offer, a day after a waiver
+  run) and is dropped then, so a mail server that was down for a day, or a
+  league caught up after months, does not send old news.
+- **Who gets one.** Only an address its owner has confirmed, so word of a
+  league never goes to a stranger's inbox. Each of the three can be turned
+  off on the account page (`email_settings`; no row means all are on). One
+  league sends one person the same kind of news at most every fifteen
+  minutes, and one person gets at most ten notices an hour, so offering and
+  withdrawing trades cannot fill someone's inbox. What was not sent keeps
+  its reason (`notices.outcome`) for thirty days.
+- **An email says where, not what.** It links to the league's draft, trades
+  or waivers and names no league, team or person, by the rule above. The
+  waiver email names the NBA players the team got and missed.
+- **On the clock is for slow drafts**: those that give ten minutes or more
+  for a pick. Under that a draft is played with everyone in the room and
+  the email would come after the pick. It is sent when a pick's clock
+  starts, and not to the person whose own request started it (they made the
+  pick before, or started the draft): they are there.
+- **The sweep settles what is due with nobody there**
+  (`leagues/sweep.ts`). Everything with a deadline is still settled by the
+  next request to its league, as of the moment it was due. That is no use to
+  the person waiting to hear that the team before them ran out of time, so
+  once a minute the server finds the leagues with a week to close, a pick
+  whose clock ran out, a trade whose review ended or a waiver run with
+  claims, and settles each as a request would. It decides nothing itself:
+  late, twice or from two processes, the result is the same.
+- **Without a mail server** notices are still written and are dropped
+  unsent, and the account page does not offer the choices. In development
+  they are printed to the API's log like every other email.
+- **Two more kinds** tell of what others did: `trade_news`, to the team
+  that made an offer when it is declined or accepted, and to both teams
+  when a trade they agreed on goes through or is stopped (`close` in
+  `leagues/trading.ts` decides who is told; an offer withdrawn, or ended by
+  a counter-offer, is told to nobody), and `comment`, to whoever wrote a
+  post when someone else comments under it.
+- **Not built yet:** notifications on a phone, word of a comment under a
+  move or of an answer to a comment, and a link in the email that turns it
+  off without signing in.
 
 ## Lineups and weeks
 
@@ -513,7 +648,11 @@ browser ──▶ app container ──▶ Postgres
 - **Equal scores are a tie** in the regular season. Standings count wins,
   losses and ties from closed regular season weeks and sort by the share of
   games won with a tie as half a win, then by points scored, then by name so
-  the order never wavers (`leagues/standings.ts`). A team that has not played
+  the order never wavers (`leagues/standings.ts`). A league can put head to
+  head before points (`leagues.tiebreaker`): each of the teams that are
+  level is given its record in the games among just those teams, and they
+  are compared on that first. The playoff seeds are made by the same table,
+  with the tiebreaker the league has when the regular season ends. A team that has not played
   yet sits between a win and a loss. A bye week counts for nothing.
 - **The table also has the points each team left on the table** (see the
   feed's wrap-up for what that is), added up over the same weeks as its
@@ -580,7 +719,7 @@ winning it and the score each is on course for. The rules are in
   other**, level scores counting half to each. That is fair because a team's
   week does not depend on its opponent's in here: nobody plays for variance
   when behind.
-- **Nothing is stored and nothing runs on a timer.** A team's week is played
+- **Nothing runs on a timer.** A team's week is played
   out when the forecast is asked for, in about fifteen milliseconds, and the
   server remembers the latest few hundred by what went into them. The draws
   are seeded by what went in as well, so the same week gives the same
@@ -589,8 +728,17 @@ winning it and the score each is on course for. The rules are in
 - **What it does not know:** that players' nights go together (teammates,
   a blowout, which also ends a starter's night early); that a roster may
   change before the week is out; and whether a manager will in fact be
-  careful. It has not been checked against how real weeks ended, because
-  there are none yet.
+  careful.
+- **It is held against how weeks end.** The forecast itself is still not
+  stored, with one exception: when a week closes, what it says of each
+  matchup of the week that has just begun is written on the matchup (the
+  home side's chance and both scores), before a game of that week is
+  played. The record (`forecastRecord`) compares those with the frozen
+  scores: how often the favorite won, the same in bands of how sure it was,
+  and how far the scores ended from it. A close that comes more than an
+  hour late writes nothing, so a week nobody saw begin is left out rather
+  than judged by a forecast made with games already played. The note is
+  made in a savepoint and a failure of it never stops a close.
 - **It does not tell a manager what to do.** The forecast decides for every
   team whether a game is worth locking, and it would be easy to show that
   on the lineup page. That is left out on purpose: when to lock is the game.
@@ -622,8 +770,9 @@ winning it and the score each is on course for. The rules are in
   fewer than four teams there is no such game.
 - **The standings stay the regular season's.** Playoff games do not count in
   them.
-- **Not built yet:** two-week rounds, a consolation bracket, and placing
-  every team.
+- **Not built yet:** two-week rounds and a consolation bracket. Teams that
+  went out in the same round are placed by the regular season's table
+  (`leagues/finish.ts`), not by a game.
 
 ## Feed
 
@@ -674,7 +823,7 @@ winning it and the score each is on course for. The rules are in
   the trade's item, not listed again as moves. Why a trade fell through is
   for its two teams only; the feed just says that it did. Claims that lost
   stay private, as before.
-- **Comments are flat** and are not edited: up to 1,000 characters, 500 to an
+- **Comments are flat**: up to 1,000 characters, 500 to an
   item. The feed shows the latest three under each item and the item alone
   has them all. Whoever wrote a comment can remove it, and so can the
   commissioner. There is no league setting to turn any of this off.
@@ -686,6 +835,24 @@ winning it and the score each is on course for. The rules are in
 - **A post** is up to 2,000 characters of plain text. Its writer or the
   commissioner can remove it, with its comments. Nothing else in the feed
   can be removed, since the rest is a record of what happened.
+- **A reply is still a flat comment.** A comment may say which other comment
+  under the same item it answers (`reply_to_id`); it stays in the one list,
+  in the order written, and says "to Ana". If the answered comment is
+  removed the reply stays and answers nothing.
+- **A mention is read, not stored.** "@" and a member's name, in any case,
+  is a mention (`leagues/mentions.ts`); the API gives where each stands in
+  the body. The text is matched against the league's members each time it
+  is read, so a changed name stops matching. Only people's names count, not
+  team names.
+- **One comment is one email at most** to a person: that it answers theirs,
+  else that it is under their post, else that it names them. All three are
+  the `comment` kind of notice and one setting. Changing a post or comment
+  tells only those it names now and did not before.
+- **Only the writer changes their words.** A post or a comment can be
+  changed by whoever wrote it and by nobody else: the commissioner can take
+  words away but not put others in someone's mouth. A changed one keeps its
+  place and its time and carries `editedAt`, which the page shows as
+  "(edited)". The earlier wording is not kept.
 - **Order and paging.** Items sort by `at`, then by id. The column keeps
   milliseconds and no more, so the cursor a page hands out
   (`"<milliseconds>-<id>"`) says exactly where the next one starts.
@@ -866,7 +1033,8 @@ contacts no provider until its operator chooses one.
 - **One instance only.** Nothing coordinates schedulers across processes.
   Running two would double the requests, though the syncs themselves stay
   correct because each is one transaction. Moving the jobs to a Postgres-backed
-  queue is the fix when it is needed.
+  queue is the fix when it is needed. (The sweep and the sending of notices
+  are safe in several processes already; see "Notices".)
 
 `pnpm --filter @tmmaculate/api sync` still runs the same syncs by hand, for a
 one-off repair or to load a few days without starting the server.
@@ -934,11 +1102,9 @@ Each of these is deliberately left open until a feature needs it.
   ESPN refuses the server, with sign-up by invitation. Decide
   before opening it up, once balldontlie has answered whether its cheaper tier
   updates during games and ESPN's stability has been watched for a while.
-- **Background jobs beyond data refresh**: so far everything with a deadline
-  (weeks, picks, trades, waivers) is settled by the next request, which needs
-  none. Something that must happen with nobody there, such as an email when
-  you are on the clock, has to run exactly once and likely needs a
-  Postgres-backed queue instead of the in-process scheduler.
+- **Notifications on a phone.** Notices are rows with one way out, email.
+  Web push would be a second: a service worker, somewhere to keep each
+  device's subscription, and a choice per person of which way they hear.
 - **A component system.** The look is decided (see "The look") and lives in
   one stylesheet of plain classes. Whether the pages should share components
   beyond the few in `ui.tsx` is left until the stylesheet starts to hurt.

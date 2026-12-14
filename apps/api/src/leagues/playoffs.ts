@@ -5,7 +5,14 @@
 // exists by the time its week is the current one.
 import { and, eq, isNotNull, sql } from "drizzle-orm";
 import type { Db, Tx } from "../db/client.ts";
-import { fantasyTeams, lineupLocks, matchups, playoffSeeds, schedules } from "../db/schema.ts";
+import {
+  fantasyTeams,
+  leagues,
+  lineupLocks,
+  matchups,
+  playoffSeeds,
+  schedules,
+} from "../db/schema.ts";
 import { playoffRound, playoffWinner, roundsFor } from "./bracket.ts";
 import { rankTeams } from "./standings.ts";
 import { addDays } from "./weeks.ts";
@@ -85,6 +92,10 @@ export async function advancePlayoffs(tx: Tx, leagueId: number, week: string): P
       .select({ id: fantasyTeams.id, name: fantasyTeams.name })
       .from(fantasyTeams)
       .where(eq(fantasyTeams.leagueId, leagueId));
+    const [league] = await tx
+      .select({ tiebreaker: leagues.tiebreaker })
+      .from(leagues)
+      .where(eq(leagues.id, leagueId));
     const table = rankTeams(
       teams,
       rows
@@ -95,6 +106,7 @@ export async function advancePlayoffs(tx: Tx, leagueId: number, week: string): P
           homeScore: scoreOf(row.homeTeamId, row.week).total,
           awayScore: scoreOf(row.awayTeamId, row.week).total,
         })),
+      league?.tiebreaker,
     );
     await tx.insert(playoffSeeds).values(
       table.slice(0, schedule.playoffTeams).map((row, index) => ({

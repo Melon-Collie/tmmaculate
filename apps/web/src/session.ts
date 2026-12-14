@@ -37,9 +37,12 @@ export function useSignUpByInvite(): boolean {
   return instance.data?.signUp === "invite";
 }
 
-/** The code of the invite link a `next` path leads back to, if it is one. */
+/**
+ * The code of the link a `next` path leads back to, if it is one that
+ * invites: a league's invite link, or one that hands a team over.
+ */
 export function inviteCodeOf(next: string): string | undefined {
-  return /^\/join\/([^/?#]+)/.exec(next)?.[1];
+  return /^\/(?:join|take-over)\/([^/?#]+)/.exec(next)?.[1];
 }
 
 /** Call after signing in, up or out, so that nothing from before is shown. */

@@ -12,6 +12,7 @@ import type {
   FeedDraftRound,
   FeedItem,
   FeedMatchup,
+  FeedMention,
   FeedMove,
   FeedReaction,
   FeedTrade,
@@ -38,10 +39,12 @@ import {
   users,
 } from "../db/schema.ts";
 import { leagueChanged } from "../live/signal.ts";
+import { commented, mentioned } from "../notices/notices.ts";
 import { LeagueError, requireMember, seasonOver, type Viewer } from "./access.ts";
 import { roundsFor } from "./bracket.ts";
 import { settle } from "./closing.ts";
 import { roundOfPick } from "./draftpicks.ts";
+import { mentionsIn } from "./mentions.ts";
 import { decided, frozenScores } from "./playoffs.ts";
 import { tradeSides } from "./trades.ts";
 import { calledOut } from "./wrapup.ts";
@@ -90,6 +93,32 @@ export function createFeedService(db: Db, now: () => Date = () => new Date()) {
     const member = await requireMember(db, leagueId, viewer);
     if (member.league.endedAt) throw seasonOver();
     return member;
+  }
+
+  /**
+   * Tells the members a text names that it does, but not its writer, nor
+   * anyone in `told`, who hear of it another way, nor anyone it named
+   * already as it stood `before` it was changed.
+   */
+  async function tellMentioned(
+    leagueId: number,
+    body: string,
+    written: { in: "post" | "comment"; id: number; by: string; at: Date },
+    told: readonly string[] = [],
+    before = "",
+  ) {
+    if (!body.includes("@")) return;
+    const members = await db
+      .select({ id: users.id, name: users.name })
+      .from(fantasyTeams)
+      .innerJoin(users, eq(users.id, fantasyTeams.ownerId))
+      .where(eq(fantasyTeams.leagueId, leagueId));
+    const named = new Set(mentionsIn(body, members).map((mention) => mention.id));
+    const knew = new Set(mentionsIn(before, members).map((mention) => mention.id));
+    for (const userId of named) {
+      if (userId === written.by || told.includes(userId) || knew.has(userId)) continue;
+      await mentioned(db, { leagueId, userId, in: written.in, id: written.id, at: written.at });
+    }
   }
 
   async function itemRow(leagueId: number, itemId: number): Promise<ItemRow> {
@@ -169,10 +198,23 @@ export function createFeedService(db: Db, now: () => Date = () => new Date()) {
       .where(inArray(feedReactions.itemId, ids))
       .orderBy(asc(feedReactions.id));
 
+    // The comments that the ones shown answer, which may not be among them.
+    const answeredIds = comments.flatMap((comment) => comment.replyToId ?? []);
+    const answered =
+      answeredIds.length === 0
+        ? []
+        : await db
+            .select({ id: feedComments.id, authorId: feedComments.authorId })
+            .from(feedComments)
+            .where(inArray(feedComments.id, answeredIds));
+
     const people = new Set([
       ...rows.flatMap((row) => row.authorId ?? []),
       ...comments.map((comment) => comment.authorId),
+      ...answered.map((comment) => comment.authorId),
       ...reactions.map((reaction) => reaction.userId),
+      // Every member, since any of them may be named in what was written.
+      ...teams.flatMap((team) => team.ownerId ?? []),
     ]);
     const names =
       people.size === 0
@@ -190,8 +232,19 @@ export function createFeedService(db: Db, now: () => Date = () => new Date()) {
         team: team ? { id: team.id, name: team.name } : null,
       };
     };
+    const members = teams.flatMap((team) =>
+      team.ownerId === null ? [] : { id: team.ownerId, name: nameOf(team.ownerId) },
+    );
+    const mentionsOf = (body: string): FeedMention[] =>
+      body.includes("@") ? mentionsIn(body, members) : [];
+    const replyTo = (commentId: number | null) => {
+      const to = answered.find((comment) => comment.id === commentId);
+      return to ? { id: to.id, author: { id: to.authorId, name: nameOf(to.authorId) } } : null;
+    };
     const canRemove = (authorId: string | null) =>
       live && (isCommissioner || authorId === viewer.id);
+    /** What someone wrote is theirs alone to change, the commissioner's neither. */
+    const canEdit = (authorId: string | null) => live && authorId === viewer.id;
 
     /** The emoji on an item (`commentId` null) or on one of its comments, first used first. */
     const reactionsOn = (itemId: number, commentId: number | null): FeedReaction[] => {
@@ -218,9 +271,13 @@ export function createFeedService(db: Db, now: () => Date = () => new Date()) {
           id: comment.id,
           author: author(comment.authorId),
           body: comment.body,
+          mentions: mentionsOf(comment.body),
+          replyTo: replyTo(comment.replyToId),
           at: comment.createdAt.toISOString(),
+          editedAt: comment.editedAt?.toISOString() ?? null,
           reactions: reactionsOn(itemId, comment.id),
           canRemove: canRemove(comment.authorId),
+          canEdit: canEdit(comment.authorId),
         }));
 
     // Moves: the rows that point at an item. A claim's drop shares its item.
@@ -499,7 +556,10 @@ export function createFeedService(db: Db, now: () => Date = () => new Date()) {
           const post = {
             author: author(row.authorId),
             body: row.body,
+            mentions: mentionsOf(row.body),
+            editedAt: row.editedAt?.toISOString() ?? null,
             canRemove: canRemove(row.authorId),
+            canEdit: canEdit(row.authorId),
           };
           return { ...base, kind: "post", post };
         }
@@ -595,6 +655,7 @@ export function createFeedService(db: Db, now: () => Date = () => new Date()) {
         .values({ leagueId, kind: "post", at: now(), authorId: viewer.id, body })
         .returning();
       if (!row) throw new Error("The post was not written");
+      await tellMentioned(leagueId, body, { in: "post", id: row.id, by: viewer.id, at: row.at });
       await changed(leagueId);
       return whole(league, viewer, row.id);
     },
@@ -619,15 +680,51 @@ export function createFeedService(db: Db, now: () => Date = () => new Date()) {
       await changed(leagueId);
     },
 
-    /** Writes a comment under an item. */
-    async comment(
+    /**
+     * Changes what a post says. Only whoever wrote it can: the commissioner
+     * may take someone's words away but not put others in their mouth. It
+     * stays where it is in the feed, and says that it was changed.
+     */
+    async editPost(
       viewer: Viewer,
       leagueId: number,
       itemId: number,
       body: string,
     ): Promise<FeedItem> {
       const { league } = await forWriting(leagueId, viewer);
-      await itemRow(leagueId, itemId);
+      const row = await itemRow(leagueId, itemId);
+      if (row.kind !== "post") {
+        throw new LeagueError("conflict", "Only a post can be changed.");
+      }
+      if (row.authorId !== viewer.id) {
+        throw new LeagueError("forbidden", "Only whoever wrote a post can change it.");
+      }
+      if (row.body !== body) {
+        const at = now();
+        await db.update(feedItems).set({ body, editedAt: at }).where(eq(feedItems.id, itemId));
+        // Someone the post names only now hears of it; the others did already.
+        const post = { in: "post" as const, id: itemId, by: viewer.id, at };
+        await tellMentioned(leagueId, body, post, [], row.body ?? "");
+        await changed(leagueId);
+      }
+      return whole(league, viewer, itemId);
+    },
+
+    /**
+     * Writes a comment under an item. With `replyTo` it answers another
+     * comment under the same item, whose writer is told.
+     */
+    async comment(
+      viewer: Viewer,
+      leagueId: number,
+      itemId: number,
+      body: string,
+      replyTo?: number,
+    ): Promise<FeedItem> {
+      const { league } = await forWriting(leagueId, viewer);
+      const item = await itemRow(leagueId, itemId);
+      const answers = replyTo === undefined ? null : (await commentRow(leagueId, replyTo)).comment;
+      if (answers && answers.itemId !== itemId) throw noSuchComment();
       const written = await db.$count(feedComments, eq(feedComments.itemId, itemId));
       if (written >= MAX_COMMENTS) {
         throw new LeagueError(
@@ -635,9 +732,60 @@ export function createFeedService(db: Db, now: () => Date = () => new Date()) {
           `This already has ${MAX_COMMENTS} comments, the most one item takes.`,
         );
       }
-      await db.insert(feedComments).values({ itemId, authorId: viewer.id, body, createdAt: now() });
+      const at = now();
+      const [comment] = await db
+        .insert(feedComments)
+        .values({
+          itemId,
+          authorId: viewer.id,
+          body,
+          replyToId: answers?.id ?? null,
+          createdAt: at,
+        })
+        .returning({ id: feedComments.id });
+      if (!comment) throw new Error("The comment was not written");
+      // One comment is one email at most: whoever it answers hears that, whoever
+      // wrote the post hears of what others say under it, and anyone else it names
+      // hears that they were named.
+      const told: string[] = [];
+      if (answers && answers.authorId !== viewer.id) {
+        const to = { leagueId, userId: answers.authorId, commentId: comment.id, at };
+        await commented(db, { ...to, reply: true });
+        told.push(answers.authorId);
+      }
+      if (item.authorId !== null && item.authorId !== viewer.id && !told.includes(item.authorId)) {
+        await commented(db, { leagueId, userId: item.authorId, commentId: comment.id, at });
+        told.push(item.authorId);
+      }
+      const wrote = { in: "comment" as const, id: comment.id, by: viewer.id, at };
+      await tellMentioned(leagueId, body, wrote, told);
       await changed(leagueId);
       return whole(league, viewer, itemId);
+    },
+
+    /** Changes what a comment says: only whoever wrote it can. */
+    async editComment(
+      viewer: Viewer,
+      leagueId: number,
+      commentId: number,
+      body: string,
+    ): Promise<FeedItem> {
+      const { league } = await forWriting(leagueId, viewer);
+      const { comment } = await commentRow(leagueId, commentId);
+      if (comment.authorId !== viewer.id) {
+        throw new LeagueError("forbidden", "Only whoever wrote a comment can change it.");
+      }
+      if (comment.body !== body) {
+        const at = now();
+        await db
+          .update(feedComments)
+          .set({ body, editedAt: at })
+          .where(eq(feedComments.id, commentId));
+        const edited = { in: "comment" as const, id: commentId, by: viewer.id, at };
+        await tellMentioned(leagueId, body, edited, [], comment.body);
+        await changed(leagueId);
+      }
+      return whole(league, viewer, comment.itemId);
     },
 
     /** Takes a comment away: whoever wrote it can, and the commissioner. */

@@ -4,6 +4,7 @@ import { z } from "@hono/zod-openapi";
 import { createMiddleware } from "hono/factory";
 import type { SessionUser } from "../auth.ts";
 import { type AppEnv, errorBody, errorResponse } from "../http.ts";
+import { isDay } from "../leagues/weeks.ts";
 
 export type GetUser = (headers: Headers) => Promise<SessionUser | null>;
 
@@ -43,6 +44,10 @@ export const TradeReviewSchema = z.enum(["none", "commissioner", "league"]).open
   description:
     'Who has to let a trade through once two teams have agreed on it. "none": nobody, it happens at once. "commissioner": the commissioner approves or rejects it. "league": it waits, and goes through unless enough of the other teams vote against it.',
 });
+export const TiebreakerSchema = z.enum(["points", "head_to_head"]).openapi("Tiebreaker", {
+  description:
+    'What separates teams with the same share of games won in the standings. "points": the points they scored. "head_to_head": first their games against each other, then points.',
+});
 export const WaiverTypeSchema = z.enum(["none", "rolling", "faab"]).openapi("WaiverType", {
   description:
     'How players nobody has are shared out. "none": they are not; the first team to add a player gets him. "rolling": by a priority order, and a team that wins a claim goes to the back of it. "faab": by blind bids out of a budget for the season, the highest winning and the priority order deciding between equal bids.',
@@ -52,5 +57,10 @@ export const FreeAgentRuleSchema = z.enum(["open", "claims"]).openapi("FreeAgent
     'How a player who is not on waivers is picked up. "open": at once, by the first team to add him. "claims": by a claim, settled with the rest at the next daily run.',
 });
 export const WaiverDays = z.number().int().min(0).max(7).openapi({ example: 2 });
+export const WaiverHour = z.number().int().min(0).max(23).openapi({ example: 8 });
+export const TradeDeadline = z
+  .string()
+  .refine(isDay, "Not a day.")
+  .openapi({ example: "2027-02-11", format: "date" });
 export const FaabBudget = z.number().int().min(0).max(10000).openapi({ example: 100 });
 export const TradeReviewHours = z.number().int().min(1).max(168).openapi({ example: 24 });
